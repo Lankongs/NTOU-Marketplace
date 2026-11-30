@@ -1,6 +1,8 @@
 
 package com.NTOUMarketplace.backend.product;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -33,7 +35,7 @@ public class ProductService {
     this.mongoTemplate = mongoTemplate;
     }
 
-    public Product createDirectProduct(
+    public Product createProduct(
             Long sellerId,
             String type,
             String name,
@@ -42,17 +44,21 @@ public class ProductService {
             String image,
             List<String> tags,
             Integer price,
-            Integer quantity) {
+            Integer quantity,
+            Integer startPrice,
+            Integer bidIncrement,
+            Instant endTime,
+            Integer restrictedMinutes) {
 
         if (sellerId == null || sellerId <= 0) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "請先登入。");
         }
 
         String normalizedType = normalize(type);
-        if (!"direct".equals(normalizedType)) {
+        if (!"direct".equals(normalizedType) && !"auction".equals(normalizedType)) {
             throw new ResponseStatusException(
                 HttpStatus.BAD_REQUEST,
-                "目前僅支援直購商品上架（type 必須為 direct）。"
+                "商品類型必須為 direct 或 auction。"
             );
         }
 
@@ -96,31 +102,86 @@ public class ProductService {
             );
         }
 
-        if (price == null || price < 0) {
+        if ("direct".equals(normalizedType)) {
+            if (price == null || price < 0) {
+                throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "商品價格必須為 0 以上的整數。"
+                );
+            }
+
+            if (quantity == null || quantity < 1) {
+                throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "商品數量必須為 1 以上的整數。"
+                );
+            }
+
+            return productRepository.insert(Product.createDirect(
+                sellerId,
+                normalizedName,
+                normalizedDesc,
+                normalizedShipping,
+                normalizedImage,
+                normalizedTags,
+                price,
+                quantity
+            ));
+        }
+
+        // 競標模式驗證
+        if (startPrice == null || startPrice < 0) {
             throw new ResponseStatusException(
                 HttpStatus.BAD_REQUEST,
-                "商品價格必須為 0 以上的整數。"
+                "起標價必須為 0 以上的整數。"
             );
         }
 
-        if (quantity == null || quantity < 1) {
+        if (bidIncrement == null || bidIncrement < 1) {
             throw new ResponseStatusException(
                 HttpStatus.BAD_REQUEST,
-                "商品數量必須為 1 以上的整數。"
+                "每標最低增額必須為 1 以上的整數。"
             );
         }
 
-        Product product = Product.createDirect(
+        Instant now = Instant.now();
+        if (endTime == null || !endTime.isAfter(now)) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "結標時間必須晚於目前時間。"
+            );
+        }
+
+        int normalizedRestricted = restrictedMinutes == null ? 0 : restrictedMinutes;
+        if (normalizedRestricted < 0) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "壓哨出價限制分鐘數不可小於 0。"
+            );
+        }
+
+        if (normalizedRestricted > 0) {
+            Duration totalDuration = Duration.between(now, endTime);
+            if (totalDuration.compareTo(Duration.ofMinutes(normalizedRestricted)) <= 0) {
+                throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "壓哨出價限制時間不可大於或等於總競標時長。"
+                );
+            }
+        }
+
+        return productRepository.insert(Product.createAuction(
             sellerId,
             normalizedName,
             normalizedDesc,
             normalizedShipping,
             normalizedImage,
             normalizedTags,
-            price,
-            quantity
-        );
-        return productRepository.insert(product);
+            startPrice,
+            bidIncrement,
+            endTime,
+            normalizedRestricted
+        ));
     }
 
     public List<Product> getProductsBySellerId(Long sellerId) {

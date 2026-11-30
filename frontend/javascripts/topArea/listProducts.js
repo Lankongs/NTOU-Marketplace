@@ -1,5 +1,4 @@
 import { api, post } from "../auth/api.js";
-import { addCards } from "../mainArea/cardsList.js";
 
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 const MAX_IMAGE_DIMENSION = 1200;
@@ -13,16 +12,6 @@ function init() {
   if (formArea) {
     initProductForm(formArea);
   }
-}
-
-// 保留給尚未串接後端的競標模式使用
-function readFileAsDataURL(file) {
-  return new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result || "");
-    reader.onerror = () => resolve("");
-    reader.readAsDataURL(file);
-  });
 }
 
 /**
@@ -179,6 +168,86 @@ async function uploadProductImage(file) {
   throw new Error("驗證已失效，請重新整理後再試。");
 }
 
+/**
+ * 依選中的商品模式（直購／競標）驗證並收集專屬欄位；
+ * 若驗證未通過會提示錯誤並回傳 null，通過則回傳專屬欄位物件。
+ */
+function collectModeSpecificFields(selectedType) {
+  if (selectedType === "direct") {
+    const priceInput = document.getElementById("direct-price");
+    const quantityInput = document.getElementById("direct-quantity");
+    const price = Number(priceInput.value);
+    const quantity = Number(quantityInput.value);
+
+    if (!Number.isInteger(price) || price < 0) {
+      alert("價格必須為 0 以上的整數！");
+      priceInput.focus();
+      return null;
+    }
+    if (!Number.isInteger(quantity) || quantity < 1) {
+      alert("數量必須為 1 以上的整數！");
+      quantityInput.focus();
+      return null;
+    }
+    return { price, quantity };
+  }
+
+  if (selectedType === "auction") {
+    const startPriceInput = document.getElementById("auction-start-price");
+    const bidIncrementInput = document.getElementById("auction-bid-increment");
+    const endTimeInput = document.getElementById("auction-end-time");
+    const restrictedInput = document.getElementById("auction-restricted-minutes");
+
+    const startPrice = Number(startPriceInput.value);
+    const bidIncrement = Number(bidIncrementInput.value);
+    const endTimeValue = endTimeInput ? endTimeInput.value : "";
+    const endTimeMs = new Date(endTimeValue).getTime();
+    const restrictedMinutes = Number(restrictedInput?.value || 0);
+
+    if (!Number.isInteger(startPrice) || startPrice < 0) {
+      alert("起標價必須為 0 以上的整數！");
+      startPriceInput.focus();
+      return null;
+    }
+    if (!Number.isInteger(bidIncrement) || bidIncrement < 1) {
+      alert("每標最低增額必須為 1 以上的整數！");
+      bidIncrementInput.focus();
+      return null;
+    }
+    if (!endTimeValue || isNaN(endTimeMs) || endTimeMs <= Date.now()) {
+      alert("結標時間不可定在當前時間之前！請重新設定結標時間。");
+      if (endTimeInput) endTimeInput.focus();
+      return null;
+    }
+    if (!Number.isInteger(restrictedMinutes) || restrictedMinutes < 0) {
+      alert("壓哨出價限制必須為 0 以上的整數！");
+      if (restrictedInput) restrictedInput.focus();
+      return null;
+    }
+
+    const totalDurationMinutes = (endTimeMs - Date.now()) / (1000 * 60);
+    if (restrictedMinutes > 0 && totalDurationMinutes <= restrictedMinutes) {
+      const roundedDuration = Math.max(1, Math.floor(totalDurationMinutes));
+      alert(
+        `設定不可行！壓哨出價限制時間（${restrictedMinutes} 分鐘）不可大於或等於總競標時長（約 ${roundedDuration} 分鐘）。\n此設定將導致商品一上架即因無人有出價紀錄而完全無法出價！請縮短壓哨限制時間或延長結標時間。`,
+      );
+      if (restrictedInput) restrictedInput.focus();
+      return null;
+    }
+
+    return {
+      startPrice,
+      bidIncrement,
+      // 轉為標準 ISO-8601 UTC 字串，對應後端 Instant 型別
+      endTime: new Date(endTimeMs).toISOString(),
+      restrictedMinutes,
+    };
+  }
+
+  alert("未知的商品模式！");
+  return null;
+}
+
 // 取得本地當前時間字串（格式為 YYYY-MM-DDTHH:mm），用於設定 datetime-local 的 min 屬性
 function getCurrentLocalDateTimeString() {
   const now = new Date();
@@ -245,7 +314,16 @@ function initProductForm(formArea) {
       'input[name="listingType"]:checked',
     ).value;
 
-    // 2. 收集運送方式（多選陣列）
+    // 2. 收集共用欄位與運送方式（多選陣列）
+    const nameInput = document.getElementById("prod-name");
+    const name = nameInput.value.trim();
+    const desc = document.getElementById("prod-desc").value.trim();
+    if (!name) {
+      alert("請輸入商品名稱！");
+      nameInput.focus();
+      return;
+    }
+
     const selectedShippings = Array.from(
       document.querySelectorAll(".prod-shipping-cb:checked"),
     ).map((cb) => cb.value);
@@ -255,136 +333,56 @@ function initProductForm(formArea) {
       return;
     }
 
+    // 3. 驗證並收集模式專屬欄位（直購或競標）
+    const modeFields = collectModeSpecificFields(selectedType);
+    if (!modeFields) return;
+
     const imageInput = document.getElementById("prod-image");
     const selectedFile = imageInput?.files?.[0] || null;
+    const allTags = Array.from(new Set(checkedTags));
 
-    if (selectedType === "direct") {
-      // 【直購模式】：串接後端 API，不寫入 sessionStorage
-      const name = document.getElementById("prod-name").value.trim();
-      const desc = document.getElementById("prod-desc").value.trim();
-      const price = Number(document.getElementById("direct-price").value);
-      const quantity = Number(document.getElementById("direct-quantity").value);
-
-      if (!name) {
-        alert("請輸入商品名稱！");
-        document.getElementById("prod-name").focus();
-        return;
-      }
-      if (!Number.isInteger(price) || price < 0) {
-        alert("價格必須為 0 以上的整數！");
-        document.getElementById("direct-price").focus();
-        return;
-      }
-      if (!Number.isInteger(quantity) || quantity < 1) {
-        alert("數量必須為 1 以上的整數！");
-        document.getElementById("direct-quantity").focus();
-        return;
-      }
-
-      const allTags = Array.from(new Set(checkedTags));
-
-      isSubmitting = true;
-      if (submitButton) {
-        submitButton.disabled = true;
-        submitButton.textContent = "刊登中…";
-      }
-
-      try {
-        let imageUrl = "";
-        if (selectedFile) {
-          imageUrl = await uploadProductImage(selectedFile);
-        }
-
-        const productData = {
-          type: selectedType,
-          name,
-          desc,
-          shipping: selectedShippings,
-          image: imageUrl,
-          tags: allTags,
-          status: "selling",
-          price,
-          quantity,
-        };
-
-        await post("/api/products", productData);
-        alert("商品上架成功！");
-        window.location.assign("./index.html");
-      } catch (error) {
-        if (error?.status === 401) {
-          alert("請先登入後再刊登商品。");
-          window.location.assign("./login.html");
-          return;
-        }
-        const message =
-          error instanceof TypeError
-            ? "無法連線至伺服器，請確認 Spring Boot 後端仍在執行。"
-            : error.message || "刊登商品失敗，請稍後再試。";
-        alert(message);
-        isSubmitting = false;
-        if (submitButton) {
-          submitButton.disabled = false;
-          submitButton.textContent = "確認刊登";
-        }
-      }
-      return;
+    isSubmitting = true;
+    if (submitButton) {
+      submitButton.disabled = true;
+      submitButton.textContent = "刊登中…";
     }
 
-    if (selectedType === "auction") {
-      // 【競標模式】：暫維持原前端流程，待後續串接競標 API
-      const allTags = Array.from(new Set(["推薦", "我的商品", ...checkedTags]));
-      const endTimeInput = document.getElementById("auction-end-time");
-      const endTimeValue = endTimeInput ? endTimeInput.value : "";
-      const endTimeMs = new Date(endTimeValue).getTime();
-
-      if (!endTimeValue || isNaN(endTimeMs) || endTimeMs <= Date.now()) {
-        alert("結標時間不可定在當前時間之前！請重新設定結標時間。");
-        if (endTimeInput) endTimeInput.focus();
-        return;
-      }
-
-      const restrictedMinutes = Number(
-        document.getElementById("auction-restricted-minutes").value || 0,
-      );
-      const totalDurationMinutes = (endTimeMs - Date.now()) / (1000 * 60);
-
-      if (restrictedMinutes > 0 && totalDurationMinutes <= restrictedMinutes) {
-        const roundedDuration = Math.max(1, Math.floor(totalDurationMinutes));
-        alert(
-          `設定不可行！壓哨出價限制時間（${restrictedMinutes} 分鐘）不可大於或等於總競標時長（約 ${roundedDuration} 分鐘）。\n此設定將導致商品一上架即因無人有出價紀錄而完全無法出價！請縮短壓哨限制時間或延長結標時間。`,
-        );
-        document.getElementById("auction-restricted-minutes").focus();
-        return;
-      }
-
+    try {
       let imageUrl = "";
       if (selectedFile) {
-        imageUrl = await readFileAsDataURL(selectedFile);
+        imageUrl = await uploadProductImage(selectedFile);
       }
 
-      const startPrice = Number(
-        document.getElementById("auction-start-price").value,
-      );
       const productData = {
         type: selectedType,
-        name: document.getElementById("prod-name").value,
-        desc: document.getElementById("prod-desc").value,
+        name,
+        desc,
         shipping: selectedShippings,
         image: imageUrl,
         tags: allTags,
         status: "selling",
-        currentPrice: startPrice,
-        startPrice,
-        bidIncrement: Number(
-          document.getElementById("auction-bid-increment").value,
-        ),
-        endTime: endTimeValue,
-        restrictedMinutes,
-        bids: [],
+        ...modeFields,
       };
 
-      addCards(productData);
+      await post("/api/products", productData);
+      alert("商品上架成功！");
       window.location.assign("./index.html");
+    } catch (error) {
+      if (error?.status === 401) {
+        alert("請先登入後再刊登商品。");
+        window.location.assign("./login.html");
+        return;
+      }
+      const message =
+        error instanceof TypeError
+          ? "無法連線至伺服器，請確認 Spring Boot 後端仍在執行。"
+          : error.message || "刊登商品失敗，請稍後再試。";
+      alert(message);
+      isSubmitting = false;
+      if (submitButton) {
+        submitButton.disabled = false;
+        submitButton.textContent = "確認刊登";
+      }
     }
   });
 }

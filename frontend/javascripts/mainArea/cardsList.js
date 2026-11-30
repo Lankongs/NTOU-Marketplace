@@ -1,6 +1,5 @@
 import { api } from "../auth/api.js";
 
-const STORAGE_KEY = "ntou_marketplace_cards";
 const CURRENT_CATEGORY = "last_page";
 const DEFAULT_CATEGORY = "推薦";
 
@@ -253,47 +252,6 @@ function bindSidebarLinks() {
   });
 }
 
-// ===== 以下暫時保留供尚未串接後端的競標模式（listProducts.js）使用 =====
-function loadStoredCards() {
-  try {
-    const raw = sessionStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.map((card, idx) => ({
-          ...card,
-          id: card.id || `prod_${idx}_${Date.now()}`,
-          tags: normalizeCardTags(card),
-        }))
-      : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveStoredCards(cards) {
-  try {
-    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(cards));
-  } catch (e) {
-    console.warn("無法將商品暫存至 sessionStorage：", e);
-  }
-}
-
-function addCards(productData) {
-  const tags = normalizeCardTags(productData);
-  const id = productData.id || `prod_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-  const normalizedProduct = { ...productData, id, tags };
-
-  const stored = loadStoredCards();
-  stored.push(normalizedProduct);
-  saveStoredCards(stored);
-
-  const currentCategory = sessionStorage.getItem(CURRENT_CATEGORY) || DEFAULT_CATEGORY;
-  if (currentCategory === DEFAULT_CATEGORY || tags.includes(currentCategory)) {
-    renderCardToDOM(normalizedProduct);
-  }
-}
-
 /**
  * 首頁商品列表初始化：設定預設分類、同步側邊欄高亮、綁定事件並首次載入商品。
  */
@@ -308,13 +266,20 @@ function initCardsList() {
 }
 
 /**
- * 將競標結標時間字串格式化成較易閱讀的顯示文字。
+ * 將後端回傳的結標時間（ISO-8601 Instant）轉換為本地時間顯示（YYYY/MM/DD HH:mm）。
  */
 function formatDateTime(rawTime) {
   if (!rawTime) return "";
-  return rawTime.replace(/-/g, "/").replace("T", "-");
+  const date = new Date(rawTime);
+  if (Number.isNaN(date.getTime())) {
+    return String(rawTime).replace(/-/g, "/").replace("T", " ");
+  }
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  const h = String(date.getHours()).padStart(2, "0");
+  const min = String(date.getMinutes()).padStart(2, "0");
+  return `${y}/${m}/${d} ${h}:${min}`;
 }
 
 window.addEventListener("DOMContentLoaded", initCardsList);
-
-export { addCards };

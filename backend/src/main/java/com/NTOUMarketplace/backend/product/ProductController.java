@@ -1,6 +1,7 @@
 
 package com.NTOUMarketplace.backend.product;
 
+import java.time.Instant;
 import java.util.List;
 
 import org.springframework.web.bind.annotation.GetMapping;
@@ -43,7 +44,11 @@ public class ProductController {
         List<String> tags,
         String status,
         Integer price,
-        Integer quantity
+        Integer quantity,
+        Integer startPrice,
+        Integer bidIncrement,
+        Instant endTime,
+        Integer restrictedMinutes
     ) {}
 
     @PostMapping
@@ -56,7 +61,7 @@ public class ProductController {
         var member = members.find(auth.getName()).orElseThrow(() ->
             new ResponseStatusException(HttpStatus.UNAUTHORIZED, "會員已不存在，請重新登入。"));
 
-        Product created = productService.createDirectProduct(
+        Product created = productService.createProduct(
             member.id(),
             body.type(),
             body.name(),
@@ -65,7 +70,11 @@ public class ProductController {
             body.image(),
             body.tags(),
             body.price(),
-            body.quantity()
+            body.quantity(),
+            body.startPrice(),
+            body.bidIncrement(),
+            body.endTime(),
+            body.restrictedMinutes()
         );
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
