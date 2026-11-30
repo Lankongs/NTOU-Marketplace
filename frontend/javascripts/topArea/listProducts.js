@@ -281,7 +281,7 @@ function initProductForm(formArea) {
         return;
       }
 
-      const allTags = Array.from(new Set(["推薦", ...checkedTags]));
+      const allTags = Array.from(new Set(checkedTags));
 
       isSubmitting = true;
       if (submitButton) {
