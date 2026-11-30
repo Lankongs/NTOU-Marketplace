@@ -1,6 +1,7 @@
 
 package com.NTOUMarketplace.backend.product;
 
+import java.time.Instant;
 import java.util.List;
 
 import org.springframework.data.annotation.Id;
@@ -16,7 +17,7 @@ public class Product {
     private String type;
     private String name;
     private String desc;
-    private String shipping;
+    private List<String> shipping;
     private String image;
     private List<String> tags;
     private String status = "selling"; // 預設販售中
@@ -29,10 +30,61 @@ public class Product {
     private Integer startPrice;
     private Integer currentPrice; // 目前最高出價
     private Integer bidIncrement;
-    private String endTime; //競標時間先用 String 接收，正式實作競標規則前會改成更適合時間運算的型別；
+    private Instant endTime;
     private Integer restrictedMinutes;
 
     public Product() {
+    }
+
+    public static Product createDirect(
+            Long sellerId,
+            String name,
+            String desc,
+            List<String> shipping,
+            String image,
+            List<String> tags,
+            Integer price,
+            Integer quantity) {
+        Product product = new Product();
+        product.sellerId = sellerId;
+        product.type = "direct";
+        product.name = name;
+        product.desc = desc;
+        product.shipping = shipping;
+        product.image = image;
+        product.tags = tags;
+        product.status = "selling";
+        product.price = price;
+        product.quantity = quantity;
+        return product;
+    }
+
+    public static Product createAuction(
+            Long sellerId,
+            String name,
+            String desc,
+            List<String> shipping,
+            String image,
+            List<String> tags,
+            Integer startPrice,
+            Integer bidIncrement,
+            Instant endTime,
+            Integer restrictedMinutes) {
+        Product product = new Product();
+        product.sellerId = sellerId;
+        product.type = "auction";
+        product.name = name;
+        product.desc = desc;
+        product.shipping = shipping;
+        product.image = image;
+        product.tags = tags;
+        product.status = "selling";
+        product.startPrice = startPrice;
+        product.currentPrice = startPrice;
+        product.bidIncrement = bidIncrement;
+        product.endTime = endTime;
+        product.restrictedMinutes = restrictedMinutes;
+        return product;
     }
 
     public Long getSellerId() { return sellerId; }
@@ -41,14 +93,14 @@ public class Product {
     public String getType() { return type; }
     public String getName() { return name; }
     public String getDesc() { return desc; }
-    public String getShipping() { return shipping; }
+    public List<String> getShipping() { return shipping; }
     public String getImage() { return image; }
     public List<String> getTags() { return tags; }
     public Integer getPrice() { return price; }
     public Integer getQuantity() { return quantity; }
     public Integer getStartPrice() { return startPrice; }
     public Integer getBidIncrement() { return bidIncrement; }
-    public String getEndTime() { return endTime; }
+    public Instant getEndTime() { return endTime; }
     public Integer getRestrictedMinutes() { return restrictedMinutes; }
     public Integer getCurrentPrice() { return currentPrice; }
 }

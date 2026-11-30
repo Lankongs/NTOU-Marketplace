@@ -1,7 +1,11 @@
 
 package com.NTOUMarketplace.backend.product;
 
+import java.time.Duration;
+import java.time.Instant;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.regex.Pattern;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -16,6 +20,7 @@ import org.springframework.data.mongodb.core.query.Update;
 @Service
 public class ProductService {
 
+    private static final Pattern PRODUCT_IMAGE_PATH = Pattern.compile("^/api/products/images/[A-Za-z0-9_-]+$");
     private final ProductRepository productRepository;
     private final ProductQueryRepository queryRepository;
     private final MongoTemplate mongoTemplate;
@@ -28,6 +33,155 @@ public class ProductService {
     this.productRepository = productRepository;
     this.queryRepository = queryRepository;
     this.mongoTemplate = mongoTemplate;
+    }
+
+    public Product createProduct(
+            Long sellerId,
+            String type,
+            String name,
+            String desc,
+            List<String> shipping,
+            String image,
+            List<String> tags,
+            Integer price,
+            Integer quantity,
+            Integer startPrice,
+            Integer bidIncrement,
+            Instant endTime,
+            Integer restrictedMinutes) {
+
+        if (sellerId == null || sellerId <= 0) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "請先登入。");
+        }
+
+        String normalizedType = normalize(type);
+        if (!"direct".equals(normalizedType) && !"auction".equals(normalizedType)) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "商品類型必須為 direct 或 auction。"
+            );
+        }
+
+        String normalizedName = normalize(name);
+        if (normalizedName == null || normalizedName.length() > 100) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "商品名稱不可為空白，且長度不可超過 100 字。"
+            );
+        }
+
+        String normalizedDesc = desc == null ? "" : desc.trim();
+        if (normalizedDesc.length() > 2000) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "商品介紹不可超過 2000 字。"
+            );
+        }
+
+        List<String> normalizedShipping = normalizeList(shipping);
+        if (normalizedShipping.isEmpty()) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "請至少選擇一種運送方式。"
+            );
+        }
+
+        List<String> normalizedTags = normalizeList(tags);
+        if (normalizedTags.isEmpty()) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "請至少選擇一個商品標籤。"
+            );
+        }
+
+        String normalizedImage = image == null ? "" : image.trim();
+        if (!normalizedImage.isEmpty() && !PRODUCT_IMAGE_PATH.matcher(normalizedImage).matches()) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "商品圖片路徑格式不正確。"
+            );
+        }
+
+        if ("direct".equals(normalizedType)) {
+            if (price == null || price < 0) {
+                throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "商品價格必須為 0 以上的整數。"
+                );
+            }
+
+            if (quantity == null || quantity < 1) {
+                throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "商品數量必須為 1 以上的整數。"
+                );
+            }
+
+            return productRepository.insert(Product.createDirect(
+                sellerId,
+                normalizedName,
+                normalizedDesc,
+                normalizedShipping,
+                normalizedImage,
+                normalizedTags,
+                price,
+                quantity
+            ));
+        }
+
+        // 競標模式驗證
+        if (startPrice == null || startPrice < 0) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "起標價必須為 0 以上的整數。"
+            );
+        }
+
+        if (bidIncrement == null || bidIncrement < 1) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "每標最低增額必須為 1 以上的整數。"
+            );
+        }
+
+        Instant now = Instant.now();
+        if (endTime == null || !endTime.isAfter(now)) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "結標時間必須晚於目前時間。"
+            );
+        }
+
+        int normalizedRestricted = restrictedMinutes == null ? 0 : restrictedMinutes;
+        if (normalizedRestricted < 0) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "壓哨出價限制分鐘數不可小於 0。"
+            );
+        }
+
+        if (normalizedRestricted > 0) {
+            Duration totalDuration = Duration.between(now, endTime);
+            if (totalDuration.compareTo(Duration.ofMinutes(normalizedRestricted)) <= 0) {
+                throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "壓哨出價限制時間不可大於或等於總競標時長。"
+                );
+            }
+        }
+
+        return productRepository.insert(Product.createAuction(
+            sellerId,
+            normalizedName,
+            normalizedDesc,
+            normalizedShipping,
+            normalizedImage,
+            normalizedTags,
+            startPrice,
+            bidIncrement,
+            endTime,
+            normalizedRestricted
+        ));
     }
 
     public List<Product> getProductsBySellerId(Long sellerId) {
@@ -155,5 +309,19 @@ public class ProductService {
             return null;
         }
         return value.trim();
+    }
+
+    private List<String> normalizeList(List<String> values) {
+        if (values == null) {
+            return List.of();
+        }
+        LinkedHashSet<String> cleaned = new LinkedHashSet<>();
+        for (String value : values) {
+            String item = normalize(value);
+            if (item != null) {
+                cleaned.add(item);
+            }
+        }
+        return List.copyOf(cleaned);
     }
 }

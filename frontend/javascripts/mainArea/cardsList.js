@@ -1,60 +1,131 @@
-const STORAGE_KEY = "ntou_marketplace_cards";
-const CURRENT_CATEGORY = "last_page";
+import { api } from "../auth/api.js";
 
-// 用於相容舊資料，可考慮不使用
+const CURRENT_CATEGORY = "last_page";
+const DEFAULT_CATEGORY = "推薦";
+
+let requestVersion = 0;
+
+/**
+ * 將動態文字轉成安全 HTML 實體，避免商品名稱、描述等欄位造成 XSS。
+ */
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  }[char]));
+}
+
+/**
+ * 檢查圖片網址是否屬於允許的安全路徑，防止惡意協議（如 javascript:）被寫入 img src。
+ */
+function isSafeImageUrl(url) {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  return /^(\/api\/products\/images\/[A-Za-z0-9_-]+|data:image\/|https?:\/\/)/i.test(trimmed);
+}
+
+/**
+ * 將商品 tags 欄位正規化為字串陣列，避免後端舊資料為 null 時出錯。
+ */
 function normalizeCardTags(card) {
-  if (Array.isArray(card.tags) && card.tags.length > 0) {
+  if (Array.isArray(card?.tags) && card.tags.length > 0) {
     return card.tags;
   }
-  // 相容舊資料，以防萬一
   return [];
 }
 
-// 讀取商品，裡面應該會有一個 GET 請求取得商品陣列
-// AI 是建議限定某些範圍內去呼叫，比如一次呼叫20個、選了某些標籤再呼叫一次、選一個商品再呼叫……etc
-// 上面方法是為了不讓壓力給到本地篩選，以免暫存區容量爆炸，下面的function都可以考量這些情況
-// （變成這整個js都只呼叫 GET ）
-function loadStoredCards() {
-  try {
-    const raw = sessionStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.map((card, idx) => ({
-          ...card,
-          id: card.id || `prod_${idx}_${Date.now()}`,
-          tags: normalizeCardTags(card),
-        }))
-      : [];
-  } catch (e) {
-    return [];
+/**
+ * 將運送方式正規化為可顯示文字（同時相容陣列與舊版單一字串）。
+ */
+function formatShipping(shipping) {
+  if (Array.isArray(shipping)) {
+    const cleaned = shipping.filter((item) => typeof item === "string" && item.trim());
+    return cleaned.length > 0 ? cleaned.join("、") : "未指定";
   }
+  if (typeof shipping === "string" && shipping.trim()) {
+    return shipping.trim();
+  }
+  return "未指定";
 }
 
-// 更新商品
-function saveStoredCards(cards) {
-  try {
-    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(cards));
-  } catch (e) {
-    console.warn("無法將商品暫存至 sessionStorage：", e);
+/**
+ * 依分類名稱向後端查詢商品列表（GET /api/products）：
+ * - 分類為「推薦」時不帶 tag，取得所有未下架商品。
+ * - 其他分類則帶 ?tag=<分類> 由後端資料庫篩選。
+ * 使用 cache: "no-store" 確保剛上架的商品能立即顯示。
+ */
+async function fetchProductsByCategory(categoryName) {
+  const params = new URLSearchParams();
+  if (categoryName && categoryName !== DEFAULT_CATEGORY) {
+    params.set("tag", categoryName);
   }
+  const query = params.toString();
+  const path = query ? `/api/products?${query}` : "/api/products";
+  const result = await api(path, { cache: "no-store" });
+  if (!Array.isArray(result)) {
+    throw new Error("後端商品資料格式錯誤。");
+  }
+  return result;
 }
 
-let cards = loadStoredCards();
+/**
+ * 統一在商品列表區顯示載入中、無商品或錯誤訊息；
+ * 當 showRetry 為 true 時會附上「重新載入」按鈕。
+ */
+function renderStatusMessage(message, { isError = false, showRetry = false } = {}) {
+  const cardsArea = document.getElementById("cards-lists-area");
+  if (!cardsArea) return;
 
-// 商品卡片製作
+  cardsArea.replaceChildren();
+  const wrapper = document.createElement("div");
+  wrapper.className = "col-12 mt-3";
+
+  const text = document.createElement("p");
+  text.className = isError ? "text-danger mb-2" : "text-muted mb-2";
+  text.textContent = message;
+  wrapper.appendChild(text);
+
+  if (showRetry) {
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.className = "btn btn-outline-primary btn-sm";
+    retryBtn.textContent = "重新載入";
+    retryBtn.addEventListener("click", () => renderCardsByCategory());
+    wrapper.appendChild(retryBtn);
+  }
+
+  cardsArea.appendChild(wrapper);
+}
+
+/**
+ * 同步左側側邊欄分類連結的高亮樣式，確保初始載入與切換分類時顯示一致。
+ */
+function syncSidebarActiveState(categoryName) {
+  const sidebarLinks = document.querySelectorAll(".sidebar .nav-link");
+  sidebarLinks.forEach((link) => {
+    const isActive = link.textContent.trim() === categoryName;
+    link.classList.toggle("fw-bold", isActive);
+    link.classList.toggle("text-primary", isActive);
+  });
+}
+
+/**
+ * 將單筆商品資料繪製成 Bootstrap 卡片並加入主畫面容器。
+ * 所有動態文字皆經過 escapeHTML 跳脫，圖片則驗證路徑並提供載入失敗備援。
+ */
 function renderCardToDOM(productData) {
   const cardsArea = document.getElementById("cards-lists-area");
   if (!cardsArea) return;
 
   const tags = normalizeCardTags(productData);
-
-  // 判斷要顯示直購價格還是競標資訊
   const currentAuctionPrice = productData.currentPrice ?? productData.startPrice ?? 0;
   const priceInfo =
     productData.type === "direct"
-      ? `價格：NT$ ${productData.price} | 庫存：${productData.quantity}`
-      : `目前出價：NT$ ${currentAuctionPrice} | 結標時間：${formatDateTime(productData.endTime)}`;
+      ? `價格：NT$ ${escapeHTML(productData.price ?? 0)} | 庫存：${escapeHTML(productData.quantity ?? 0)}`
+      : `目前出價：NT$ ${escapeHTML(currentAuctionPrice)} | 結標時間：${escapeHTML(formatDateTime(productData.endTime))}`;
 
   const typeBadge =
     productData.type === "direct"
@@ -64,16 +135,20 @@ function renderCardToDOM(productData) {
   const isSold = productData.status === "sold";
   const statusBadge = isSold ? `<span class="badge bg-dark ms-1">已售出</span>` : "";
 
-  // 產生分類標籤 Badges（顯示除了「推薦」以外的標籤，讓畫面更清晰）
-  const displayTags = tags.filter((tag) => tag !== "推薦");
+  // 相容舊資料：若商品仍帶有「推薦」標籤則不重複顯示於卡片上
+  const displayTags = tags.filter((tag) => tag !== DEFAULT_CATEGORY);
   const tagsBadgesHTML = displayTags
     .map(
       (tag) =>
-        `<span class="badge bg-secondary-subtle text-secondary-emphasis me-1">${tag}</span>`,
+        `<span class="badge bg-secondary-subtle text-secondary-emphasis me-1">${escapeHTML(tag)}</span>`,
     )
     .join("");
 
-  // 動態在畫面上產生一張 Bootstrap 卡片按鈕（保留原 Tag 結構並附帶標籤屬性）
+  const hasSafeImage = isSafeImageUrl(productData.image);
+  const imageHTML = hasSafeImage
+    ? `<img src="${escapeHTML(productData.image.trim())}" class="card-img-top" style="height: 180px; object-fit: cover;" alt="${escapeHTML(productData.name || "商品照片")}">`
+    : `<div class="card-img-top bg-light d-flex align-items-center justify-content-center text-muted" style="height: 180px;">無商品照片</div>`;
+
   const cardElement = document.createElement("button");
   cardElement.type = "button";
   cardElement.className = `card m-2 shadow-sm col text-start p-0 border ${isSold ? "bg-light opacity-75" : "bg-white"}`;
@@ -81,68 +156,87 @@ function renderCardToDOM(productData) {
   cardElement.style.cursor = "pointer";
   cardElement.dataset.tags = tags.join(",");
   cardElement.innerHTML = `
-        ${
-          productData.image
-            ? `<img src="${productData.image}" class="card-img-top" style="height: 180px; object-fit: cover;" alt="商品照片">`
-            : `<div class="card-img-top bg-light d-flex align-items-center justify-content-center text-muted" style="height: 180px;">無商品照片</div>`
-        }
+        ${imageHTML}
         <div class="card-body">
           <div class="d-flex justify-content-between align-items-center mb-2">
-            <h5 class="card-title mb-0 text-dark">${productData.name}</h5>
+            <h5 class="card-title mb-0 text-dark">${escapeHTML(productData.name || "未命名商品")}</h5>
             <div>${typeBadge}${statusBadge}</div>
           </div>
           <div class="mb-2">${tagsBadgesHTML}</div>
-          <p class="card-text text-muted small">${productData.desc || "無詳細介紹"}</p>
+          <p class="card-text text-muted small">${escapeHTML(productData.desc || "無詳細介紹")}</p>
           <p class="card-text fw-bold mb-1 text-dark">${priceInfo}</p>
-          <small class="text-secondary">運送方式：${(Array.isArray(productData.shipping) ? productData.shipping : [productData.shipping]).join("、")}</small>
+          <small class="text-secondary">運送方式：${escapeHTML(formatShipping(productData.shipping))}</small>
         </div>
       `;
 
-  // 點擊卡片跳轉至商品詳細頁 cardInfo.html
+  // 若圖片載入失敗，替換成「無商品照片」佔位區塊
+  const imgEl = cardElement.querySelector("img.card-img-top");
+  if (imgEl) {
+    imgEl.addEventListener("error", () => {
+      const placeholder = document.createElement("div");
+      placeholder.className =
+        "card-img-top bg-light d-flex align-items-center justify-content-center text-muted";
+      placeholder.style.height = "180px";
+      placeholder.textContent = "無商品照片";
+      imgEl.replaceWith(placeholder);
+    });
+  }
+
+  // 點擊卡片跳轉至商品詳細頁 cardInfo.html（暫保留寫入 ntou_selected_product 供詳情頁讀取）
   cardElement.addEventListener("click", () => {
-    sessionStorage.setItem("ntou_selected_product", JSON.stringify(productData));
+    try {
+      sessionStorage.setItem("ntou_selected_product", JSON.stringify(productData));
+    } catch (e) {
+      console.warn("暫存選取商品失敗：", e);
+    }
     const query = productData.id ? `?id=${encodeURIComponent(productData.id)}` : "";
     window.location.assign(`./cardInfo.html${query}`);
   });
 
-  // 加入到主畫面的商品卡容器內
   cardsArea.appendChild(cardElement);
 }
 
-// 根據當下所選標籤讀取畫面
-function renderCardsByCategory() {
-  const categoryName = sessionStorage.getItem(CURRENT_CATEGORY);
-
-  // 1. 更新右側上方的大標題
+/**
+ * 依據目前選中的分類向後端取得商品並重新渲染畫面。
+ * 使用遞增 requestVersion 防止快速連點分類時，較晚返回的舊請求覆蓋新結果。
+ */
+async function renderCardsByCategory() {
+  const categoryName = sessionStorage.getItem(CURRENT_CATEGORY) || DEFAULT_CATEGORY;
   const titleEl = document.getElementById("category-title");
   if (titleEl) {
     titleEl.textContent = categoryName;
   }
 
-  // 2. 取得並清空商品卡區域
   const cardsArea = document.getElementById("cards-lists-area");
   if (!cardsArea) return;
-  cardsArea.innerHTML = "";
 
-  // 3. 讀取最新商品列表並依所選分類標籤篩選
-  cards = loadStoredCards();
-  const filteredCards = cards.filter((card) => {
-    const tags = normalizeCardTags(card);
-    return tags.includes(categoryName) && card.status !== "delisted";
-  });
+  const currentVersion = ++requestVersion;
+  renderStatusMessage("商品載入中…");
 
-  if (filteredCards.length === 0) {
-    const emptyMsg = document.createElement("p");
-    emptyMsg.className = "text-muted mt-3";
-    emptyMsg.textContent = `目前「${categoryName}」尚無商品。`;
-    cardsArea.appendChild(emptyMsg);
-    return;
+  try {
+    const products = await fetchProductsByCategory(categoryName);
+    if (currentVersion !== requestVersion) return;
+
+    cardsArea.replaceChildren();
+    if (products.length === 0) {
+      renderStatusMessage(`目前「${categoryName}」尚無商品。`);
+      return;
+    }
+
+    products.forEach((productData) => renderCardToDOM(productData));
+  } catch (error) {
+    if (currentVersion !== requestVersion) return;
+    const message =
+      error instanceof TypeError
+        ? "無法連線至伺服器，請確認 Spring Boot 後端仍在執行。"
+        : error.message || "載入商品失敗，請稍後再試。";
+    renderStatusMessage(message, { isError: true, showRetry: true });
   }
-
-  filteredCards.forEach((productData) => renderCardToDOM(productData));
 }
 
-// 根據所選標籤更改畫面
+/**
+ * 綁定左側分類導覽列點擊事件，切換分類並重新向後端查詢商品。
+ */
 function bindSidebarLinks() {
   const sidebarLinks = document.querySelectorAll(".sidebar .nav-link");
   sidebarLinks.forEach((link) => {
@@ -151,50 +245,41 @@ function bindSidebarLinks() {
       const selectedCategory = link.textContent.trim();
       if (!selectedCategory) return;
 
-      // 更新左側導覽列選中狀態樣式
-      sidebarLinks.forEach((l) => l.classList.remove("fw-bold", "text-primary"));
-      link.classList.add("fw-bold", "text-primary");
-
-      // 根據所選欄位切換大標題與商品卡片
+      syncSidebarActiveState(selectedCategory);
       sessionStorage.setItem(CURRENT_CATEGORY, selectedCategory);
       renderCardsByCategory();
     });
   });
 }
 
-// 新增卡片（考慮如果商品數量多的情況，可能不需要直接篩過直接再呼叫renderCardToDOM）
-function addCards(productData) {
-  // 確保每個新增的商品都有唯一 id 與至少一個標籤
-  const tags = normalizeCardTags(productData);
-  const id = productData.id || `prod_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-  const normalizedProduct = { ...productData, id, tags };
-
-  // 1. 將表單送來的物件推入陣列並同步至 sessionStorage，連後端後會改
-  cards = loadStoredCards();
-  cards.push(normalizedProduct);
-  saveStoredCards(cards);
-
-  // 2. 若當前頁面有 #cards-lists-area 且符合目前分類則立即渲染
-  if (tags.includes(CURRENT_CATEGORY)) {
-    renderCardToDOM(normalizedProduct);
-  }
-}
-
-// 初始化
+/**
+ * 首頁商品列表初始化：設定預設分類、同步側邊欄高亮、綁定事件並首次載入商品。
+ */
 function initCardsList() {
-  if(sessionStorage.getItem(CURRENT_CATEGORY) === null){
-    sessionStorage.setItem(CURRENT_CATEGORY, "推薦");
+  if (sessionStorage.getItem(CURRENT_CATEGORY) === null) {
+    sessionStorage.setItem(CURRENT_CATEGORY, DEFAULT_CATEGORY);
   }
+  const currentCategory = sessionStorage.getItem(CURRENT_CATEGORY) || DEFAULT_CATEGORY;
+  syncSidebarActiveState(currentCategory);
   bindSidebarLinks();
   renderCardsByCategory();
 }
 
-// 使時間易閱讀
+/**
+ * 將後端回傳的結標時間（ISO-8601 Instant）轉換為本地時間顯示（YYYY/MM/DD HH:mm）。
+ */
 function formatDateTime(rawTime) {
   if (!rawTime) return "";
-  return rawTime.replace(/-/g, "/").replace("T", "-");
+  const date = new Date(rawTime);
+  if (Number.isNaN(date.getTime())) {
+    return String(rawTime).replace(/-/g, "/").replace("T", " ");
+  }
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  const h = String(date.getHours()).padStart(2, "0");
+  const min = String(date.getMinutes()).padStart(2, "0");
+  return `${y}/${m}/${d} ${h}:${min}`;
 }
 
 window.addEventListener("DOMContentLoaded", initCardsList);
-
-export { addCards };
