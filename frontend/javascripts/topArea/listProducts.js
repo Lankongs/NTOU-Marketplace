@@ -1,4 +1,10 @@
+import { api, post } from "../auth/api.js";
 import { addCards } from "../mainArea/cardsList.js";
+
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+const MAX_IMAGE_DIMENSION = 1200;
+const IMAGE_QUALITY = 0.82;
+const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 // 初始化
 function init() {
@@ -9,8 +15,7 @@ function init() {
   }
 }
 
-// 將圖片檔案讀取為 Data URL（讓跨頁面跳轉回 index.html 後仍可預覽圖片）
-// 可能要考慮一下儲存圖片的方式需獨立解決，裡面應該會有一個 PUT / POST 請求
+// 保留給尚未串接後端的競標模式使用
 function readFileAsDataURL(file) {
   return new Promise((resolve) => {
     const reader = new FileReader();
@@ -18,6 +23,160 @@ function readFileAsDataURL(file) {
     reader.onerror = () => resolve("");
     reader.readAsDataURL(file);
   });
+}
+
+/**
+ * 將使用者選取的圖片檔案載入成可供 Canvas 繪製的圖片物件並取得原始寬高。
+ * 優先使用效能較佳的 createImageBitmap；若瀏覽器不支援則改用 Image 物件備援。
+ * 回傳的 close() 用於繪製完成後釋放圖片記憶體。
+ */
+function loadImageSource(file) {
+  if (typeof createImageBitmap === "function") {
+    return createImageBitmap(file).then((bitmap) => ({
+      source: bitmap,
+      width: bitmap.width,
+      height: bitmap.height,
+      close: () => bitmap.close(),
+    }));
+  }
+
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve({
+        source: img,
+        width: img.naturalWidth,
+        height: img.naturalHeight,
+        close: () => {},
+      });
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("無法讀取圖片檔案，請確認格式是否正確。"));
+    };
+    img.src = url;
+  });
+}
+
+/**
+ * 將 canvas.toBlob() 的回呼介面包裝成 Promise，
+ * 方便以 async / await 取得壓縮後的圖片二進位檔（Blob）。
+ */
+function canvasToBlob(canvas, type, quality) {
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), type, quality);
+  });
+}
+
+/**
+ * 在上傳前使用離屏 Canvas 壓縮圖片以節省資料庫空間：
+ * 1. 驗證檔案為圖片，並將最長邊等比縮放至 1200px 以內。
+ * 2. 優先轉存為 WebP（品質 0.82）；若瀏覽器不支援 WebP 編碼則補白底改轉 JPEG。
+ * 3. 若原圖本身已是支援格式、未縮放且檔案更小，則直接沿用原圖。
+ * 4. 最後確認檔案大小不超過 2MB 後回傳 File 物件。
+ */
+async function compressImageFile(file) {
+  if (!file || !file.type || !file.type.startsWith("image/")) {
+    throw new Error("請選擇有效的圖片檔案（JPEG、PNG 或 WebP）。");
+  }
+
+  const loaded = await loadImageSource(file);
+  try {
+    const { source, width, height } = loaded;
+    const longestSide = Math.max(width, height);
+    const scale = longestSide > MAX_IMAGE_DIMENSION ? MAX_IMAGE_DIMENSION / longestSide : 1;
+    const targetWidth = Math.max(1, Math.round(width * scale));
+    const targetHeight = Math.max(1, Math.round(height * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = targetWidth;
+    canvas.height = targetHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new Error("瀏覽器無法處理圖片壓縮，請稍後再試。");
+    }
+    ctx.drawImage(source, 0, 0, targetWidth, targetHeight);
+
+    let blob = await canvasToBlob(canvas, "image/webp", IMAGE_QUALITY);
+    if (!blob || blob.type !== "image/webp") {
+      // 少數不支援 WebP 編碼的瀏覽器降級為 JPEG，先填白底避免透明 PNG 變黑底
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, targetWidth, targetHeight);
+      ctx.drawImage(source, 0, 0, targetWidth, targetHeight);
+      blob = await canvasToBlob(canvas, "image/jpeg", IMAGE_QUALITY);
+    }
+
+    if (!blob) {
+      throw new Error("圖片壓縮失敗，請更換圖片再試。");
+    }
+
+    let resultFile;
+    if (
+      scale === 1 &&
+      ALLOWED_IMAGE_TYPES.has(file.type) &&
+      file.size <= blob.size
+    ) {
+      resultFile = file;
+    } else {
+      const ext = blob.type === "image/webp" ? ".webp" : ".jpg";
+      const baseName = (file.name || "product").replace(/\.[^.]+$/, "");
+      resultFile = new File([blob], `${baseName}${ext}`, { type: blob.type });
+    }
+
+    if (resultFile.size > MAX_IMAGE_BYTES) {
+      throw new Error("壓縮後圖片仍超過 2MB，請選擇較小的圖片。");
+    }
+    return resultFile;
+  } finally {
+    loaded.close();
+  }
+}
+
+/**
+ * 壓縮並上傳商品圖片至後端（POST /api/products/images）：
+ * 先呼叫 compressImageFile() 壓縮，再向 /api/auth/csrf 取得 CSRF Token，
+ * 以 multipart/form-data 送出（若遇 403 會重取 Token 重試一次），
+ * 成功後回傳後端核發的圖片路徑（例如 /api/products/images/{id}）供寫入 productData.image。
+ */
+async function uploadProductImage(file) {
+  const compressedFile = await compressImageFile(file);
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const csrf = await api("/api/auth/csrf");
+    const formData = new FormData();
+    formData.append("file", compressedFile);
+
+    const response = await fetch("/api/products/images", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { [csrf.headerName]: csrf.token },
+      body: formData,
+    });
+
+    let result = null;
+    try {
+      result = await response.json();
+    } catch {
+      // 非 JSON 錯誤仍保留狀態碼
+    }
+
+    if (response.status === 403 && attempt === 0) {
+      continue;
+    }
+    if (!response.ok) {
+      const error = new Error(result?.message || `圖片上傳失敗（HTTP ${response.status}）。`);
+      error.status = response.status;
+      throw error;
+    }
+    if (typeof result?.url !== "string" || !result.url) {
+      throw new Error("圖片上傳回應格式不正確。");
+    }
+    return result.url;
+  }
+
+  throw new Error("驗證已失效，請重新整理後再試。");
 }
 
 // 取得本地當前時間字串（格式為 YYYY-MM-DDTHH:mm），用於設定 datetime-local 的 min 屬性
@@ -32,7 +191,6 @@ function getCurrentLocalDateTimeString() {
 }
 
 // 初始化 addProducts.html 上的表單互動與送出事件
-// addCards會使用 PUT / POST 請求
 function initProductForm(formArea) {
   // 預設渲染「直購模式」的欄位（此時競標欄位完全不在 DOM 中）
   renderDynamicFields("direct");
@@ -62,12 +220,15 @@ function initProductForm(formArea) {
     });
   });
 
-  // 暫時將商品內容存入前端並導回 index.html，後端完成會改
   const form = formArea.querySelector("#product-listing-form");
   if (!form) return;
 
+  const submitButton = form.querySelector('button[type="submit"]');
+  let isSubmitting = false;
+
   form.addEventListener("submit", async function (event) {
     event.preventDefault(); // 阻止頁面預設跳轉
+    if (isSubmitting) return;
 
     // 0. 檢查並收集商品標籤（確保每張商品卡皆有一個以上的標籤）
     const checkedTags = Array.from(
@@ -79,24 +240,14 @@ function initProductForm(formArea) {
       return;
     }
 
-    // 自動附上「推薦」與「我的商品」標籤，合併使用者勾選的分類標籤（去重）
-    const allTags = Array.from(new Set(["推薦", "我的商品", ...checkedTags]));
-
     // 1. 判斷當前模式（直購 / 競標）
     const selectedType = formArea.querySelector(
       'input[name="listingType"]:checked',
     ).value;
 
-    // 2. 處理圖片（若有上傳圖片，轉為 Data URL 以支援跨頁面顯示）
-    const imageInput = document.getElementById("prod-image");
-    let imageUrl = "";
-    if (imageInput && imageInput.files && imageInput.files[0]) {
-      imageUrl = await readFileAsDataURL(imageInput.files[0]);
-    }
-
-    // 3. 收集共用欄位（包含多標籤陣列 tags 與多選運送方式 shipping）
+    // 2. 收集運送方式（多選陣列）
     const selectedShippings = Array.from(
-      document.querySelectorAll(".prod-shipping-cb:checked")
+      document.querySelectorAll(".prod-shipping-cb:checked"),
     ).map((cb) => cb.value);
 
     if (selectedShippings.length === 0) {
@@ -104,26 +255,84 @@ function initProductForm(formArea) {
       return;
     }
 
-    let productData = {
-      type: selectedType, // "direct" 或 "auction"
-      name: document.getElementById("prod-name").value,
-      desc: document.getElementById("prod-desc").value,
-      shipping: selectedShippings,
-      image: imageUrl,
-      tags: allTags,
-      status: "selling", // selling: 販售中, delisted: 已下架, sold: 已售出
-    };
+    const imageInput = document.getElementById("prod-image");
+    const selectedFile = imageInput?.files?.[0] || null;
 
-    // 4. 根據模式收集專屬欄位
     if (selectedType === "direct") {
-      // 【直購模式】
-      productData.price = Number(document.getElementById("direct-price").value);
-      productData.quantity = Number(
-        document.getElementById("direct-quantity").value,
-      );
-    } else if (selectedType === "auction") {
-      // 【競標模式】起標價統一設置為 currentPrice，並保留 startPrice 供向下相容
-      // 1. 檢查結標時間不可定在當前時間之前
+      // 【直購模式】：串接後端 API，不寫入 sessionStorage
+      const name = document.getElementById("prod-name").value.trim();
+      const desc = document.getElementById("prod-desc").value.trim();
+      const price = Number(document.getElementById("direct-price").value);
+      const quantity = Number(document.getElementById("direct-quantity").value);
+
+      if (!name) {
+        alert("請輸入商品名稱！");
+        document.getElementById("prod-name").focus();
+        return;
+      }
+      if (!Number.isInteger(price) || price < 0) {
+        alert("價格必須為 0 以上的整數！");
+        document.getElementById("direct-price").focus();
+        return;
+      }
+      if (!Number.isInteger(quantity) || quantity < 1) {
+        alert("數量必須為 1 以上的整數！");
+        document.getElementById("direct-quantity").focus();
+        return;
+      }
+
+      const allTags = Array.from(new Set(["推薦", ...checkedTags]));
+
+      isSubmitting = true;
+      if (submitButton) {
+        submitButton.disabled = true;
+        submitButton.textContent = "刊登中…";
+      }
+
+      try {
+        let imageUrl = "";
+        if (selectedFile) {
+          imageUrl = await uploadProductImage(selectedFile);
+        }
+
+        const productData = {
+          type: selectedType,
+          name,
+          desc,
+          shipping: selectedShippings,
+          image: imageUrl,
+          tags: allTags,
+          status: "selling",
+          price,
+          quantity,
+        };
+
+        await post("/api/products", productData);
+        alert("商品上架成功！");
+        window.location.assign("./index.html");
+      } catch (error) {
+        if (error?.status === 401) {
+          alert("請先登入後再刊登商品。");
+          window.location.assign("./login.html");
+          return;
+        }
+        const message =
+          error instanceof TypeError
+            ? "無法連線至伺服器，請確認 Spring Boot 後端仍在執行。"
+            : error.message || "刊登商品失敗，請稍後再試。";
+        alert(message);
+        isSubmitting = false;
+        if (submitButton) {
+          submitButton.disabled = false;
+          submitButton.textContent = "確認刊登";
+        }
+      }
+      return;
+    }
+
+    if (selectedType === "auction") {
+      // 【競標模式】：暫維持原前端流程，待後續串接競標 API
+      const allTags = Array.from(new Set(["推薦", "我的商品", ...checkedTags]));
       const endTimeInput = document.getElementById("auction-end-time");
       const endTimeValue = endTimeInput ? endTimeInput.value : "";
       const endTimeMs = new Date(endTimeValue).getTime();
@@ -134,7 +343,6 @@ function initProductForm(formArea) {
         return;
       }
 
-      // 2. 檢查壓哨出價限制時間不可大於或等於總競標時間（避免一上架即進入限制出價階段而無人可出價）
       const restrictedMinutes = Number(
         document.getElementById("auction-restricted-minutes").value || 0,
       );
@@ -149,24 +357,35 @@ function initProductForm(formArea) {
         return;
       }
 
+      let imageUrl = "";
+      if (selectedFile) {
+        imageUrl = await readFileAsDataURL(selectedFile);
+      }
+
       const startPrice = Number(
         document.getElementById("auction-start-price").value,
       );
-      productData.currentPrice = startPrice;
-      productData.startPrice = startPrice;
-      productData.bidIncrement = Number(
-        document.getElementById("auction-bid-increment").value,
-      );
-      productData.endTime = endTimeValue;
-      productData.restrictedMinutes = restrictedMinutes;
-      productData.bids = [];
+      const productData = {
+        type: selectedType,
+        name: document.getElementById("prod-name").value,
+        desc: document.getElementById("prod-desc").value,
+        shipping: selectedShippings,
+        image: imageUrl,
+        tags: allTags,
+        status: "selling",
+        currentPrice: startPrice,
+        startPrice,
+        bidIncrement: Number(
+          document.getElementById("auction-bid-increment").value,
+        ),
+        endTime: endTimeValue,
+        restrictedMinutes,
+        bids: [],
+      };
+
+      addCards(productData);
+      window.location.assign("./index.html");
     }
-
-    // 5. 將物件傳給 cardsList.js 的 addCards 函數儲存
-    addCards(productData);
-
-    // 6. 成功新增商品後，跳轉回 index.html 主畫面
-    window.location.assign("./index.html");
   });
 }
 
@@ -180,7 +399,7 @@ function renderDynamicFields(type) {
     container.innerHTML = `
           <div class="row">
             <div class="col-md-6 mb-3">
-              <label for="h-price" class="form-label">價格 <span class="text-danger">*</span></label>
+              <label for="direct-price" class="form-label">價格 <span class="text-danger">*</span></label>
               <input type="number" class="form-control" id="direct-price" placeholder="NT$" min="0" required>
             </div>
             <div class="col-md-6 mb-3">

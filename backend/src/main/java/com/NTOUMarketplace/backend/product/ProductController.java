@@ -8,12 +8,17 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import com.NTOUMarketplace.backend.auth.MemberRepository;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/api/products")
@@ -27,6 +32,42 @@ public class ProductController {
         MemberRepository members) {
     this.productService = productService;
     this.members = members;
+    }
+
+    public record CreateProductRequest(
+        String type,
+        String name,
+        String desc,
+        List<String> shipping,
+        String image,
+        List<String> tags,
+        String status,
+        Integer price,
+        Integer quantity
+    ) {}
+
+    @PostMapping
+    public ResponseEntity<Product> createProduct(
+            @RequestBody CreateProductRequest body,
+            Authentication auth) {
+        if (auth == null || !auth.isAuthenticated() || auth instanceof AnonymousAuthenticationToken) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "請先登入。");
+        }
+        var member = members.find(auth.getName()).orElseThrow(() ->
+            new ResponseStatusException(HttpStatus.UNAUTHORIZED, "會員已不存在，請重新登入。"));
+
+        Product created = productService.createDirectProduct(
+            member.id(),
+            body.type(),
+            body.name(),
+            body.desc(),
+            body.shipping(),
+            body.image(),
+            body.tags(),
+            body.price(),
+            body.quantity()
+        );
+        return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
     @GetMapping

@@ -16,7 +16,7 @@ public class Product {
     private String type;
     private String name;
     private String desc;
-    private String shipping;
+    private List<String> shipping;
     private String image;
     private List<String> tags;
     private String status = "selling"; // 預設販售中
@@ -35,13 +35,36 @@ public class Product {
     public Product() {
     }
 
+    public static Product createDirect(
+            Long sellerId,
+            String name,
+            String desc,
+            List<String> shipping,
+            String image,
+            List<String> tags,
+            Integer price,
+            Integer quantity) {
+        Product product = new Product();
+        product.sellerId = sellerId;
+        product.type = "direct";
+        product.name = name;
+        product.desc = desc;
+        product.shipping = shipping;
+        product.image = image;
+        product.tags = tags;
+        product.status = "selling";
+        product.price = price;
+        product.quantity = quantity;
+        return product;
+    }
+
     public Long getSellerId() { return sellerId; }
     public String getStatus() { return status; }
     public String getId() { return id; }
     public String getType() { return type; }
     public String getName() { return name; }
     public String getDesc() { return desc; }
-    public String getShipping() { return shipping; }
+    public List<String> getShipping() { return shipping; }
     public String getImage() { return image; }
     public List<String> getTags() { return tags; }
     public Integer getPrice() { return price; }
