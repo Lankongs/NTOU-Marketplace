@@ -1,43 +1,76 @@
-const STORAGE_KEY = "ntou_marketplace_cards";
+import { api } from "../auth/api.js";
+
+let myProducts = [];
 let currentFilter = "全部商品";
 let currentEditingId = null;
+let requestVersion = 0;
+let isLoading = false;
+let loadError = null;
 
-// 將圖片檔案讀取為 Data URL（讓跨頁面跳轉回 index.html 後仍可預覽圖片）
-function readFileAsDataURL(file) {
-  return new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result || "");
-    reader.onerror = () => resolve("");
-    reader.readAsDataURL(file);
-  });
+/**
+ * 將動態文字轉成安全 HTML 實體，避免商品名稱、描述等欄位造成 XSS。
+ */
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  }[char]));
 }
 
-// 讀取商品
-function loadStoredCards() {
-  try {
-    const raw = sessionStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.map((card, idx) => ({
-      ...card,
-      id: card.id || `prod_${idx}_${Date.now()}`,
-      status: card.status === "delisted" ? "delisted" : (card.status === "sold" ? "sold" : "selling"), // selling: 販售中, delisted: 已下架, sold: 已售出
-      tags: Array.isArray(card.tags) && card.tags.length > 0 ? card.tags : ["推薦", "我的商品"],
-    }));
-  } catch (e) {
-    console.warn("解析商品資料失敗：", e);
-    return [];
-  }
+/**
+ * 檢查圖片網址是否屬於允許的安全路徑，防止惡意協議被寫入 img src。
+ */
+function isSafeImageUrl(url) {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  return /^(\/api\/products\/images\/[A-Za-z0-9_-]+|data:image\/|https?:\/\/)/i.test(trimmed);
 }
 
-// 更新商品
-function saveStoredCards(cards) {
-  try {
-    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(cards));
-  } catch (e) {
-    console.warn("無法將商品暫存至 sessionStorage：", e);
+/**
+ * 將運送方式正規化為字串陣列，相容陣列與舊版單一字串。
+ */
+function normalizeShipping(shipping) {
+  if (Array.isArray(shipping)) {
+    return shipping
+      .filter((item) => typeof item === "string" && item.trim())
+      .map((item) => item.trim());
   }
+  if (typeof shipping === "string" && shipping.trim()) {
+    return [shipping.trim()];
+  }
+  return [];
+}
+
+/**
+ * 將運送方式正規化為卡片顯示文字。
+ */
+function formatShipping(shipping) {
+  const list = normalizeShipping(shipping);
+  return list.length > 0 ? list.join("、") : "未指定";
+}
+
+/**
+ * 正規化後端回傳的商品資料：
+ * - 若舊資料沒有 status 欄位，比照後端查詢規則視為 selling（販售中）。
+ */
+function normalizeProduct(product) {
+  const status =
+    product?.status === "delisted"
+      ? "delisted"
+      : product?.status === "sold"
+        ? "sold"
+        : "selling";
+
+  return {
+    ...product,
+    id: product?.id != null ? String(product.id) : "",
+    status,
+    tags: Array.isArray(product?.tags) ? product.tags : [],
+    shipping: normalizeShipping(product?.shipping),
+  };
 }
 
 // 將結標時間（含 ISO-8601 Instant）轉為本地時間顯示（YYYY/MM/DD HH:mm）
@@ -55,15 +88,76 @@ function formatDateTime(rawTime) {
   return `${y}/${m}/${d} ${h}:${min}`;
 }
 
-// 目前是從商品陣列中篩出自己的商品，但之後應該會接api
-// 裡面應該會有一個 GET 請求取得商品陣列，篩選or直接get問題見cardList.js的loadStoredCards註解
-function getMyProducts(cards) {
-  // 篩選屬於我的商品（tags 含「我的商品」或是使用者發布的商品，若無標籤預設全部為可管理商品）
-  const myCards = cards.filter((card) => {
-    if (!card.tags) return true;
-    return card.tags.includes("我的商品");
-  });
-  return myCards.length > 0 ? myCards : cards;
+/**
+ * 在商品卡片區顯示載入中或錯誤狀態訊息，必要時提供重新載入按鈕。
+ */
+function renderStatusMessage(message, { isError = false, showRetry = false } = {}) {
+  const cardsArea = document.getElementById("self-cards-area");
+  const emptyState = document.getElementById("self-empty-state");
+  if (!cardsArea) return;
+
+  if (emptyState) emptyState.hidden = true;
+  cardsArea.replaceChildren();
+
+  const wrapper = document.createElement("div");
+  wrapper.className = "col-12 mt-3";
+
+  const text = document.createElement("p");
+  text.className = isError ? "text-danger mb-2" : "text-muted mb-2";
+  text.textContent = message;
+  wrapper.appendChild(text);
+
+  if (showRetry) {
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.className = "btn btn-outline-primary btn-sm";
+    retryBtn.textContent = "重新載入";
+    retryBtn.addEventListener("click", () => loadMyProducts());
+    wrapper.appendChild(retryBtn);
+  }
+
+  cardsArea.appendChild(wrapper);
+}
+
+/**
+ * 向後端取得目前登入會員在資料庫中的所有商品（GET /api/products/mine）。
+ * 使用遞增 requestVersion 避免較晚返回的舊請求覆蓋最新畫面。
+ */
+async function loadMyProducts() {
+  const currentVersion = ++requestVersion;
+  isLoading = true;
+  loadError = null;
+
+  const titleEl = document.getElementById("filter-title");
+  if (titleEl) titleEl.textContent = currentFilter;
+  renderStatusMessage("商品載入中…");
+
+  try {
+    const result = await api("/api/products/mine", { cache: "no-store" });
+    if (currentVersion !== requestVersion) return;
+
+    if (!Array.isArray(result)) {
+      throw new Error("後端商品資料格式錯誤。");
+    }
+
+    myProducts = result.map(normalizeProduct);
+    isLoading = false;
+    renderSelfCards();
+  } catch (error) {
+    if (currentVersion !== requestVersion) return;
+    isLoading = false;
+
+    if (error?.status === 401) {
+      window.location.assign("./login.html");
+      return;
+    }
+
+    loadError =
+      error instanceof TypeError
+        ? "無法連線至伺服器，請確認 Spring Boot 後端仍在執行。"
+        : error.message || "載入商品失敗，請稍後再試。";
+    renderStatusMessage(loadError, { isError: true, showRetry: true });
+  }
 }
 
 // 畫面處理
@@ -74,12 +168,21 @@ function renderSelfCards() {
   const countBadge = document.getElementById("product-count-badge");
 
   if (!cardsArea) return;
-  cardsArea.innerHTML = "";
+  if (titleEl) titleEl.textContent = currentFilter;
 
-  const allCards = loadStoredCards();
-  const myProducts = getMyProducts(allCards);
+  if (isLoading) {
+    renderStatusMessage("商品載入中…");
+    return;
+  }
 
-  // 依照側邊欄分類篩選
+  if (loadError) {
+    renderStatusMessage(loadError, { isError: true, showRetry: true });
+    return;
+  }
+
+  cardsArea.replaceChildren();
+
+  // 依照側邊欄分類篩選資料庫取回的會員商品
   const filtered = myProducts.filter((product) => {
     if (currentFilter === "全部商品") return true;
     if (currentFilter === "販售中") return product.status === "selling" || product.status === "active";
@@ -90,7 +193,6 @@ function renderSelfCards() {
     return true;
   });
 
-  if (titleEl) titleEl.textContent = currentFilter;
   if (countBadge) countBadge.textContent = `${filtered.length} 件`;
 
   if (filtered.length === 0) {
@@ -118,44 +220,64 @@ function renderSelfCards() {
       statusBadge = `<span class="badge bg-dark">已售出</span>`;
     }
 
+    const currentAuctionPrice = product.currentPrice ?? product.startPrice ?? 0;
     const priceText =
       product.type === "direct"
-        ? `價格：NT$ ${product.price ?? 0} ｜ 庫存：${product.quantity ?? 1}`
-        : `起標/目前出價：NT$ ${product.currentPrice ?? product.startPrice ?? 0} ｜ 結標時間：${formatDateTime(product.endTime)}`;
+        ? `價格：NT$ ${escapeHTML(product.price ?? 0)} ｜ 庫存：${escapeHTML(product.quantity ?? 0)}`
+        : `起標/目前出價：NT$ ${escapeHTML(currentAuctionPrice)} ｜ 結標時間：${escapeHTML(formatDateTime(product.endTime))}`;
+
+    const hasSafeImage = isSafeImageUrl(product.image);
+    const imageHTML = hasSafeImage
+      ? `<img src="${escapeHTML(product.image.trim())}" class="card-img-top" style="height: 180px; object-fit: cover;" alt="${escapeHTML(product.name || "商品照片")}">`
+      : `<div class="card-img-top bg-light d-flex align-items-center justify-content-center text-muted" style="height: 180px;">無商品照片</div>`;
+
+    const safeName = escapeHTML(product.name || "未命名商品");
+    const safeDesc = escapeHTML(product.desc || "無描述");
+    const safeShipping = escapeHTML(formatShipping(product.shipping));
+    const safeId = escapeHTML(product.id);
 
     col.innerHTML = `
       <div class="card h-100 shadow-sm border ${isDelisted || isSold ? "opacity-75 bg-light" : "bg-white"}">
         <div class="position-relative">
-          ${
-            product.image
-              ? `<img src="${product.image}" class="card-img-top" style="height: 180px; object-fit: cover;" alt="商品照片">`
-              : `<div class="card-img-top bg-light d-flex align-items-center justify-content-center text-muted" style="height: 180px;">無商品照片</div>`
-          }
+          ${imageHTML}
           <div class="position-absolute top-0 start-0 m-2 d-flex gap-1">
             ${typeBadge}
             ${statusBadge}
           </div>
         </div>
         <div class="card-body d-flex flex-column">
-          <h5 class="card-title text-truncate mb-2 text-dark" title="${product.name}">${product.name}</h5>
-          <p class="card-text text-muted small text-truncate mb-2">${product.desc || "無描述"}</p>
+          <h5 class="card-title text-truncate mb-2 text-dark" title="${safeName}">${safeName}</h5>
+          <p class="card-text text-muted small text-truncate mb-2">${safeDesc}</p>
           <p class="card-text fw-bold text-dark mb-1 small">${priceText}</p>
-          <p class="card-text text-secondary small mb-3">運送方式：${(Array.isArray(product.shipping) ? product.shipping : [product.shipping]).join("、")}</p>
+          <p class="card-text text-secondary small mb-3">運送方式：${safeShipping}</p>
 
           <div class="mt-auto pt-2 border-top d-flex gap-2 justify-content-between">
-            <button type="button" class="btn btn-outline-primary btn-sm flex-fill btn-edit" data-id="${product.id}" ${isSold ? 'disabled title="已售出商品無法編輯"' : ""}>
+            <button type="button" class="btn btn-outline-primary btn-sm flex-fill btn-edit" data-id="${safeId}" ${isSold ? 'disabled title="已售出商品無法編輯"' : ""}>
               <i class="bi bi-pencil-square me-1"></i>編輯
             </button>
-            <button type="button" class="btn ${isDelisted ? "btn-outline-success" : isSold ? "btn-outline-secondary" : "btn-outline-warning"} btn-sm flex-fill btn-toggle-status" data-id="${product.id}" data-delisted="${isDelisted}" ${isSold ? 'disabled title="已售出商品無法切換上下架"' : ""}>
+            <button type="button" class="btn ${isDelisted ? "btn-outline-success" : isSold ? "btn-outline-secondary" : "btn-outline-warning"} btn-sm flex-fill btn-toggle-status" data-id="${safeId}" data-delisted="${isDelisted}" ${isSold ? 'disabled title="已售出商品無法切換上下架"' : ""}>
               <i class="bi ${isDelisted ? "bi-arrow-up-circle" : isSold ? "bi-check-circle" : "bi-arrow-down-circle"} me-1"></i>${isDelisted ? "重新上架" : isSold ? "已售出" : "下架"}
             </button>
-            <button type="button" class="btn btn-outline-danger btn-sm btn-delete" data-id="${product.id}" title="刪除商品">
+            <button type="button" class="btn btn-outline-danger btn-sm btn-delete" data-id="${safeId}" title="刪除商品">
               <i class="bi bi-trash"></i>
             </button>
           </div>
         </div>
       </div>
     `;
+
+    // 若圖片載入失敗，替換成「無商品照片」佔位區塊
+    const imgEl = col.querySelector("img.card-img-top");
+    if (imgEl) {
+      imgEl.addEventListener("error", () => {
+        const placeholder = document.createElement("div");
+        placeholder.className =
+          "card-img-top bg-light d-flex align-items-center justify-content-center text-muted";
+        placeholder.style.height = "180px";
+        placeholder.textContent = "無商品照片";
+        imgEl.replaceWith(placeholder);
+      });
+    }
 
     // 綁定編輯事件
     const editBtn = col.querySelector(".btn-edit");
@@ -173,10 +295,9 @@ function renderSelfCards() {
   });
 }
 
-// 調整上下架，裡面應該會有一個 PUT / POST / PATCH 請求
+// TODO：待串接後端上下架 API（PATCH /api/products/{id}/delist、/relist）
 function toggleProductStatus(productId) {
-  const cards = loadStoredCards();
-  const target = cards.find((c) => String(c.id) === String(productId));
+  const target = myProducts.find((c) => String(c.id) === String(productId));
   if (!target) return;
 
   if (target.status === "sold") {
@@ -184,33 +305,20 @@ function toggleProductStatus(productId) {
     return;
   }
 
-  const willDelist = target.status !== "delisted";
-  const actionText = willDelist ? "下架" : "重新上架";
-
-  if (!confirm(`確定要將「${target.name}」${actionText}嗎？`)) return;
-
-  target.status = willDelist ? "delisted" : "selling";
-  saveStoredCards(cards);
-  renderSelfCards();
+  alert("商品上下架 API 尚未串接。");
 }
 
-// 刪除畫面，裡面應該會有一個 DELETE 請求
+// TODO：待串接後端刪除商品 API
 function deleteProduct(productId) {
-  const cards = loadStoredCards();
-  const target = cards.find((c) => String(c.id) === String(productId));
+  const target = myProducts.find((c) => String(c.id) === String(productId));
   if (!target) return;
 
-  if (!confirm(`確定要永久刪除「${target.name}」嗎？此操作無法復原！`)) return;
-
-  const updatedCards = cards.filter((c) => String(c.id) !== String(productId));
-  saveStoredCards(updatedCards);
-  renderSelfCards();
+  alert("商品刪除 API 尚未串接。");
 }
 
-// 編輯畫面
+// 編輯畫面：從資料庫載入的 myProducts 預填編輯彈窗
 function openEditModal(productId) {
-  const cards = loadStoredCards();
-  const product = cards.find((c) => String(c.id) === String(productId));
+  const product = myProducts.find((c) => String(c.id) === String(productId));
   if (!product) return;
 
   if (product.status === "sold") {
@@ -222,6 +330,7 @@ function openEditModal(productId) {
 
   const idInput = document.getElementById("edit-prod-id");
   const nameInput = document.getElementById("edit-prod-name");
+  const imageInput = document.getElementById("edit-prod-image");
   const priceInput = document.getElementById("edit-prod-price");
   const priceLabel = document.getElementById("edit-prod-price-label");
   const qtyInput = document.getElementById("edit-prod-quantity");
@@ -230,11 +339,10 @@ function openEditModal(productId) {
 
   if (idInput) idInput.value = product.id;
   if (nameInput) nameInput.value = product.name || "";
+  if (imageInput) imageInput.value = "";
   if (descInput) descInput.value = product.desc || "";
 
-  const currentShippings = Array.isArray(product.shipping)
-    ? product.shipping
-    : [product.shipping];
+  const currentShippings = normalizeShipping(product.shipping);
   document.querySelectorAll(".edit-prod-shipping-cb").forEach((cb) => {
     cb.checked = currentShippings.includes(cb.value);
   });
@@ -257,7 +365,7 @@ function openEditModal(productId) {
   }
 }
 
-// 點擊編輯更新商品卡，裡面應該會有一個 PUT / POST 請求
+// TODO：待下一步串接後端商品編輯 API
 function bindEditForm() {
   const form = document.getElementById("edit-product-form");
   if (!form) return;
@@ -265,16 +373,6 @@ function bindEditForm() {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!currentEditingId) return;
-
-    const cards = loadStoredCards();
-    const product = cards.find((c) => String(c.id) === String(currentEditingId));
-    if (!product) return;
-
-    const nameInput = document.getElementById("edit-prod-name");
-    let imageInput = document.getElementById("edit-prod-image");
-    const priceInput = document.getElementById("edit-prod-price");
-    const qtyInput = document.getElementById("edit-prod-quantity");
-    const descInput = document.getElementById("edit-prod-desc");
 
     const selectedShippings = Array.from(
       document.querySelectorAll(".edit-prod-shipping-cb:checked")
@@ -284,34 +382,7 @@ function bindEditForm() {
       return;
     }
 
-    product.name = nameInput.value.trim();
-    let imageUrl = "";
-    if (imageInput && imageInput.files && imageInput.files[0]) {
-      imageUrl = await readFileAsDataURL(imageInput.files[0]);
-      if(imageUrl !== "") product.image = imageUrl;
-    }
-    product.shipping = selectedShippings;
-    product.desc = descInput.value.trim();
-
-    if (product.type === "direct") {
-      product.price = Number(priceInput.value) || 0;
-      product.quantity = Math.max(1, Number(qtyInput.value) || 1);
-    } else {
-      const updatedPrice = Number(priceInput.value) || 0;
-      product.currentPrice = updatedPrice;
-      product.startPrice = updatedPrice;
-    }
-
-    saveStoredCards(cards);
-
-    const modalEl = document.getElementById("editProductModal");
-    if (modalEl && window.bootstrap) {
-      const modal = window.bootstrap.Modal.getInstance(modalEl);
-      if (modal) modal.hide();
-    }
-
-    currentEditingId = null;
-    renderSelfCards();
+    alert("商品編輯 API 尚未串接，待下一步整合後端更新功能。");
   });
 }
 
@@ -441,7 +512,7 @@ function initSelfPage() {
   bindShippingSettings();
   bindPurchaseNavigation();
   bindSalesNavigation();
-  renderSelfCards();
+  loadMyProducts();
   // 下單後自動開啟「我的購買訂單」，不影響原本側邊欄點擊行為。
   const requestedView = new URLSearchParams(window.location.search).get('view');
   if (requestedView === 'purchase') document.getElementById('self-purchase-link').click();
