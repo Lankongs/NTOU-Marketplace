@@ -38,12 +38,11 @@ function switchSection(targetSectionId, activeTrigger) {
  * 綁定左側側邊欄（商品分類、購買訂單、銷售訂單、運費設定）的切換事件。
  */
 function bindSidebarNavigation() {
-  const filterLinks = document.querySelectorAll(".self-sidebar .nav-link");
-  filterLinks.forEach((link) => {
-    link.addEventListener("click", (e) => {
-      e.preventDefault();
-      const filter = link.getAttribute("data-filter") || link.textContent.trim();
-      switchSection("self-products-section", link);
+  const filterButtons = document.querySelectorAll(".self-sidebar [data-filter]");
+  filterButtons.forEach((button) => {
+    button.addEventListener("click", () => {
+      const filter = button.getAttribute("data-filter") || button.textContent.trim();
+      switchSection("self-products-section", button);
       setProductFilter(filter);
     });
   });

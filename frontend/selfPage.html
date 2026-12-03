@@ -46,48 +46,42 @@
           <!-- 側邊欄篩選分類 -->
           <nav class="card shadow-sm border-0 self-sidebar bg-white">
             <div class="list-group list-group-flush py-2">
-              <a
-                href="#"
-                class="list-group-item list-group-item-action border-0 nav-link active fw-bold bg-primary text-white rounded-2 mx-2 mb-1"
-                data-filter="全部商品"
-              >
+              <button type="button"
+                class="list-group-item list-group-item-action border-0 active fw-bold bg-primary text-white rounded-2 mx-2 mb-1 text-start"
+                style="width: calc(100% - 1rem);"
+                data-filter="全部商品">
                 <i class="bi bi-grid-fill me-2"></i>全部商品
-              </a>
-              <a
-                href="#"
-                class="list-group-item list-group-item-action border-0 nav-link rounded-2 mx-2 mb-1"
-                data-filter="販售中"
-              >
-                <i class="bi bi-check-circle me-2 text-success"></i>販售中
-              </a>
-              <a
-                href="#"
-                class="list-group-item list-group-item-action border-0 nav-link rounded-2 mx-2 mb-1"
-                data-filter="已下架"
-              >
-                <i class="bi bi-pause-circle me-2 text-secondary"></i>已下架
-              </a>
-              <a
-                href="#"
-                class="list-group-item list-group-item-action border-0 nav-link rounded-2 mx-2 mb-1"
-                data-filter="已售出"
-              >
-                <i class="bi bi-bag-check me-2 text-info"></i>已售出
-              </a>
-              <a
-                href="#"
-                class="list-group-item list-group-item-action border-0 nav-link rounded-2 mx-2 mb-1"
-                data-filter="直購商品"
-              >
-                <i class="bi bi-tag me-2 text-primary"></i>直購商品
-              </a>
-              <a
-                href="#"
-                class="list-group-item list-group-item-action border-0 nav-link rounded-2 mx-2 mb-1"
-                data-filter="競標商品"
-              >
-                <i class="bi bi-hammer me-2 text-danger"></i>競標商品
-              </a>
+              </button>
+              <button type="button"
+                class="list-group-item list-group-item-action border-0 rounded-2 mx-2 mb-1 text-start"
+                style="width: calc(100% - 1rem);"
+                data-filter="販售中">
+                <i class="bi bi-check-circle me-2"></i>販售中
+              </button>
+              <button type="button"
+                class="list-group-item list-group-item-action border-0 rounded-2 mx-2 mb-1 text-start"
+                style="width: calc(100% - 1rem);"
+                data-filter="已下架">
+                <i class="bi bi-pause-circle me-2"></i>已下架
+              </button>
+              <button type="button"
+                class="list-group-item list-group-item-action border-0 rounded-2 mx-2 mb-1 text-start"
+                style="width: calc(100% - 1rem);"
+                data-filter="已售出">
+                <i class="bi bi-bag-check me-2"></i>已售出
+              </button>
+              <button type="button"
+                class="list-group-item list-group-item-action border-0 rounded-2 mx-2 mb-1 text-start"
+                style="width: calc(100% - 1rem);"
+                data-filter="直購商品">
+                <i class="bi bi-tag me-2"></i>直購商品
+              </button>
+              <button type="button"
+                class="list-group-item list-group-item-action border-0 rounded-2 mx-2 mb-1 text-start"
+                style="width: calc(100% - 1rem);"
+                data-filter="競標商品">
+                <i class="bi bi-hammer me-2"></i>競標商品
+              </button>
               <hr class="mx-3 my-2" />
               <!-- 買家訂單：右側三個橫向頁籤，原商品篩選邏輯不變 -->
               <button type="button" id="self-purchase-link"
