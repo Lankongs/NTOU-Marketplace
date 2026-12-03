@@ -1,104 +1,17 @@
-import { api } from "../auth/api.js";
+import { fetchProducts } from "./product/productApi.js";
+import {
+  escapeHTML,
+  formatDateTime,
+  formatShipping,
+  isSafeImageUrl,
+  normalizeCardTags,
+} from "./product/productFormat.js";
+import { attachImageFallback, renderStatusMessage } from "./product/productUi.js";
 
 const CURRENT_CATEGORY = "last_page";
 const DEFAULT_CATEGORY = "推薦";
 
 let requestVersion = 0;
-
-/**
- * 將動態文字轉成安全 HTML 實體，避免商品名稱、描述等欄位造成 XSS。
- */
-function escapeHTML(value) {
-  return String(value ?? "").replace(/[&<>"']/g, (char) => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;",
-  }[char]));
-}
-
-/**
- * 檢查圖片網址是否屬於允許的安全路徑，防止惡意協議（如 javascript:）被寫入 img src。
- */
-function isSafeImageUrl(url) {
-  if (typeof url !== "string") return false;
-  const trimmed = url.trim();
-  return /^(\/api\/products\/images\/[A-Za-z0-9_-]+|data:image\/|https?:\/\/)/i.test(trimmed);
-}
-
-/**
- * 將商品 tags 欄位正規化為字串陣列，避免後端舊資料為 null 時出錯。
- */
-function normalizeCardTags(card) {
-  if (Array.isArray(card?.tags) && card.tags.length > 0) {
-    return card.tags;
-  }
-  return [];
-}
-
-/**
- * 將運送方式正規化為可顯示文字（同時相容陣列與舊版單一字串）。
- */
-function formatShipping(shipping) {
-  if (Array.isArray(shipping)) {
-    const cleaned = shipping.filter((item) => typeof item === "string" && item.trim());
-    return cleaned.length > 0 ? cleaned.join("、") : "未指定";
-  }
-  if (typeof shipping === "string" && shipping.trim()) {
-    return shipping.trim();
-  }
-  return "未指定";
-}
-
-/**
- * 依分類名稱向後端查詢商品列表（GET /api/products）：
- * - 分類為「推薦」時不帶 tag，取得所有未下架商品。
- * - 其他分類則帶 ?tag=<分類> 由後端資料庫篩選。
- * 使用 cache: "no-store" 確保剛上架的商品能立即顯示。
- */
-async function fetchProductsByCategory(categoryName) {
-  const params = new URLSearchParams();
-  if (categoryName && categoryName !== DEFAULT_CATEGORY) {
-    params.set("tag", categoryName);
-  }
-  const query = params.toString();
-  const path = query ? `/api/products?${query}` : "/api/products";
-  const result = await api(path, { cache: "no-store" });
-  if (!Array.isArray(result)) {
-    throw new Error("後端商品資料格式錯誤。");
-  }
-  return result;
-}
-
-/**
- * 統一在商品列表區顯示載入中、無商品或錯誤訊息；
- * 當 showRetry 為 true 時會附上「重新載入」按鈕。
- */
-function renderStatusMessage(message, { isError = false, showRetry = false } = {}) {
-  const cardsArea = document.getElementById("cards-lists-area");
-  if (!cardsArea) return;
-
-  cardsArea.replaceChildren();
-  const wrapper = document.createElement("div");
-  wrapper.className = "col-12 mt-3";
-
-  const text = document.createElement("p");
-  text.className = isError ? "text-danger mb-2" : "text-muted mb-2";
-  text.textContent = message;
-  wrapper.appendChild(text);
-
-  if (showRetry) {
-    const retryBtn = document.createElement("button");
-    retryBtn.type = "button";
-    retryBtn.className = "btn btn-outline-primary btn-sm";
-    retryBtn.textContent = "重新載入";
-    retryBtn.addEventListener("click", () => renderCardsByCategory());
-    wrapper.appendChild(retryBtn);
-  }
-
-  cardsArea.appendChild(wrapper);
-}
 
 /**
  * 同步左側側邊欄分類連結的高亮樣式，確保初始載入與切換分類時顯示一致。
@@ -125,7 +38,7 @@ function renderCardToDOM(productData) {
   const priceInfo =
     productData.type === "direct"
       ? `價格：NT$ ${escapeHTML(productData.price ?? 0)} | 庫存：${escapeHTML(productData.quantity ?? 0)}`
-      : `目前出價：NT$ ${escapeHTML(currentAuctionPrice)} | 結標時間：${escapeHTML(formatDateTime(productData.endTime))}`;
+      : `目前出價：NT$ ${escapeHTML(currentAuctionPrice)} | 結標時間：${escapeHTML(formatDateTime(productData.endTime, ""))}`;
 
   const typeBadge =
     productData.type === "direct"
@@ -169,18 +82,7 @@ function renderCardToDOM(productData) {
         </div>
       `;
 
-  // 若圖片載入失敗，替換成「無商品照片」佔位區塊
-  const imgEl = cardElement.querySelector("img.card-img-top");
-  if (imgEl) {
-    imgEl.addEventListener("error", () => {
-      const placeholder = document.createElement("div");
-      placeholder.className =
-        "card-img-top bg-light d-flex align-items-center justify-content-center text-muted";
-      placeholder.style.height = "180px";
-      placeholder.textContent = "無商品照片";
-      imgEl.replaceWith(placeholder);
-    });
-  }
+  attachImageFallback(cardElement.querySelector("img.card-img-top"));
 
   // 點擊卡片跳轉至商品詳細頁 cardInfo.html（暫保留寫入 ntou_selected_product 供詳情頁讀取）
   cardElement.addEventListener("click", () => {
@@ -211,15 +113,17 @@ async function renderCardsByCategory() {
   if (!cardsArea) return;
 
   const currentVersion = ++requestVersion;
-  renderStatusMessage("商品載入中…");
+  renderStatusMessage(cardsArea, "商品載入中…");
 
   try {
-    const products = await fetchProductsByCategory(categoryName);
+    const products = await fetchProducts(
+      categoryName && categoryName !== DEFAULT_CATEGORY ? { tag: categoryName } : {},
+    );
     if (currentVersion !== requestVersion) return;
 
     cardsArea.replaceChildren();
     if (products.length === 0) {
-      renderStatusMessage(`目前「${categoryName}」尚無商品。`);
+      renderStatusMessage(cardsArea, `目前「${categoryName}」尚無商品。`);
       return;
     }
 
@@ -230,7 +134,10 @@ async function renderCardsByCategory() {
       error instanceof TypeError
         ? "無法連線至伺服器，請確認 Spring Boot 後端仍在執行。"
         : error.message || "載入商品失敗，請稍後再試。";
-    renderStatusMessage(message, { isError: true, showRetry: true });
+    renderStatusMessage(cardsArea, message, {
+      isError: true,
+      onRetry: () => renderCardsByCategory(),
+    });
   }
 }
 
@@ -263,23 +170,6 @@ function initCardsList() {
   syncSidebarActiveState(currentCategory);
   bindSidebarLinks();
   renderCardsByCategory();
-}
-
-/**
- * 將後端回傳的結標時間（ISO-8601 Instant）轉換為本地時間顯示（YYYY/MM/DD HH:mm）。
- */
-function formatDateTime(rawTime) {
-  if (!rawTime) return "";
-  const date = new Date(rawTime);
-  if (Number.isNaN(date.getTime())) {
-    return String(rawTime).replace(/-/g, "/").replace("T", " ");
-  }
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  const h = String(date.getHours()).padStart(2, "0");
-  const min = String(date.getMinutes()).padStart(2, "0");
-  return `${y}/${m}/${d} ${h}:${min}`;
 }
 
 window.addEventListener("DOMContentLoaded", initCardsList);
