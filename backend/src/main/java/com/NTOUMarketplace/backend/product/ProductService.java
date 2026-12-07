@@ -184,6 +184,150 @@ public class ProductService {
         ));
     }
 
+    public Product updateDirectProduct(
+            String productId,
+            Long sellerId,
+            String name,
+            String desc,
+            List<String> shipping,
+            String image,
+            List<String> tags,
+            Integer price,
+            Integer quantity) {
+
+        if (sellerId == null || sellerId <= 0) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "請先登入。");
+        }
+
+        String normalizedId = normalize(productId);
+        if (normalizedId == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到商品");
+        }
+
+        String normalizedName = normalize(name);
+        if (normalizedName == null || normalizedName.length() > 100) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "商品名稱不可為空白，且長度不可超過 100 字。"
+            );
+        }
+
+        String normalizedDesc = desc == null ? "" : desc.trim();
+        if (normalizedDesc.length() > 2000) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "商品介紹不可超過 2000 字。"
+            );
+        }
+
+        List<String> normalizedShipping = normalizeList(shipping);
+        if (normalizedShipping.isEmpty()) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "請至少選擇一種運送方式。"
+            );
+        }
+
+        List<String> normalizedTags = normalizeList(tags);
+        if (normalizedTags.isEmpty()) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "請至少選擇一個商品標籤。"
+            );
+        }
+
+        // image 為 null 代表本次未更換照片，保留原圖；非 null 時須符合圖片路徑格式或為空字串
+        String normalizedImage = null;
+        if (image != null) {
+            normalizedImage = image.trim();
+            if (!normalizedImage.isEmpty() && !PRODUCT_IMAGE_PATH.matcher(normalizedImage).matches()) {
+                throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "商品圖片路徑格式不正確。"
+                );
+            }
+        }
+
+        if (price == null || price < 0) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "商品價格必須為 0 以上的整數。"
+            );
+        }
+
+        if (quantity == null || quantity < 1) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "商品數量必須為 1 以上的整數。"
+            );
+        }
+
+        // 原子比對商品 ID、賣家 ID、直購類型且非已售出（販售中、已下架與舊資料皆可編輯）
+        Query query = Query.query(
+            Criteria.where("_id").is(normalizedId)
+                .and("sellerId").is(sellerId)
+                .and("type").is("direct")
+                .and("status").ne("sold")
+        );
+
+        Update update = new Update()
+            .set("name", normalizedName)
+            .set("desc", normalizedDesc)
+            .set("shipping", normalizedShipping)
+            .set("tags", normalizedTags)
+            .set("price", price)
+            .set("quantity", quantity);
+
+        if (normalizedImage != null) {
+            update.set("image", normalizedImage);
+        }
+
+        Product updated = mongoTemplate.findAndModify(
+            query,
+            update,
+            FindAndModifyOptions.options().returnNew(true),
+            Product.class
+        );
+
+        if (updated != null) {
+            return updated;
+        }
+
+        // 更新未命中時進一步判斷原因並回傳對應狀態碼
+        Product product = productRepository.findById(normalizedId)
+            .orElseThrow(() -> new ResponseStatusException(
+                HttpStatus.NOT_FOUND,
+                "找不到商品"
+            ));
+
+        if (product.getSellerId() == null
+                || !product.getSellerId().equals(sellerId)) {
+            throw new ResponseStatusException(
+                HttpStatus.FORBIDDEN,
+                "你沒有權限修改這項商品"
+            );
+        }
+
+        if (!"direct".equals(product.getType())) {
+            throw new ResponseStatusException(
+                HttpStatus.CONFLICT,
+                "目前僅支援編輯直購商品"
+            );
+        }
+
+        if ("sold".equals(product.getStatus())) {
+            throw new ResponseStatusException(
+                HttpStatus.CONFLICT,
+                "已售出商品無法編輯"
+            );
+        }
+
+        throw new ResponseStatusException(
+            HttpStatus.CONFLICT,
+            "商品目前的狀態不允許此操作"
+        );
+    }
+
     public List<Product> getProductsBySellerId(Long sellerId) {
         return productRepository.findBySellerId(sellerId);
     }

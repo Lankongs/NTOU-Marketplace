@@ -268,8 +268,32 @@
               </div>
 
               <div class="mb-3">
-                <label for="prod-image" class="form-label fw-semibold">更改照片</label>
+                <label for="edit-prod-image" class="form-label fw-semibold">更改照片</label>
                 <input type="file" class="form-control" id="edit-prod-image" accept="image/*">
+                <div class="form-text">未選擇新圖片則保留原照片。</div>
+              </div>
+
+              <div class="mb-3">
+                <label class="form-label fw-semibold d-block">
+                  商品標籤（可複選） <span class="text-danger">*</span>
+                </label>
+                <div class="d-flex flex-wrap gap-2" id="edit-prod-tags-group">
+                  <input type="checkbox" class="btn-check" name="editProdTags" id="edit-tag-entertainment" value="娛樂" autocomplete="off">
+                  <label class="btn btn-outline-secondary btn-sm" for="edit-tag-entertainment">娛樂</label>
+
+                  <input type="checkbox" class="btn-check" name="editProdTags" id="edit-tag-sports" value="運動" autocomplete="off">
+                  <label class="btn btn-outline-secondary btn-sm" for="edit-tag-sports">運動</label>
+
+                  <input type="checkbox" class="btn-check" name="editProdTags" id="edit-tag-clothing" value="服飾" autocomplete="off">
+                  <label class="btn btn-outline-secondary btn-sm" for="edit-tag-clothing">服飾</label>
+
+                  <input type="checkbox" class="btn-check" name="editProdTags" id="edit-tag-makeup" value="彩妝" autocomplete="off">
+                  <label class="btn btn-outline-secondary btn-sm" for="edit-tag-makeup">彩妝</label>
+
+                  <input type="checkbox" class="btn-check" name="editProdTags" id="edit-tag-electronics" value="電子" autocomplete="off">
+                  <label class="btn btn-outline-secondary btn-sm" for="edit-tag-electronics">電子</label>
+                </div>
+                <div id="edit-tags-error" class="text-danger small mt-1" hidden>請至少選擇一個商品標籤。</div>
               </div>
 
               <div class="mb-3">

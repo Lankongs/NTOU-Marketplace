@@ -18,6 +18,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -51,6 +52,16 @@ public class ProductController {
         Integer restrictedMinutes
     ) {}
 
+    public record UpdateProductRequest(
+        String name,
+        String desc,
+        List<String> shipping,
+        String image,
+        List<String> tags,
+        Integer price,
+        Integer quantity
+    ) {}
+
     @PostMapping
     public ResponseEntity<Product> createProduct(
             @RequestBody CreateProductRequest body,
@@ -77,6 +88,31 @@ public class ProductController {
             body.restrictedMinutes()
         );
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
+    }
+
+    @PutMapping("/{id}")
+    public ResponseEntity<Product> updateProduct(
+            @PathVariable String id,
+            @RequestBody UpdateProductRequest body,
+            Authentication auth) {
+        if (auth == null || !auth.isAuthenticated() || auth instanceof AnonymousAuthenticationToken) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "請先登入。");
+        }
+        var member = members.find(auth.getName()).orElseThrow(() ->
+            new ResponseStatusException(HttpStatus.UNAUTHORIZED, "會員已不存在，請重新登入。"));
+
+        Product updated = productService.updateDirectProduct(
+            id,
+            member.id(),
+            body.name(),
+            body.desc(),
+            body.shipping(),
+            body.image(),
+            body.tags(),
+            body.price(),
+            body.quantity()
+        );
+        return ResponseEntity.ok(updated);
     }
 
     @GetMapping

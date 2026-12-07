@@ -83,3 +83,16 @@ export async function fetchMyProducts() {
 export async function createProduct(productData) {
   return post(PRODUCTS_PATH, productData);
 }
+
+/**
+ * 更新既有直購商品（PUT /api/products/{id}）。
+ */
+export async function updateProduct(id, productData) {
+  if (typeof id !== "string" || !id.trim()) {
+    throw new Error("缺少商品 ID。");
+  }
+  return requestWithCsrf(`${PRODUCTS_PATH}/${encodeURIComponent(id.trim())}`, {
+    method: "PUT",
+    body: productData,
+  });
+}
