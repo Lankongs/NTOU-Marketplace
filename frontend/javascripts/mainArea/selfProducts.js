@@ -1,4 +1,4 @@
-import { fetchMyProducts } from "../product/productApi.js";
+import { delistProduct, fetchMyProducts, relistProduct } from "../product/productApi.js";
 import {
   escapeHTML,
   formatDateTime,
@@ -14,6 +14,7 @@ let currentFilter = "全部商品";
 let requestVersion = 0;
 let isLoading = false;
 let loadError = null;
+const pendingStatusIds = new Set();
 
 function showListStatus(message, { isError = false, showRetry = false } = {}) {
   const cardsArea = document.getElementById("self-cards-area");
@@ -70,9 +71,14 @@ export function setProductFilter(filter) {
   renderSelfCards();
 }
 
-// TODO：待串接後端上下架 API（PATCH /api/products/{id}/delist、/relist）
-function toggleProductStatus(productId) {
-  const target = myProducts.find((c) => String(c.id) === String(productId));
+/**
+ * 串接後端上下架 API（PATCH /api/products/{id}/delist、/relist），目前前端僅開放直購商品操作。
+ */
+async function toggleProductStatus(productId, buttonEl) {
+  const idKey = String(productId);
+  if (pendingStatusIds.has(idKey)) return;
+
+  const target = myProducts.find((c) => String(c.id) === idKey);
   if (!target) return;
 
   if (target.status === "sold") {
@@ -80,7 +86,61 @@ function toggleProductStatus(productId) {
     return;
   }
 
-  alert("商品上下架 API 尚未串接。");
+  if (target.type !== "direct") {
+    alert("目前僅支援下架／重新上架直購商品！");
+    return;
+  }
+
+  const willDelist = target.status !== "delisted";
+  const actionText = willDelist ? "下架" : "重新上架";
+
+  if (!confirm(`確定要將「${target.name || "此商品"}」${actionText}嗎？`)) return;
+
+  pendingStatusIds.add(idKey);
+  if (buttonEl) {
+    buttonEl.disabled = true;
+    buttonEl.textContent = "處理中…";
+  }
+
+  let shouldReload = false;
+  let redirected = false;
+  try {
+    const updated = willDelist
+      ? await delistProduct(target.id)
+      : await relistProduct(target.id);
+
+    const normalized = normalizeProduct(updated);
+    const index = myProducts.findIndex((p) => String(p.id) === String(normalized.id));
+    if (index !== -1) {
+      myProducts[index] = normalized;
+    }
+    alert(`商品「${normalized.name || target.name}」已${actionText}！`);
+  } catch (error) {
+    if (error?.status === 401) {
+      redirected = true;
+      alert("請先登入後再操作商品狀態。");
+      window.location.assign("./login.html");
+      return;
+    }
+    if (error?.status === 409) {
+      alert(error.message || "商品目前的狀態已變動，將重新載入最新列表。");
+      shouldReload = true;
+    } else {
+      const message =
+        error instanceof TypeError
+          ? "無法連線至伺服器，請確認 Spring Boot 後端仍在執行。"
+          : error.message || `${actionText}商品失敗，請稍後再試。`;
+      alert(message);
+    }
+  } finally {
+    pendingStatusIds.delete(idKey);
+    if (redirected) return;
+    if (shouldReload) {
+      loadMyProducts();
+    } else {
+      renderSelfCards();
+    }
+  }
 }
 
 // TODO：待串接後端刪除商品 API
@@ -136,6 +196,7 @@ export function renderSelfCards() {
   filtered.forEach((product) => {
     const isDelisted = product.status === "delisted";
     const isSold = product.status === "sold";
+    const isStatusBusy = pendingStatusIds.has(String(product.id));
 
     const col = document.createElement("div");
     col.className = "col";
@@ -187,8 +248,8 @@ export function renderSelfCards() {
             <button type="button" class="btn btn-outline-primary btn-sm flex-fill btn-edit" data-id="${safeId}" ${isSold ? 'disabled title="已售出商品無法編輯"' : ""}>
               <i class="bi bi-pencil-square me-1"></i>編輯
             </button>
-            <button type="button" class="btn ${isDelisted ? "btn-outline-success" : isSold ? "btn-outline-secondary" : "btn-outline-warning"} btn-sm flex-fill btn-toggle-status" data-id="${safeId}" data-delisted="${isDelisted}" ${isSold ? 'disabled title="已售出商品無法切換上下架"' : ""}>
-              <i class="bi ${isDelisted ? "bi-arrow-up-circle" : isSold ? "bi-check-circle" : "bi-arrow-down-circle"} me-1"></i>${isDelisted ? "重新上架" : isSold ? "已售出" : "下架"}
+            <button type="button" class="btn ${isDelisted ? "btn-outline-success" : isSold ? "btn-outline-secondary" : "btn-outline-warning"} btn-sm flex-fill btn-toggle-status" data-id="${safeId}" data-delisted="${isDelisted}" ${isSold || isStatusBusy ? `disabled title="${isSold ? "已售出商品無法切換上下架" : "處理中"}"` : ""}>
+              ${isStatusBusy ? "處理中…" : `<i class="bi ${isDelisted ? "bi-arrow-up-circle" : isSold ? "bi-check-circle" : "bi-arrow-down-circle"} me-1"></i>${isDelisted ? "重新上架" : isSold ? "已售出" : "下架"}`}
             </button>
             <button type="button" class="btn btn-outline-danger btn-sm btn-delete" data-id="${safeId}" title="刪除商品">
               <i class="bi bi-trash"></i>
@@ -201,7 +262,8 @@ export function renderSelfCards() {
     attachImageFallback(col.querySelector("img.card-img-top"));
 
     col.querySelector(".btn-edit").addEventListener("click", () => openEditModal(product));
-    col.querySelector(".btn-toggle-status").addEventListener("click", () => toggleProductStatus(product.id));
+    const toggleBtn = col.querySelector(".btn-toggle-status");
+    toggleBtn.addEventListener("click", () => toggleProductStatus(product.id, toggleBtn));
     col.querySelector(".btn-delete").addEventListener("click", () => deleteProduct(product.id));
 
     cardsArea.appendChild(col);

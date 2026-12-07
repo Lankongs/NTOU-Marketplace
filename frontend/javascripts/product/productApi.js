@@ -96,3 +96,27 @@ export async function updateProduct(id, productData) {
     body: productData,
   });
 }
+
+/**
+ * 下架商品（PATCH /api/products/{id}/delist）。
+ */
+export async function delistProduct(id) {
+  if (typeof id !== "string" || !id.trim()) {
+    throw new Error("缺少商品 ID。");
+  }
+  return requestWithCsrf(`${PRODUCTS_PATH}/${encodeURIComponent(id.trim())}/delist`, {
+    method: "PATCH",
+  });
+}
+
+/**
+ * 重新上架商品（PATCH /api/products/{id}/relist）。
+ */
+export async function relistProduct(id) {
+  if (typeof id !== "string" || !id.trim()) {
+    throw new Error("缺少商品 ID。");
+  }
+  return requestWithCsrf(`${PRODUCTS_PATH}/${encodeURIComponent(id.trim())}/relist`, {
+    method: "PATCH",
+  });
+}
