@@ -30,6 +30,7 @@ public class ProductImageService {
     public static final long MAX_IMAGE_BYTES = 2L * 1024 * 1024;
     public static final String IMAGE_URL_PREFIX = "/api/products/images/";
     public static final Duration ORPHAN_GRACE_PERIOD = Duration.ofMinutes(30);
+    private static final String ORDERS_COLLECTION = "orders";
     private static final Pattern IMAGE_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]+$");
 
     private final MongoTemplate mongoTemplate;
@@ -51,6 +52,10 @@ public class ProductImageService {
         mongoTemplate.indexOps(Product.class).createIndex(
             new Index().on("image", Sort.Direction.ASC)
                 .named("products_image_idx")
+        );
+        mongoTemplate.indexOps(ORDERS_COLLECTION).createIndex(
+            new Index().on("items.image", Sort.Direction.ASC)
+                .named("orders_items_image_idx")
         );
     }
 
@@ -138,8 +143,7 @@ public class ProductImageService {
     }
 
     /**
-     * 集中檢查指定圖片 URL 是否仍被任何資料集合引用。
-     * 目前檢查 products 集合；未來若訂單（orders）等集合也保存圖片快照，可統一於此處加入檢查。
+     * 集中檢查指定圖片 URL 是否仍被任何資料集合引用（目前檢查 products.image 與 orders.items.image）。
      */
     public boolean isImageInUse(String imageUrl) {
         String imageId = extractImageId(imageUrl);
@@ -147,9 +151,15 @@ public class ProductImageService {
             return false;
         }
         String normalizedUrl = IMAGE_URL_PREFIX + imageId;
-        return mongoTemplate.exists(
+        if (mongoTemplate.exists(
             Query.query(Criteria.where("image").is(normalizedUrl)),
             Product.class
+        )) {
+            return true;
+        }
+        return mongoTemplate.exists(
+            Query.query(Criteria.where("items.image").is(normalizedUrl)),
+            ORDERS_COLLECTION
         );
     }
 
@@ -207,9 +217,12 @@ public class ProductImageService {
             return 0;
         }
 
-        // 先一次性查出目前 products 正在使用的所有圖片路徑，避免大量 N+1 查詢
+        // 先一次性查出目前 products 與 orders 正在使用的所有圖片路徑，避免大量 N+1 查詢
         Set<String> referencedUrls = new HashSet<>(
             mongoTemplate.findDistinct(new Query(), "image", Product.class, String.class)
+        );
+        referencedUrls.addAll(
+            mongoTemplate.findDistinct(new Query(), "items.image", ORDERS_COLLECTION, String.class)
         );
 
         long deletedCount = 0;

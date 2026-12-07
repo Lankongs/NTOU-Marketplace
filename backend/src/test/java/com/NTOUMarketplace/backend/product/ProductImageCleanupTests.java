@@ -33,6 +33,7 @@ class ProductImageCleanupTests extends MongoIntegrationTest {
     void clearCollections() {
         mongoTemplate.getCollection("products").deleteMany(new Document());
         mongoTemplate.getCollection("product_images").deleteMany(new Document());
+        mongoTemplate.getCollection("orders").deleteMany(new Document());
     }
 
     private MockMultipartFile fakePng(String name, byte marker) {
@@ -114,6 +115,53 @@ class ProductImageCleanupTests extends MongoIntegrationTest {
 
         assertEquals(origUrl, updated.getImage());
         assertNotNull(mongoTemplate.findById(originalImg.getId(), ProductImage.class));
+    }
+
+    @Test
+    void keepsOldImageWhenReferencedByHistoricalOrder() {
+        ProductImage oldImg = imageService.saveImage(fakePng("order-old.png", (byte) 6), 1L);
+        ProductImage newImg = imageService.saveImage(fakePng("order-new.png", (byte) 7), 1L);
+        String oldUrl = ProductImageService.IMAGE_URL_PREFIX + oldImg.getId();
+        String newUrl = ProductImageService.IMAGE_URL_PREFIX + newImg.getId();
+
+        Product created = productService.createProduct(
+            1L, "direct", "已下單商品", "原描述", List.of("校內面交"),
+            oldUrl, List.of("電子"), 500, 3, null, null, null, null
+        );
+
+        // 模擬歷史訂單保存了舊圖片快照於 orders.items.image
+        mongoTemplate.getCollection("orders").insertOne(
+            new Document("_id", "order-img-protect-1")
+                .append("buyerId", 2L)
+                .append("sellerId", 1L)
+                .append("status", "processing")
+                .append("items", List.of(
+                    new Document("productId", created.getId())
+                        .append("name", "已下單商品")
+                        .append("image", oldUrl)
+                        .append("unitPrice", 500)
+                        .append("quantity", 1)
+                ))
+        );
+
+        // 1. 賣家編輯商品換新圖：因歷史訂單仍引用舊圖，即時清理不得刪除舊圖
+        productService.updateDirectProduct(
+            created.getId(), 1L, "已下單商品(換圖)", "新描述", List.of("校內面交"),
+            newUrl, List.of("電子"), 550, 2
+        );
+        assertTrue(imageService.isImageInUse(oldUrl));
+        assertNotNull(mongoTemplate.findById(oldImg.getId(), ProductImage.class));
+        assertNotNull(mongoTemplate.findById(newImg.getId(), ProductImage.class));
+
+        // 2. 即使舊圖已超過寬限期，定期排程亦不得誤刪
+        mongoTemplate.updateFirst(
+            Query.query(Criteria.where("_id").is(oldImg.getId())),
+            Update.update("createdAt", Instant.now().minus(Duration.ofHours(2))),
+            ProductImage.class
+        );
+        long deleted = imageService.cleanupOrphanImages(Duration.ofMinutes(30));
+        assertEquals(0L, deleted);
+        assertNotNull(mongoTemplate.findById(oldImg.getId(), ProductImage.class));
     }
 
     @Test
