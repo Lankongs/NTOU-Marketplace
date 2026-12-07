@@ -78,6 +78,22 @@ export async function fetchMyProducts() {
 }
 
 /**
+ * 查詢單筆商品詳細資料（GET /api/products/{id}）。
+ */
+export async function fetchProductById(id) {
+  if (typeof id !== "string" || !id.trim()) {
+    throw new Error("缺少商品 ID。");
+  }
+  const result = await api(`${PRODUCTS_PATH}/${encodeURIComponent(id.trim())}`, {
+    cache: "no-store",
+  });
+  if (!result || typeof result !== "object" || Array.isArray(result)) {
+    throw new Error("後端商品資料格式錯誤。");
+  }
+  return result;
+}
+
+/**
  * 刊登新商品（POST /api/products）。
  */
 export async function createProduct(productData) {

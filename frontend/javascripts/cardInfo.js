@@ -1,66 +1,44 @@
 import { addToCart } from "./mainArea/cartStore.js";
-import { formatDateTime } from "./product/productFormat.js";
+import { fetchProductById } from "./product/productApi.js";
+import {
+  formatDateTime,
+  isSafeImageUrl,
+  normalizeProduct,
+} from "./product/productFormat.js";
 
-const STORAGE_KEY = "ntou_marketplace_cards";
+/**
+ * 顯示查無商品或載入失敗的提示區塊，並隱藏商品詳情區。
+ */
+function showLoadFailure(
+  title = "查無此商品資訊",
+  description = "該商品可能不存在、已下架或網址缺少商品編號。",
+) {
+  const notFoundEl = document.getElementById("product-not-found");
+  const detailEl = document.getElementById("product-detail-area");
 
-// 讀取商品（暫由 sessionStorage 讀取，未來改接 GET /api/products/{id}）
-function loadProduct() {
-  const params = new URLSearchParams(window.location.search);
-  const productId = params.get("id");
-
-  // 1. 若有傳入 id，優先從 sessionStorage 的商品列表中比對查找
-  if (productId) {
-    try {
-      const rawCards = sessionStorage.getItem(STORAGE_KEY);
-      if (rawCards) {
-        const cards = JSON.parse(rawCards);
-        const found = cards.find((c) => String(c.id) === String(productId));
-        if (found) return found;
-      }
-    } catch (e) {
-      console.warn("解析商品列表失敗：", e);
-    }
+  if (detailEl) detailEl.hidden = true;
+  if (notFoundEl) {
+    const heading = notFoundEl.querySelector("h4");
+    const desc = notFoundEl.querySelector("p");
+    if (heading) heading.textContent = title;
+    if (desc) desc.textContent = description;
+    notFoundEl.hidden = false;
   }
-
-  // 2. 備案：從暫存的單一選取商品取得
-  try {
-    const rawSelected = sessionStorage.getItem("ntou_selected_product");
-    if (rawSelected) {
-      return JSON.parse(rawSelected);
-    }
-  } catch (e) {
-    console.warn("解析選取商品失敗：", e);
-  }
-
-  return null;
 }
 
-// 暫存更新商品（未來改接出價後端 API）
-function saveProduct(product) {
-  if (!product) return;
-  try {
-    sessionStorage.setItem("ntou_selected_product", JSON.stringify(product));
-  } catch (e) {
-    console.warn("更新選取商品暫存失敗：", e);
+/**
+ * 依網址上的 ?id= 參數向後端查詢最新單筆商品資料（GET /api/products/{id}）。
+ */
+async function loadProduct() {
+  const params = new URLSearchParams(window.location.search);
+  const productId = params.get("id")?.trim();
+  if (!productId) {
+    showLoadFailure();
+    return null;
   }
 
-  if (product.id) {
-    try {
-      const rawCards = sessionStorage.getItem(STORAGE_KEY);
-      if (rawCards) {
-        const cards = JSON.parse(rawCards);
-        if (Array.isArray(cards)) {
-          const index = cards.findIndex((c) => String(c.id) === String(product.id));
-          if (index !== -1) {
-            cards[index] = { ...cards[index], ...product };
-            sessionStorage.setItem(STORAGE_KEY, JSON.stringify(cards));
-          }
-        }
-      }
-    } catch (e) {
-      console.warn("同步更新商品列表暫存失敗：", e);
-    }
-  }
+  const detail = await fetchProductById(productId);
+  return normalizeProduct(detail);
 }
 
 // 設計購買數量加減按鈕及其數量區塊
@@ -203,27 +181,35 @@ function setupTrackButtons() {
 
 // 渲染商品基本資訊（名稱、照片、分類標籤、運送方式、描述）
 function renderBasicInfo(product) {
-  document.title = `${product.name} - 商品詳細資訊`;
+  document.title = `${product.name || "商品詳細資訊"} - 商品詳細資訊`;
   const nameEl = document.getElementById("detail-name");
-  if (nameEl) nameEl.textContent = product.name;
+  if (nameEl) nameEl.textContent = product.name || "未命名商品";
 
   const imgEl = document.getElementById("detail-image");
   const noImgEl = document.getElementById("detail-no-image");
-  if (product.image) {
+  if (isSafeImageUrl(product.image)) {
     if (imgEl) {
-      imgEl.src = product.image;
+      imgEl.onerror = () => {
+        imgEl.hidden = true;
+        if (noImgEl) noImgEl.hidden = false;
+      };
+      imgEl.src = product.image.trim();
+      imgEl.alt = product.name || "商品照片";
       imgEl.hidden = false;
     }
     if (noImgEl) noImgEl.hidden = true;
   } else {
-    if (imgEl) imgEl.hidden = true;
+    if (imgEl) {
+      imgEl.removeAttribute("src");
+      imgEl.hidden = true;
+    }
     if (noImgEl) noImgEl.hidden = false;
   }
 
   const tagsContainer = document.getElementById("detail-tags");
   if (tagsContainer) {
-    tagsContainer.innerHTML = "";
-    const tags = Array.isArray(product.tags) ? product.tags : ["推薦"];
+    tagsContainer.replaceChildren();
+    const tags = Array.isArray(product.tags) && product.tags.length > 0 ? product.tags : [];
     tags.forEach((tag) => {
       const span = document.createElement("span");
       span.className = "badge bg-secondary-subtle text-secondary-emphasis me-1 fs-6";
@@ -234,10 +220,11 @@ function renderBasicInfo(product) {
 
   const shippingEl = document.getElementById("detail-shipping");
   if (shippingEl) {
-    shippingEl.innerHTML = "";
-    const shippingList = Array.isArray(product.shipping)
-      ? product.shipping
-      : [product.shipping];
+    shippingEl.replaceChildren();
+    const shippingList =
+      Array.isArray(product.shipping) && product.shipping.length > 0
+        ? product.shipping
+        : ["未指定"];
     shippingList.forEach((ship) => {
       const badge = document.createElement("span");
       badge.className = "badge bg-white text-dark border px-2 py-1 fs-6";
@@ -293,7 +280,7 @@ function renderDirectSection(product) {
   }
 }
 
-// 驗證並送出競標出價
+// 驗證並送出競標出價（階段二將改串接 POST /api/products/{id}/bids）
 function validateAndSubmitBid(product, bidInput, auctionPriceEl, updateBidInputPlaceholder) {
   const bidIncrement = Math.max(1, Number(product.bidIncrement || 1));
 
@@ -345,6 +332,7 @@ function validateAndSubmitBid(product, bidInput, auctionPriceEl, updateBidInputP
     return;
   }
 
+  // TODO(階段二)：改為呼叫後端 POST /api/products/{id}/bids 寫入資料庫
   product.currentPrice = amount;
   if (!Array.isArray(product.bids)) {
     product.bids = [];
@@ -354,13 +342,11 @@ function validateAndSubmitBid(product, bidInput, auctionPriceEl, updateBidInputP
     time: new Date().toISOString(),
   });
 
-  saveProduct(product);
-
   if (auctionPriceEl) auctionPriceEl.textContent = amount;
   bidInput.value = "";
   updateBidInputPlaceholder();
 
-  alert(`成功出價 NT$ ${amount}！`);
+  alert(`成功出價 NT$ ${amount}！（目前為前端預覽，待階段二串接出價 API）`);
 }
 
 // 渲染競標模式區塊
@@ -368,18 +354,6 @@ function renderAuctionSection(product) {
   const typeBadgeEl = document.getElementById("detail-type-badge");
   const directSection = document.getElementById("direct-trade-section");
   const auctionSection = document.getElementById("auction-trade-section");
-
-  // 檢查結標時間，自動判定結標售出（有出價者）或流標（無人出價）
-  if (product.endTime) {
-    const endTimeMs = new Date(product.endTime).getTime();
-    if (!isNaN(endTimeMs) && Date.now() >= endTimeMs) {
-      const hasBids = Array.isArray(product.bids) && product.bids.length > 0;
-      if (product.status !== "delisted" && product.status !== "sold") {
-        product.status = hasBids ? "sold" : "delisted";
-        saveProduct(product);
-      }
-    }
-  }
 
   const isSold = product.status === "sold";
   const isDelisted = product.status === "delisted";
@@ -444,8 +418,7 @@ function renderProductDetails(product) {
   const detailEl = document.getElementById("product-detail-area");
 
   if (!product) {
-    if (notFoundEl) notFoundEl.hidden = false;
-    if (detailEl) detailEl.hidden = true;
+    showLoadFailure();
     return;
   }
 
@@ -463,7 +436,7 @@ function renderProductDetails(product) {
   setupTrackButtons();
 }
 
-function init() {
+async function init() {
   const backButtons = document.querySelectorAll("#back-button, #to-home");
   backButtons.forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -471,8 +444,26 @@ function init() {
     });
   });
 
-  const product = loadProduct();
-  renderProductDetails(product);
+  // 載入期間先隱藏預設佔位區塊，避免閃現 HTML 中的預設字樣
+  const detailEl = document.getElementById("product-detail-area");
+  const notFoundEl = document.getElementById("product-not-found");
+  if (detailEl) detailEl.hidden = true;
+  if (notFoundEl) notFoundEl.hidden = true;
+
+  try {
+    const product = await loadProduct();
+    if (product) {
+      renderProductDetails(product);
+    }
+  } catch (error) {
+    if (error?.status === 404) {
+      showLoadFailure("查無此商品資訊", "該商品可能不存在或已下架。");
+    } else if (error instanceof TypeError) {
+      showLoadFailure("無法連線至伺服器", "請確認 Spring Boot 後端仍在執行後重試。");
+    } else {
+      showLoadFailure("載入商品失敗", error?.message || "請稍後重新整理再試。");
+    }
+  }
 }
 
 window.addEventListener("DOMContentLoaded", init);

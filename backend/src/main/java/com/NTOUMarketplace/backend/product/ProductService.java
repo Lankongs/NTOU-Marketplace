@@ -354,6 +354,30 @@ public class ProductService {
         return productRepository.findBySellerId(sellerId);
     }
 
+    public Product getProductById(String productId, Long requesterId) {
+        String normalizedId = normalize(productId);
+        if (normalizedId == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到商品");
+        }
+
+        Product product = productRepository.findById(normalizedId)
+            .orElseThrow(() -> new ResponseStatusException(
+                HttpStatus.NOT_FOUND,
+                "找不到商品"
+            ));
+
+        // 已下架商品僅允許賣家本人查詢，訪客或其他會員一律回傳 404
+        if ("delisted".equals(product.getStatus())) {
+            if (requesterId == null
+                    || product.getSellerId() == null
+                    || !product.getSellerId().equals(requesterId)) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到商品");
+            }
+        }
+
+        return product;
+    }
+
     public List<Product> getAllProducts() {
         return queryRepository.search(null, null, null, null, null);
     }

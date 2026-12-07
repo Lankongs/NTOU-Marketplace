@@ -116,7 +116,7 @@ public class ProductController {
     }
 
     @GetMapping
-    public List<Product> getProducts(
+    public List<ProductSummaryView> getProducts(
         @RequestParam(required = false) String keyword,
         @RequestParam(required = false) String type,
         @RequestParam(required = false) String tag,
@@ -125,7 +125,7 @@ public class ProductController {
         ) {
             return productService.searchProducts(
                 keyword, type, tag, sort, status
-            );
+            ).stream().map(ProductSummaryView::from).toList();
         }
 
     @GetMapping("/mine")
@@ -136,6 +136,15 @@ public class ProductController {
 
         // 只查詢屬於目前登入會員的商品
         return productService.getProductsBySellerId(member.id());
+    }
+
+    @GetMapping("/{id}")
+    public ProductDetailView getProductById(
+            @PathVariable String id,
+            Authentication auth) {
+        Long requesterId = resolveOptionalMemberId(auth);
+        Product product = productService.getProductById(id, requesterId);
+        return ProductDetailView.from(product, Instant.now());
     }
 
     //PATCH /api/products/{id}/delist：下架商品。
@@ -168,5 +177,11 @@ public class ProductController {
         return ResponseEntity.ok(product);
     }
 
+    private Long resolveOptionalMemberId(Authentication auth) {
+        if (auth == null || !auth.isAuthenticated() || auth instanceof AnonymousAuthenticationToken) {
+            return null;
+        }
+        return members.find(auth.getName()).map(MemberRepository.Member::id).orElse(null);
+    }
 
 }
