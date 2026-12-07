@@ -80,8 +80,8 @@ public class NotificationServiceOrderTest {
                 result.getType()
         );
 
-        assertEquals("PRODUCT", result.getTargetType());
-        assertEquals(PRODUCT_ID, result.getTargetId());
+        assertEquals("ORDER", result.getTargetType());
+        assertEquals(ORDER_ID, result.getTargetId());
 
         // 確認只新增一次通知
         verify(repository, times(1))

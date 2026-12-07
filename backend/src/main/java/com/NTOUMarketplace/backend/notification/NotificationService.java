@@ -1,4 +1,3 @@
-
 package com.NTOUMarketplace.backend.notification;
 
 import java.time.Instant;
@@ -98,8 +97,8 @@ public class NotificationService {
             );
         }
 
-        // 目前延續原本通知 UI 使用的 PRODUCT 連結
-        // 後續訂單詳情頁完成時可改為 ORDER
+        // 新訂單通知指向訂單詳情，而不是商品詳情
+        // 其他商品與競標通知仍然指向 PRODUCT
         Notification notification = new Notification(
                 notificationId,
                 sellerId,
@@ -108,8 +107,8 @@ public class NotificationService {
                 "你的商品「%s」已有人下單，請查看訂單詳情。"
                         .formatted(validProductName),
                 Instant.now(),
-                "PRODUCT",
-                validProductId
+                "ORDER",
+                validOrderId
         );
 
         try {
