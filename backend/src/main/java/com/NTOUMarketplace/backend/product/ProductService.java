@@ -7,6 +7,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.regex.Pattern;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -20,19 +22,23 @@ import org.springframework.data.mongodb.core.query.Update;
 @Service
 public class ProductService {
 
+    private static final Logger log = LoggerFactory.getLogger(ProductService.class);
     private static final Pattern PRODUCT_IMAGE_PATH = Pattern.compile("^/api/products/images/[A-Za-z0-9_-]+$");
     private final ProductRepository productRepository;
     private final ProductQueryRepository queryRepository;
     private final MongoTemplate mongoTemplate;
+    private final ProductImageService imageService;
 
     public ProductService(
         ProductRepository productRepository,
         ProductQueryRepository queryRepository,
-        MongoTemplate mongoTemplate) {
+        MongoTemplate mongoTemplate,
+        ProductImageService imageService) {
 
-    this.productRepository = productRepository;
-    this.queryRepository = queryRepository;
-    this.mongoTemplate = mongoTemplate;
+        this.productRepository = productRepository;
+        this.queryRepository = queryRepository;
+        this.mongoTemplate = mongoTemplate;
+        this.imageService = imageService;
     }
 
     public Product createProduct(
@@ -282,15 +288,31 @@ public class ProductService {
             update.set("image", normalizedImage);
         }
 
-        Product updated = mongoTemplate.findAndModify(
+        // 使用 returnNew(false) 原子取得更新前的文件，精準取得被替換前的舊圖片路徑
+        Product beforeUpdate = mongoTemplate.findAndModify(
             query,
             update,
-            FindAndModifyOptions.options().returnNew(true),
+            FindAndModifyOptions.options().returnNew(false),
             Product.class
         );
 
-        if (updated != null) {
-            return updated;
+        if (beforeUpdate != null) {
+            if (normalizedImage != null) {
+                String oldImage = beforeUpdate.getImage();
+                if (oldImage != null && !oldImage.isBlank() && !oldImage.equals(normalizedImage)) {
+                    try {
+                        imageService.deleteIfUnused(oldImage);
+                    } catch (RuntimeException ex) {
+                        // 舊圖清理失敗不應影響已成功的商品編輯回應，後續會由定期排程回收
+                        log.warn("編輯商品後清理舊圖片失敗: {}", oldImage, ex);
+                    }
+                }
+            }
+            return productRepository.findById(normalizedId)
+                .orElseThrow(() -> new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "找不到商品"
+                ));
         }
 
         // 更新未命中時進一步判斷原因並回傳對應狀態碼

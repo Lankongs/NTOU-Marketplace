@@ -1,5 +1,6 @@
 package com.NTOUMarketplace.backend.product;
 
+import java.time.Instant;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.mapping.Document;
 
@@ -13,6 +14,7 @@ public class ProductImage {
     private byte[] data;
     private long size;
     private Long uploaderId;
+    private Instant createdAt;
 
     public ProductImage() {
     }
@@ -23,11 +25,22 @@ public class ProductImage {
             byte[] data,
             long size,
             Long uploaderId) {
+        this(sha256, contentType, data, size, uploaderId, Instant.now());
+    }
+
+    public ProductImage(
+            String sha256,
+            String contentType,
+            byte[] data,
+            long size,
+            Long uploaderId,
+            Instant createdAt) {
         this.sha256 = sha256;
         this.contentType = contentType;
         this.data = data;
         this.size = size;
         this.uploaderId = uploaderId;
+        this.createdAt = createdAt;
     }
 
     public String getId() { return id; }
@@ -36,4 +49,5 @@ public class ProductImage {
     public byte[] getData() { return data; }
     public long getSize() { return size; }
     public Long getUploaderId() { return uploaderId; }
+    public Instant getCreatedAt() { return createdAt; }
 }
