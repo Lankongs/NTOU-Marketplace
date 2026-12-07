@@ -1,10 +1,12 @@
 import { addToCart } from "./mainArea/cartStore.js";
-import { fetchProductById } from "./product/productApi.js";
+import { fetchProductById, placeBid } from "./product/productApi.js";
 import {
   formatDateTime,
   isSafeImageUrl,
   normalizeProduct,
 } from "./product/productFormat.js";
+
+let isSubmittingBid = false;
 
 /**
  * 顯示查無商品或載入失敗的提示區塊，並隱藏商品詳情區。
@@ -280,8 +282,22 @@ function renderDirectSection(product) {
   }
 }
 
-// 驗證並送出競標出價（階段二將改串接 POST /api/products/{id}/bids）
-function validateAndSubmitBid(product, bidInput, auctionPriceEl, updateBidInputPlaceholder) {
+// 重新向後端抓取目前商品最新狀態並刷新畫面（例如遇到 409 競價衝突時）
+async function refreshProductDetails(productId) {
+  try {
+    const latest = await fetchProductById(productId);
+    renderProductDetails(normalizeProduct(latest));
+  } catch (error) {
+    if (error?.status === 404) {
+      showLoadFailure("查無此商品資訊", "該商品可能不存在或已下架。");
+    }
+  }
+}
+
+// 驗證並送出競標出價（串接後端 POST /api/products/{id}/bids）
+async function validateAndSubmitBid(product, bidInput, submitBidBtn) {
+  if (isSubmittingBid) return;
+
   const bidIncrement = Math.max(1, Number(product.bidIncrement || 1));
 
   if (product.status === "sold" || product.status === "delisted") {
@@ -302,26 +318,25 @@ function validateAndSubmitBid(product, bidInput, auctionPriceEl, updateBidInputP
     const endTimeMs = new Date(product.endTime).getTime();
     const remainingMs = endTimeMs - Date.now();
     const restrictedMs = restrictedMinutes * 60 * 1000;
-    if (remainingMs > 0 && remainingMs <= restrictedMs) {
-      const bids = Array.isArray(product.bids) ? product.bids : [];
-      if (bids.length === 0) {
-        alert(
-          `已進入結標前 ${restrictedMinutes} 分鐘壓哨階段，僅限先前有出價紀錄者可繼續出價！`,
-        );
-        return;
-      }
+    if (remainingMs > 0 && remainingMs <= restrictedMs && !product.hasParticipated) {
+      alert(
+        `已進入結標前 ${restrictedMinutes} 分鐘壓哨階段，僅限先前有出價紀錄者可繼續出價！`,
+      );
+      return;
     }
   }
 
   const amount = Number(bidInput.value);
-  if (!Number.isFinite(amount) || amount <= 0) {
-    alert("請輸入有效的出價金額！");
+  if (!Number.isInteger(amount) || amount <= 0) {
+    alert("請輸入有效的正整數出價金額！");
+    bidInput.focus();
     return;
   }
 
   const activePrice = Number(product.currentPrice ?? product.startPrice ?? 0);
   if (amount <= activePrice) {
     alert(`出價金額不可小於或等於目前價格 NT$ ${activePrice}！`);
+    bidInput.focus();
     return;
   }
 
@@ -329,24 +344,51 @@ function validateAndSubmitBid(product, bidInput, auctionPriceEl, updateBidInputP
     alert(
       `出價增額不足！每標最低增額為 NT$ ${bidIncrement}，最低出價需達 NT$ ${activePrice + bidIncrement}！`,
     );
+    bidInput.focus();
     return;
   }
 
-  // TODO(階段二)：改為呼叫後端 POST /api/products/{id}/bids 寫入資料庫
-  product.currentPrice = amount;
-  if (!Array.isArray(product.bids)) {
-    product.bids = [];
+  isSubmittingBid = true;
+  if (submitBidBtn) {
+    submitBidBtn.disabled = true;
+    submitBidBtn.textContent = "出價中…";
   }
-  product.bids.push({
-    amount,
-    time: new Date().toISOString(),
-  });
 
-  if (auctionPriceEl) auctionPriceEl.textContent = amount;
-  bidInput.value = "";
-  updateBidInputPlaceholder();
-
-  alert(`成功出價 NT$ ${amount}！（目前為前端預覽，待階段二串接出價 API）`);
+  let redirected = false;
+  let shouldRefresh = false;
+  try {
+    const updated = await placeBid(product.id, amount);
+    const normalized = normalizeProduct(updated);
+    bidInput.value = "";
+    renderProductDetails(normalized);
+    alert(`成功出價 NT$ ${normalized.currentPrice ?? amount}！`);
+  } catch (error) {
+    if (error?.status === 401) {
+      redirected = true;
+      alert("請先登入後再出價。");
+      window.location.assign("./login.html");
+      return;
+    }
+    if (error?.status === 409) {
+      alert(error.message || "競標狀態或價格已更新，將重新載入最新資訊。");
+      shouldRefresh = true;
+    } else {
+      const message =
+        error instanceof TypeError
+          ? "無法連線至伺服器，請確認 Spring Boot 後端仍在執行。"
+          : error?.message || "出價失敗，請稍後再試。";
+      alert(message);
+    }
+  } finally {
+    isSubmittingBid = false;
+    if (redirected) return;
+    if (shouldRefresh) {
+      await refreshProductDetails(product.id);
+    } else if (submitBidBtn && submitBidBtn.textContent === "出價中…") {
+      submitBidBtn.disabled = false;
+      submitBidBtn.textContent = "確認出價";
+    }
+  }
 }
 
 // 渲染競標模式區塊
@@ -404,11 +446,18 @@ function renderAuctionSection(product) {
     if (bidInput) {
       bidInput.disabled = true;
     }
+  } else {
+    if (submitBidBtn) {
+      submitBidBtn.disabled = Boolean(product.isHighestBidder);
+      submitBidBtn.textContent = product.isHighestBidder ? "目前最高出價" : "確認出價";
+    }
+    if (bidInput) {
+      bidInput.disabled = Boolean(product.isHighestBidder);
+    }
   }
 
   if (submitBidBtn && bidInput) {
-    submitBidBtn.onclick = () =>
-      validateAndSubmitBid(product, bidInput, auctionPriceEl, updateBidInputPlaceholder);
+    submitBidBtn.onclick = () => validateAndSubmitBid(product, bidInput, submitBidBtn);
   }
 }
 

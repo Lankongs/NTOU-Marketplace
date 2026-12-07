@@ -136,3 +136,16 @@ export async function relistProduct(id) {
     method: "PATCH",
   });
 }
+
+/**
+ * 對競標商品送出出價（POST /api/products/{id}/bids）。
+ */
+export async function placeBid(id, amount) {
+  if (typeof id !== "string" || !id.trim()) {
+    throw new Error("缺少商品 ID。");
+  }
+  return requestWithCsrf(`${PRODUCTS_PATH}/${encodeURIComponent(id.trim())}/bids`, {
+    method: "POST",
+    body: { amount },
+  });
+}

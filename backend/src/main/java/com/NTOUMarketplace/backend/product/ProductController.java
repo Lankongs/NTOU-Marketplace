@@ -27,13 +27,16 @@ import org.springframework.web.server.ResponseStatusException;
 public class ProductController {
 
     private final ProductService productService;
+    private final AuctionService auctionService;
     private final MemberRepository members;
 
     public ProductController(
         ProductService productService,
+        AuctionService auctionService,
         MemberRepository members) {
-    this.productService = productService;
-    this.members = members;
+        this.productService = productService;
+        this.auctionService = auctionService;
+        this.members = members;
     }
 
     public record CreateProductRequest(
@@ -61,6 +64,8 @@ public class ProductController {
         Integer price,
         Integer quantity
     ) {}
+
+    public record PlaceBidRequest(Integer amount) {}
 
     @PostMapping
     public ResponseEntity<Product> createProduct(
@@ -144,7 +149,26 @@ public class ProductController {
             Authentication auth) {
         Long requesterId = resolveOptionalMemberId(auth);
         Product product = productService.getProductById(id, requesterId);
-        return ProductDetailView.from(product, Instant.now());
+        return ProductDetailView.from(product, requesterId, Instant.now());
+    }
+
+    @PostMapping("/{id}/bids")
+    public ResponseEntity<ProductDetailView> placeBid(
+            @PathVariable String id,
+            @RequestBody PlaceBidRequest body,
+            Authentication auth) {
+        if (auth == null || !auth.isAuthenticated() || auth instanceof AnonymousAuthenticationToken) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "請先登入。");
+        }
+        var member = members.find(auth.getName()).orElseThrow(() ->
+            new ResponseStatusException(HttpStatus.UNAUTHORIZED, "會員已不存在，請重新登入。"));
+
+        Product updated = auctionService.placeBid(
+            id,
+            member.id(),
+            body != null ? body.amount() : null
+        );
+        return ResponseEntity.ok(ProductDetailView.from(updated, member.id(), Instant.now()));
     }
 
     //PATCH /api/products/{id}/delist：下架商品。
