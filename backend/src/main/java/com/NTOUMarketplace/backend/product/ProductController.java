@@ -18,6 +18,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -26,13 +27,16 @@ import org.springframework.web.server.ResponseStatusException;
 public class ProductController {
 
     private final ProductService productService;
+    private final AuctionService auctionService;
     private final MemberRepository members;
 
     public ProductController(
         ProductService productService,
+        AuctionService auctionService,
         MemberRepository members) {
-    this.productService = productService;
-    this.members = members;
+        this.productService = productService;
+        this.auctionService = auctionService;
+        this.members = members;
     }
 
     public record CreateProductRequest(
@@ -50,6 +54,18 @@ public class ProductController {
         Instant endTime,
         Integer restrictedMinutes
     ) {}
+
+    public record UpdateProductRequest(
+        String name,
+        String desc,
+        List<String> shipping,
+        String image,
+        List<String> tags,
+        Integer price,
+        Integer quantity
+    ) {}
+
+    public record PlaceBidRequest(Integer amount) {}
 
     @PostMapping
     public ResponseEntity<Product> createProduct(
@@ -79,8 +95,33 @@ public class ProductController {
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
+    @PutMapping("/{id}")
+    public ResponseEntity<Product> updateProduct(
+            @PathVariable String id,
+            @RequestBody UpdateProductRequest body,
+            Authentication auth) {
+        if (auth == null || !auth.isAuthenticated() || auth instanceof AnonymousAuthenticationToken) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "請先登入。");
+        }
+        var member = members.find(auth.getName()).orElseThrow(() ->
+            new ResponseStatusException(HttpStatus.UNAUTHORIZED, "會員已不存在，請重新登入。"));
+
+        Product updated = productService.updateDirectProduct(
+            id,
+            member.id(),
+            body.name(),
+            body.desc(),
+            body.shipping(),
+            body.image(),
+            body.tags(),
+            body.price(),
+            body.quantity()
+        );
+        return ResponseEntity.ok(updated);
+    }
+
     @GetMapping
-    public List<Product> getProducts(
+    public List<ProductSummaryView> getProducts(
         @RequestParam(required = false) String keyword,
         @RequestParam(required = false) String type,
         @RequestParam(required = false) String tag,
@@ -89,7 +130,7 @@ public class ProductController {
         ) {
             return productService.searchProducts(
                 keyword, type, tag, sort, status
-            );
+            ).stream().map(ProductSummaryView::from).toList();
         }
 
     @GetMapping("/mine")
@@ -100,6 +141,34 @@ public class ProductController {
 
         // 只查詢屬於目前登入會員的商品
         return productService.getProductsBySellerId(member.id());
+    }
+
+    @GetMapping("/{id}")
+    public ProductDetailView getProductById(
+            @PathVariable String id,
+            Authentication auth) {
+        Long requesterId = resolveOptionalMemberId(auth);
+        Product product = productService.getProductById(id, requesterId);
+        return ProductDetailView.from(product, requesterId, Instant.now());
+    }
+
+    @PostMapping("/{id}/bids")
+    public ResponseEntity<ProductDetailView> placeBid(
+            @PathVariable String id,
+            @RequestBody PlaceBidRequest body,
+            Authentication auth) {
+        if (auth == null || !auth.isAuthenticated() || auth instanceof AnonymousAuthenticationToken) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "請先登入。");
+        }
+        var member = members.find(auth.getName()).orElseThrow(() ->
+            new ResponseStatusException(HttpStatus.UNAUTHORIZED, "會員已不存在，請重新登入。"));
+
+        Product updated = auctionService.placeBid(
+            id,
+            member.id(),
+            body != null ? body.amount() : null
+        );
+        return ResponseEntity.ok(ProductDetailView.from(updated, member.id(), Instant.now()));
     }
 
     //PATCH /api/products/{id}/delist：下架商品。
@@ -132,5 +201,11 @@ public class ProductController {
         return ResponseEntity.ok(product);
     }
 
+    private Long resolveOptionalMemberId(Authentication auth) {
+        if (auth == null || !auth.isAuthenticated() || auth instanceof AnonymousAuthenticationToken) {
+            return null;
+        }
+        return members.find(auth.getName()).map(MemberRepository.Member::id).orElse(null);
+    }
 
 }

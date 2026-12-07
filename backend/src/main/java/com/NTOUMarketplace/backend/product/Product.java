@@ -32,6 +32,9 @@ public class Product {
     private Integer bidIncrement;
     private Instant endTime;
     private Integer restrictedMinutes;
+    private Long highestBidderId; // 目前最高出價者 ID
+    private Integer bidCount; // 累積出價次數
+    private List<Long> participantIds; // 曾對此商品出價的不重複會員 ID 清單
 
     public Product() {
     }
@@ -84,6 +87,8 @@ public class Product {
         product.bidIncrement = bidIncrement;
         product.endTime = endTime;
         product.restrictedMinutes = restrictedMinutes;
+        product.bidCount = 0;
+        product.participantIds = List.of();
         return product;
     }
 
@@ -103,4 +108,7 @@ public class Product {
     public Instant getEndTime() { return endTime; }
     public Integer getRestrictedMinutes() { return restrictedMinutes; }
     public Integer getCurrentPrice() { return currentPrice; }
+    public Long getHighestBidderId() { return highestBidderId; }
+    public Integer getBidCount() { return bidCount; }
+    public List<Long> getParticipantIds() { return participantIds; }
 }

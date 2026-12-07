@@ -84,13 +84,8 @@ function renderCardToDOM(productData) {
 
   attachImageFallback(cardElement.querySelector("img.card-img-top"));
 
-  // 點擊卡片跳轉至商品詳細頁 cardInfo.html（暫保留寫入 ntou_selected_product 供詳情頁讀取）
+  // 點擊卡片跳轉至商品詳細頁 cardInfo.html，由詳情頁向後端查詢最新完整商品資料
   cardElement.addEventListener("click", () => {
-    try {
-      sessionStorage.setItem("ntou_selected_product", JSON.stringify(productData));
-    } catch (e) {
-      console.warn("暫存選取商品失敗：", e);
-    }
     const query = productData.id ? `?id=${encodeURIComponent(productData.id)}` : "";
     window.location.assign(`./cardInfo.html${query}`);
   });

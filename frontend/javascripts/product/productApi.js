@@ -78,8 +78,74 @@ export async function fetchMyProducts() {
 }
 
 /**
+ * 查詢單筆商品詳細資料（GET /api/products/{id}）。
+ */
+export async function fetchProductById(id) {
+  if (typeof id !== "string" || !id.trim()) {
+    throw new Error("缺少商品 ID。");
+  }
+  const result = await api(`${PRODUCTS_PATH}/${encodeURIComponent(id.trim())}`, {
+    cache: "no-store",
+  });
+  if (!result || typeof result !== "object" || Array.isArray(result)) {
+    throw new Error("後端商品資料格式錯誤。");
+  }
+  return result;
+}
+
+/**
  * 刊登新商品（POST /api/products）。
  */
 export async function createProduct(productData) {
   return post(PRODUCTS_PATH, productData);
+}
+
+/**
+ * 更新既有直購商品（PUT /api/products/{id}）。
+ */
+export async function updateProduct(id, productData) {
+  if (typeof id !== "string" || !id.trim()) {
+    throw new Error("缺少商品 ID。");
+  }
+  return requestWithCsrf(`${PRODUCTS_PATH}/${encodeURIComponent(id.trim())}`, {
+    method: "PUT",
+    body: productData,
+  });
+}
+
+/**
+ * 下架商品（PATCH /api/products/{id}/delist）。
+ */
+export async function delistProduct(id) {
+  if (typeof id !== "string" || !id.trim()) {
+    throw new Error("缺少商品 ID。");
+  }
+  return requestWithCsrf(`${PRODUCTS_PATH}/${encodeURIComponent(id.trim())}/delist`, {
+    method: "PATCH",
+  });
+}
+
+/**
+ * 重新上架商品（PATCH /api/products/{id}/relist）。
+ */
+export async function relistProduct(id) {
+  if (typeof id !== "string" || !id.trim()) {
+    throw new Error("缺少商品 ID。");
+  }
+  return requestWithCsrf(`${PRODUCTS_PATH}/${encodeURIComponent(id.trim())}/relist`, {
+    method: "PATCH",
+  });
+}
+
+/**
+ * 對競標商品送出出價（POST /api/products/{id}/bids）。
+ */
+export async function placeBid(id, amount) {
+  if (typeof id !== "string" || !id.trim()) {
+    throw new Error("缺少商品 ID。");
+  }
+  return requestWithCsrf(`${PRODUCTS_PATH}/${encodeURIComponent(id.trim())}/bids`, {
+    method: "POST",
+    body: { amount },
+  });
 }
