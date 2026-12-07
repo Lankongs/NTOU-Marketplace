@@ -299,4 +299,10 @@ public class Order {
     public boolean isInventoryRestored() {
         return inventoryRestored;
     }
+
+    // 標記這張訂單的庫存已經成功扣除
+    // 只能由正式下單流程在資料庫交易內呼叫
+    public void markInventoryAdjusted() {
+        this.inventoryAdjusted = true;
+    }
 }

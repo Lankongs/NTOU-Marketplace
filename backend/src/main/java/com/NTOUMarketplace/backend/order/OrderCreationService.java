@@ -1,0 +1,208 @@
+
+package com.NTOUMarketplace.backend.order;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+import com.NTOUMarketplace.backend.product.Product;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+public class OrderCreationService {
+
+    private final OrderCheckoutPreparationService preparationService;
+    private final OrderInventoryService inventoryService;
+    private final OrderRepository orderRepository;
+    private final OrderSubmissionService submissionService;
+    private final OrderSubmissionRepository submissionRepository;
+
+    // 新增：訂單通知待處理紀錄的 Repository
+    private final OrderNotificationOutboxRepository outboxRepository;
+
+    // Spring Boot 自動提供下單流程需要的元件
+    public OrderCreationService(
+            OrderCheckoutPreparationService preparationService,
+            OrderInventoryService inventoryService,
+            OrderRepository orderRepository,
+            OrderSubmissionService submissionService,
+            OrderSubmissionRepository submissionRepository,
+            OrderNotificationOutboxRepository outboxRepository) {
+
+        this.preparationService = preparationService;
+        this.inventoryService = inventoryService;
+        this.orderRepository = orderRepository;
+        this.submissionService = submissionService;
+        this.submissionRepository = submissionRepository;
+        this.outboxRepository = outboxRepository;
+    }
+
+    // 正式建立訂單
+    // 提交紀錄、庫存、訂單及通知事件必須位於同一個交易
+    @Transactional(transactionManager = "mongoTransactionManager")
+    public List<Order> createOrders(
+            CreateOrderRequest request,
+            Long buyerId,
+            String buyerName,
+            String requestKey) {
+
+        // 第一步：建立防止重複提交的紀錄
+        OrderSubmission submission =
+                submissionService.reserve(buyerId, requestKey);
+
+        // 第二步：驗證商品、收件資料、運費和金額
+        List<OrderCheckoutPreparationService.PreparedOrder> preparedOrders =
+                preparationService.prepare(request, buyerId);
+
+        if (preparedOrders.isEmpty()
+                || preparedOrders.size() != request.groups().size()) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "訂單資料不正確");
+        }
+
+        List<Order> createdOrders = new ArrayList<>();
+        List<String> createdOrderIds = new ArrayList<>();
+
+        // 第三步：依照每位賣家建立一張訂單
+        for (int i = 0; i < preparedOrders.size(); i++) {
+
+            OrderCheckoutPreparationService.PreparedOrder prepared =
+                    preparedOrders.get(i);
+
+            CreateOrderRequest.Group group =
+                    request.groups().get(i);
+
+            List<OrderItem> orderItems = new ArrayList<>();
+
+            // 第四步：扣除這張訂單內各項商品的庫存
+            for (OrderCheckoutPreparationService.PreparedItem item
+                    : prepared.items()) {
+
+                Product updatedProduct = inventoryService.decreaseStock(
+                        item.productId(),
+                        item.quantity()
+                );
+
+                // 再次確認商品資訊沒有發生不允許的變化
+                if (updatedProduct == null
+                        || !Objects.equals(
+                                updatedProduct.getSellerId(),
+                                prepared.sellerId())
+                        || !Objects.equals(
+                                updatedProduct.getName(),
+                                item.name())
+                        || !Objects.equals(
+                                updatedProduct.getPrice(),
+                                item.unitPrice())
+                        || !"direct".equals(updatedProduct.getType())
+                        || !"selling".equals(updatedProduct.getStatus())
+                        || updatedProduct.getShipping() == null
+                        || !updatedProduct.getShipping()
+                                .contains(prepared.shippingCode())) {
+
+                    throw new ResponseStatusException(
+                            HttpStatus.CONFLICT,
+                            "商品資料已變更，請重新結帳");
+                }
+
+                // 使用後端商品資料建立訂單商品快照
+                OrderItem orderItem = new OrderItem(
+                        item.productId(),
+                        null,
+                        updatedProduct.getName(),
+                        updatedProduct.getImage(),
+                        item.unitPrice(),
+                        item.quantity()
+                );
+
+                orderItems.add(orderItem);
+            }
+
+            // 第五步：建立訂單物件
+            Order order = Order.createProcessing(
+                    buyerId,
+                    prepared.sellerId(),
+                    buyerName,
+                    null,
+                    orderItems,
+                    prepared.shippingCode(),
+                    group.shippingInfo(),
+                    prepared.shippingFee(),
+                    prepared.subtotal(),
+                    prepared.totalAmount()
+            );
+
+            // 標記交易內已扣除庫存
+            order.markInventoryAdjusted();
+
+            // 第六步：將訂單寫入 MongoDB
+            Order savedOrder = orderRepository.save(order);
+
+            if (savedOrder == null
+                    || savedOrder.getId() == null
+                    || savedOrder.getId().isBlank()) {
+
+                throw new IllegalStateException(
+                        "訂單儲存失敗，未取得訂單 ID");
+            }
+
+            createdOrders.add(savedOrder);
+            createdOrderIds.add(savedOrder.getId());
+
+            // 第七步：建立一筆對應賣家的待通知事件
+            // 每張訂單只建立一筆事件
+            if (orderItems.isEmpty()) {
+                throw new IllegalStateException(
+                        "訂單沒有商品，無法建立通知事件");
+            }
+
+            // 先以第一件商品作為通知顯示的代表商品
+            OrderItem firstItem = orderItems.get(0);
+
+            OrderNotificationOutbox event =
+                    OrderNotificationOutbox.create(
+                            savedOrder.getId(),
+                            prepared.sellerId(),
+                            firstItem.getProductId(),
+                            firstItem.getName()
+                    );
+
+            // 使用 insert，避免覆蓋已有的通知事件
+            // 這裡只儲存待通知紀錄，不會立即通知賣家
+            OrderNotificationOutbox savedEvent =
+                    outboxRepository.insert(event);
+
+            if (savedEvent == null
+                    || !Objects.equals(
+                            savedEvent.getId(),
+                            savedOrder.getId())) {
+
+                throw new IllegalStateException(
+                        "訂單通知事件儲存失敗");
+            }
+        }
+
+        // 第八步：更新提交紀錄，保存全部訂單 ID
+        submission.markCompleted(createdOrderIds);
+
+        OrderSubmission savedSubmission =
+                submissionRepository.save(submission);
+
+        if (savedSubmission == null
+                || !"completed".equals(savedSubmission.getStatus())) {
+
+            throw new IllegalStateException(
+                    "結帳提交紀錄更新失敗");
+        }
+
+        // 方法結束後，Spring 交易管理器才會提交 Transaction
+        // 目前不呼叫 NotificationService
+        return List.copyOf(createdOrders);
+    }
+}

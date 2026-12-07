@@ -17,21 +17,24 @@ import org.springframework.web.server.ResponseStatusException;
 public class OrderCheckoutPreparationService {
 
     private final OrderCheckoutValidator validator;
+    private final OrderShippingInfoValidator shippingInfoValidator;
     private final ProductRepository productRepository;
     private final SellerShippingSettingsService shippingService;
 
-    // Spring Boot 自動提供需要的三個元件
+    // Spring Boot 自動提供需要的四個元件
     public OrderCheckoutPreparationService(
             OrderCheckoutValidator validator,
+            OrderShippingInfoValidator shippingInfoValidator,
             ProductRepository productRepository,
             SellerShippingSettingsService shippingService) {
 
         this.validator = validator;
+        this.shippingInfoValidator = shippingInfoValidator;
         this.productRepository = productRepository;
         this.shippingService = shippingService;
     }
 
-    // 單件商品的結帳金額快照
+    // 結帳商品的價格快照
     public record PreparedItem(
             String productId,
             String name,
@@ -40,7 +43,7 @@ public class OrderCheckoutPreparationService {
     ) {
     }
 
-    // 單一賣家的訂單預覽
+    // 單一賣家的訂單金額預覽
     public record PreparedOrder(
             Long sellerId,
             String shippingCode,
@@ -51,37 +54,45 @@ public class OrderCheckoutPreparationService {
     ) {
     }
 
-    // 檢查結帳內容，並計算每位賣家的訂單金額
-    // 這個方法只讀取資料，不建立正式訂單
+    // 驗證整次結帳內容，計算每位賣家的訂單金額
+    // 此方法只讀取資料，不扣庫存，也不建立正式訂單
     public List<PreparedOrder> prepare(
             CreateOrderRequest request,
             Long buyerId) {
 
-        // 第一步：使用已完成的 Validator 檢查商品
+        // 第一步：驗證商品、庫存、賣家與配送方式
         validator.validateProducts(request, buyerId);
 
         List<PreparedOrder> results = new ArrayList<>();
 
-        // 確保同一位賣家不會被拆成多個群組
+        // 防止同一賣家被拆成多個訂單群組
         Set<Long> checkedSellerIds = new HashSet<>();
 
-        // 第二步：逐一處理前端提供的賣家群組
+        // 第二步：逐一處理每個賣家群組
         for (CreateOrderRequest.Group group : request.groups()) {
 
+            // 新增：檢查收件資訊是否完整
+            shippingInfoValidator.validate(
+                    group.shippingCode(),
+                    group.shippingInfo()
+            );
+
             List<PreparedItem> preparedItems = new ArrayList<>();
+
             Long sellerId = null;
             int subtotal = 0;
 
-            // 第三步：從資料庫取得商品的真正價格
+            // 第三步：逐件商品計算金額
             for (CreateOrderRequest.Item item : group.items()) {
 
+                // 一律從後端資料庫取得商品資訊
                 Product product = productRepository
                         .findById(item.productId())
                         .orElseThrow(() -> new ResponseStatusException(
                                 HttpStatus.CONFLICT,
                                 "結帳商品資料已變更，請重新整理"));
 
-                // 防止兩次讀取之間，商品資料發生變化
+                // 再次檢查目前讀取到的商品資料
                 if (product.getSellerId() == null
                         || product.getPrice() == null
                         || product.getPrice() < 0
@@ -98,33 +109,45 @@ public class OrderCheckoutPreparationService {
                             "結帳商品資料已變更，請重新整理");
                 }
 
+                // 不能購買自己的商品
                 if (product.getSellerId().equals(buyerId)) {
                     throw new ResponseStatusException(
                             HttpStatus.BAD_REQUEST,
                             "不能購買自己的商品");
                 }
 
+                // 確認群組內都是同一位賣家的商品
                 if (sellerId == null) {
+
                     sellerId = product.getSellerId();
+
                 } else if (!sellerId.equals(product.getSellerId())) {
+
                     throw new ResponseStatusException(
                             HttpStatus.CONFLICT,
                             "商品賣家已變更，請重新結帳");
                 }
 
+                // 計算單項商品金額並累加
                 try {
-                    // 單價乘以數量，再累加到商品小計
                     int itemTotal = Math.multiplyExact(
-                            product.getPrice(), item.quantity());
+                            product.getPrice(),
+                            item.quantity()
+                    );
 
-                    subtotal = Math.addExact(subtotal, itemTotal);
+                    subtotal = Math.addExact(
+                            subtotal,
+                            itemTotal
+                    );
 
                 } catch (ArithmeticException ex) {
+
                     throw new ResponseStatusException(
                             HttpStatus.BAD_REQUEST,
                             "訂單金額超出允許範圍");
                 }
 
+                // 保存商品當下的價格及名稱
                 preparedItems.add(new PreparedItem(
                         item.productId(),
                         product.getName(),
@@ -133,28 +156,36 @@ public class OrderCheckoutPreparationService {
                 ));
             }
 
-            // 同一賣家只能產生一張訂單
+            // 同一賣家只能建立一張訂單
             if (!checkedSellerIds.add(sellerId)) {
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,
                         "同一位賣家的商品必須合併成一張訂單");
             }
 
-            // 第四步：取得賣家儲存在 MongoDB 的運費
+            // 第四步：取得後端儲存的賣家運費
             int shippingFee = shippingService.getShippingFee(
-                    sellerId, group.shippingCode());
+                    sellerId,
+                    group.shippingCode()
+            );
 
+            // 第五步：計算訂單總金額
             int totalAmount;
 
             try {
-                totalAmount = Math.addExact(subtotal, shippingFee);
+                totalAmount = Math.addExact(
+                        subtotal,
+                        shippingFee
+                );
+
             } catch (ArithmeticException ex) {
+
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,
                         "訂單總金額超出允許範圍");
             }
 
-            // 第五步：產生這位賣家的訂單預覽
+            // 第六步：建立這位賣家的訂單預覽
             results.add(new PreparedOrder(
                     sellerId,
                     group.shippingCode(),
