@@ -1,5 +1,6 @@
 package com.NTOUMarketplace.backend.product;
 
+import jakarta.annotation.PostConstruct;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -8,8 +9,10 @@ import java.util.List;
 import com.NTOUMarketplace.backend.notification.NotificationService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.index.Index;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
@@ -18,16 +21,19 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * 競標交易專屬服務：負責出價驗證、防併發原子更新、競標通知與後續結標流程。
+ * 競標交易專屬服務：負責出價驗證、防併發原子更新、原子結標與競標通知。
  */
 @Service
 public class AuctionService {
 
+    public static final int DEFAULT_SETTLEMENT_BATCH_SIZE = 100;
     private static final Logger log = LoggerFactory.getLogger(AuctionService.class);
 
     private final ProductRepository productRepository;
     private final MongoTemplate mongoTemplate;
     private final NotificationService notificationService;
+
+    private record SettlementResult(Product product, boolean settledNow) {}
 
     public AuctionService(
             ProductRepository productRepository,
@@ -36,6 +42,17 @@ public class AuctionService {
         this.productRepository = productRepository;
         this.mongoTemplate = mongoTemplate;
         this.notificationService = notificationService;
+    }
+
+    @PostConstruct
+    void ensureIndexes() {
+        mongoTemplate.indexOps(Product.class).createIndex(
+            new Index()
+                .on("type", Sort.Direction.ASC)
+                .on("status", Sort.Direction.ASC)
+                .on("endTime", Sort.Direction.ASC)
+                .named("products_auction_expiry_idx")
+        );
     }
 
     /**
@@ -73,6 +90,9 @@ public class AuctionService {
 
         Instant now = Instant.now();
         if (existing.getEndTime() == null || !existing.getEndTime().isAfter(now)) {
+            if (existing.getEndTime() != null) {
+                settleIfExpired(existing);
+            }
             throw new ResponseStatusException(HttpStatus.CONFLICT, "此商品競標已截止，無法繼續出價。");
         }
 
@@ -112,6 +132,102 @@ public class AuctionService {
 
         notifySellerBidPlaced(updated);
         return updated;
+    }
+
+    /**
+     * 若競標商品已超過結標時間且尚未結算，以原子更新轉為 sold（有得標者）或 delisted（流標）。
+     * 僅搶贏原子更新的第一個執行緒會發送得標與結標通知，其餘併發請求只取得最新狀態。
+     */
+    public Product settleIfExpired(Product product) {
+        return settleIfExpiredInternal(product).product();
+    }
+
+    /**
+     * 供排程定期呼叫：批次掃描已到期但尚未結算的競標商品（預設單批最多 100 筆）。
+     */
+    public int settleExpiredAuctions() {
+        return settleExpiredAuctions(DEFAULT_SETTLEMENT_BATCH_SIZE);
+    }
+
+    public int settleExpiredAuctions(int batchSize) {
+        int limit = Math.max(1, batchSize);
+        Instant now = Instant.now();
+
+        Query expiredQuery = Query.query(
+            new Criteria().andOperator(
+                Criteria.where("type").is("auction"),
+                new Criteria().orOperator(
+                    Criteria.where("status").is("selling"),
+                    Criteria.where("status").exists(false),
+                    Criteria.where("status").is(null)
+                ),
+                Criteria.where("endTime").lte(now)
+            )
+        ).limit(limit);
+
+        List<Product> expired = mongoTemplate.find(expiredQuery, Product.class);
+        int settledCount = 0;
+        for (Product product : expired) {
+            if (settleIfExpiredInternal(product).settledNow()) {
+                settledCount++;
+            }
+        }
+        return settledCount;
+    }
+
+    private SettlementResult settleIfExpiredInternal(Product product) {
+        if (product == null
+                || product.getId() == null
+                || !"auction".equals(product.getType())
+                || "sold".equals(product.getStatus())
+                || "delisted".equals(product.getStatus())
+                || product.getEndTime() == null) {
+            return new SettlementResult(product, false);
+        }
+
+        Instant now = Instant.now();
+        if (product.getEndTime().isAfter(now)) {
+            return new SettlementResult(product, false);
+        }
+
+        boolean hasWinner = product.getHighestBidderId() != null;
+        String targetStatus = hasWinner ? "sold" : "delisted";
+
+        List<Criteria> conditions = new ArrayList<>();
+        conditions.add(Criteria.where("_id").is(product.getId()));
+        conditions.add(Criteria.where("type").is("auction"));
+        conditions.add(new Criteria().orOperator(
+            Criteria.where("status").is("selling"),
+            Criteria.where("status").exists(false),
+            Criteria.where("status").is(null)
+        ));
+        conditions.add(Criteria.where("endTime").lte(now));
+        if (hasWinner) {
+            conditions.add(Criteria.where("highestBidderId").ne(null));
+        } else {
+            conditions.add(new Criteria().orOperator(
+                Criteria.where("highestBidderId").exists(false),
+                Criteria.where("highestBidderId").is(null)
+            ));
+        }
+
+        Query query = Query.query(new Criteria().andOperator(conditions.toArray(new Criteria[0])));
+        Update update = new Update().set("status", targetStatus);
+
+        Product settled = mongoTemplate.findAndModify(
+            query,
+            update,
+            FindAndModifyOptions.options().returnNew(true),
+            Product.class
+        );
+
+        if (settled != null) {
+            notifyAuctionSettled(settled);
+            return new SettlementResult(settled, true);
+        }
+
+        Product latest = productRepository.findById(product.getId()).orElse(product);
+        return new SettlementResult(latest, false);
     }
 
     private Product atomicPlaceBid(
@@ -170,6 +286,9 @@ public class AuctionService {
                 || "delisted".equals(latest.getStatus())
                 || latest.getEndTime() == null
                 || !latest.getEndTime().isAfter(Instant.now())) {
+            if (latest.getEndTime() != null) {
+                settleIfExpired(latest);
+            }
             throw new ResponseStatusException(HttpStatus.CONFLICT, "此商品已結標或已下架，無法繼續出價。");
         }
         if (bidderId.equals(latest.getHighestBidderId())) {
@@ -193,6 +312,34 @@ public class AuctionService {
             );
         } catch (RuntimeException ex) {
             log.warn("出價成功但建立賣家通知失敗: productId={}", product.getId(), ex);
+        }
+    }
+
+    private void notifyAuctionSettled(Product settled) {
+        if ("sold".equals(settled.getStatus())
+                && settled.getHighestBidderId() != null
+                && settled.getHighestBidderId() > 0) {
+            try {
+                notificationService.notifyAuctionWon(
+                    settled.getHighestBidderId(),
+                    settled.getId(),
+                    settled.getName()
+                );
+            } catch (RuntimeException ex) {
+                log.warn("結標成功但建立得標買家通知失敗: productId={}", settled.getId(), ex);
+            }
+        }
+
+        if (settled.getSellerId() != null && settled.getSellerId() > 0) {
+            try {
+                notificationService.notifyAuctionEnded(
+                    settled.getSellerId(),
+                    settled.getId(),
+                    settled.getName()
+                );
+            } catch (RuntimeException ex) {
+                log.warn("結標成功但建立賣家結標通知失敗: productId={}", settled.getId(), ex);
+            }
         }
     }
 

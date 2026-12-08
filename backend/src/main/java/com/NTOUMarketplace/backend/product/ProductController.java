@@ -149,6 +149,7 @@ public class ProductController {
             Authentication auth) {
         Long requesterId = resolveOptionalMemberId(auth);
         Product product = productService.getProductById(id, requesterId);
+        product = auctionService.settleIfExpired(product);
         return ProductDetailView.from(product, requesterId, Instant.now());
     }
 
