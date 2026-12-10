@@ -31,6 +31,7 @@ public class OrderControllerTest {
 
     private OrderCreationService creationService;
     private OrderDetailService detailService;
+    private OrderCheckoutPreparationService preparationService;
     private MemberRepository memberRepository;
     private ValidatorFactory validatorFactory;
 
@@ -49,6 +50,7 @@ public class OrderControllerTest {
                 mock(OrderCreationService.class);
 
         detailService = mock(OrderDetailService.class);
+        preparationService = mock(OrderCheckoutPreparationService.class);
 
         // 使用真正的 OrderController
         OrderController controller =
@@ -56,7 +58,8 @@ public class OrderControllerTest {
                         orderService,
                         memberRepository,
                         creationService,
-                        detailService
+                        detailService,
+                        preparationService
                 );
 
         // 啟用 CreateOrderRequest 的欄位驗證
@@ -96,7 +99,8 @@ public class OrderControllerTest {
                       ],
                       "shippingCode": "meet",
                       "shippingInfo": {
-                        "place": "海大校園"
+                        "meetingPlace": "海大校園",
+                        "meetingTime": "2026-12-15T15:00"
                       }
                     }
                   ]
@@ -165,7 +169,8 @@ public class OrderControllerTest {
                       ],
                       "shippingCode": "meet",
                       "shippingInfo": {
-                        "place": "海大校園"
+                        "meetingPlace": "海大校園",
+                        "meetingTime": "2026-12-15T15:00"
                       }
                     }
                   ]
@@ -374,5 +379,103 @@ public class OrderControllerTest {
         verifyNoInteractions(detailService);
     }
 
+
+
+    // 測試 9：登入會員可以預覽訂單，不會建立正式訂單
+    @Test
+    void shouldPreviewOrdersWithoutCreatingOrders()
+            throws Exception {
+
+        var member = new MemberRepository.Member(
+                100L,
+                "buyer01",
+                "測試買家",
+                "test-hash",
+                null,
+                null
+        );
+
+        when(memberRepository.find("buyer01"))
+                .thenReturn(Optional.of(member));
+
+        var preparedOrder =
+                new OrderCheckoutPreparationService.PreparedOrder(
+                        200L,
+                        "meet",
+                        0,
+                        350,
+                        350,
+                        List.of()
+                );
+
+        when(preparationService.prepare(
+                any(CreateOrderRequest.class),
+                eq(100L)
+        )).thenReturn(List.of(preparedOrder));
+
+        var authentication =
+                new UsernamePasswordAuthenticationToken(
+                        "buyer01",
+                        "N/A",
+                        List.of(new SimpleGrantedAuthority(
+                                "ROLE_MEMBER"
+                        ))
+                );
+
+        mockMvc.perform(
+                post("/api/orders/preview")
+                        .principal(authentication)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validRequestJson())
+        )
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.groups[0].sellerId").value(200))
+                .andExpect(jsonPath("$.groups[0].shippingCode").value("meet"))
+                .andExpect(jsonPath("$.groups[0].shippingFee").value(0))
+                .andExpect(jsonPath("$.groups[0].subtotal").value(350))
+                .andExpect(jsonPath("$.groups[0].totalAmount").value(350))
+                .andExpect(jsonPath("$.totalAmount").value(350));
+
+        verify(preparationService).prepare(
+                any(CreateOrderRequest.class),
+                eq(100L)
+        );
+        verifyNoInteractions(creationService);
+    }
+
+    // 測試 10：未登入不能預覽訂單
+    @Test
+    void shouldRejectUnauthenticatedPreview()
+            throws Exception {
+
+        mockMvc.perform(
+                post("/api/orders/preview")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validRequestJson())
+        )
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(preparationService);
+        verifyNoInteractions(creationService);
+    }
+
+    // 測試 11：預覽請求的商品數量不合法，不進入金額試算
+    @Test
+    void shouldRejectInvalidPreviewQuantity()
+            throws Exception {
+
+        String invalidJson = validRequestJson()
+                .replace("\"quantity\": 1", "\"quantity\": 0");
+
+        mockMvc.perform(
+                post("/api/orders/preview")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(invalidJson)
+        )
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(preparationService);
+        verifyNoInteractions(creationService);
+    }
 
 }
