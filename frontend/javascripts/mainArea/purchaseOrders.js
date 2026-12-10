@@ -1,4 +1,6 @@
 import { getPreviewOrders, applyPreviewAction, hasRequestedCancellation, PREVIEW_EVENT } from './orderPreviewStore.js';
+import { fetchPurchaseOrders } from './orderApi.js';
+import { normalizePurchaseOrders } from './orderPurchaseAdapter.js';
 /**
  * 我的購買訂單 — 第一階段 UI 預覽
  * 僅提供固定的測試資料與頁籤／卡片展開互動；尚不建立、修改訂單。
@@ -38,6 +40,22 @@ const SAMPLE_ORDERS = [
   }
 ];
 
+// 只有明確指定 demo=1 或 demo=multi 才使用示範資料
+const params = new URLSearchParams(window.location.search);
+
+const demoMode =
+    params.get("demo") === "1" ||
+    params.get("demo") === "multi";
+
+// 後端載入的購買訂單
+let backendOrders = [];
+
+// 是否正在取得訂單
+let ordersLoading = !demoMode;
+
+// 後端查詢錯誤訊息
+let ordersError = "";
+
 const statusLabels = { processing: '貨物處理中', completed: '已完成', cancelled: '已取消' };
 /** 將動態文字進行 HTML 跳脫，避免被當成標籤。 */
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => (
@@ -58,7 +76,13 @@ function renderCancelDetail(order) {
   const reason = order.cancelReason || entry?.reason;
   if (!reason) return '';
   const requester = order.requestedBy || entry?.requestedBy;
-  const roleName = requester === 'seller' ? '賣家' : requester === 'buyer' ? '買家' : '雙方';
+  const roleName = order.source === "backend"
+    ? ""
+    : requester === "seller"
+        ? "賣家"
+        : requester === "buyer"
+            ? "買家"
+            : "";
   let state = '取消原因';
   if (order.cancelStatus === 'pending') {
     state = requester === VIEW_ROLE ? '取消申請待對方回覆' : '取消申請待回覆';
@@ -175,19 +199,135 @@ function renderOrder(order) {
 }
 
 /** 依照頁籤篩選訂單並重新顯示列表。 */
+
+/**
+ * 顯示目前狀態分類的購買訂單。
+ *
+ * 示範模式：
+ * 使用 SAMPLE_ORDERS 與 getPreviewOrders()。
+ *
+ * 一般模式：
+ * 只顯示後端查詢結果。
+ */
 function render() {
-  const list = document.getElementById('purchase-order-list');
-  if (!list) return;
-  const filtered = [...getPreviewOrders(), ...SAMPLE_ORDERS].filter((order) => order.status === currentStatus);
-  list.innerHTML = filtered.length
-    ? filtered.map(renderOrder).join('')
-    : '<div class="alert alert-light border">這個分類目前沒有訂單。</div>';
-  document.querySelectorAll('#purchase-order-tabs [data-order-status]').forEach((button) => {
-    const active = button.dataset.orderStatus === currentStatus;
-    button.classList.toggle('active', active);
-    button.setAttribute('aria-pressed', String(active));
-  });
+    const list = document.getElementById(
+        "purchase-order-list"
+    );
+
+    if (!list) {
+        return;
+    }
+
+    // 選擇訂單資料來源
+    const allOrders = demoMode
+        ? [
+            ...getPreviewOrders(),
+            ...SAMPLE_ORDERS
+        ]
+        : backendOrders;
+
+    if (ordersLoading) {
+        list.innerHTML = `
+            <div class="alert alert-light border">
+                正在載入購買訂單…
+            </div>
+        `;
+
+    } else if (ordersError) {
+        list.innerHTML = `
+            <div class="alert alert-danger">
+                無法載入購買訂單，請重新整理頁面後再試。
+            </div>
+        `;
+
+    } else {
+        const filtered = allOrders.filter(
+            order => order.status === currentStatus
+        );
+
+        list.innerHTML = filtered.length
+            ? filtered.map(renderOrder).join("")
+            : `
+                <div class="alert alert-light border">
+                    這個分類目前沒有訂單。
+                </div>
+            `;
+    }
+
+    // 同步頁籤選取狀態
+    document.querySelectorAll(
+        "#purchase-order-tabs [data-order-status]"
+    ).forEach(button => {
+        const active =
+            button.dataset.orderStatus === currentStatus;
+
+        button.classList.toggle(
+            "active",
+            active
+        );
+
+        button.setAttribute(
+            "aria-pressed",
+            String(active)
+        );
+    });
 }
+
+
+/**
+ * 取得目前登入會員的真實購買訂單。
+ *
+ * GET /api/orders/purchases
+ *
+ * 此函式只查詢資料，
+ * 不會建立、取消或修改訂單。
+ */
+async function loadBackendOrders() {
+    if (demoMode) {
+        return;
+    }
+
+    ordersLoading = true;
+    ordersError = "";
+
+    render();
+
+    try {
+        // 取得後端原始 Order 陣列
+        const response = await fetchPurchaseOrders();
+
+        // 轉換成前端卡片需要的欄位
+        backendOrders = normalizePurchaseOrders(
+            response
+        );
+
+    } catch (error) {
+        console.error(
+            "載入購買訂單失敗：",
+            error
+        );
+
+        backendOrders = [];
+
+        ordersError =
+            "無法取得購買訂單";
+    } finally {
+        ordersLoading = false;
+
+        render();
+
+        // 通知深層連結功能：
+        // 後端資料載入完成，可開始尋找訂單。
+        if (!ordersError) {
+            window.dispatchEvent(
+                new Event(
+                    "ntou-purchase-orders-ready"
+                )
+            );
+        }
+    }
+}
+
 
 /** 綁定買家訂單的頁籤、展開和操作事件。 */
 function init() {
@@ -227,8 +367,19 @@ function init() {
     else opened.add(id);
     render();
   });
-  window.addEventListener(PREVIEW_EVENT, render);
-  render();
+  // 示範模式：維持原本的前端測試資料功能
+  if (demoMode) {
+      window.addEventListener(
+          PREVIEW_EVENT,
+          render
+      );
+
+      render();
+
+  } else {
+      // 一般模式：讀取真實購買訂單
+      loadBackendOrders();
+  }
 }
 
 window.addEventListener('DOMContentLoaded', init);
