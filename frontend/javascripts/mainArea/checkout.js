@@ -1,208 +1,1541 @@
 import { createPreviewOrders } from './orderPreviewStore.js';
-// 第二階段：前端結帳預覽。尚未接後端，絕不建立正式訂單。
-// 預留購物車接入格式：sessionStorage.setItem('checkoutSelection', JSON.stringify({items:[...], sellerFees:{...}}))
-// items: [{productId,sellerId,sellerName,name,price,quantity,image,shippingMethods:['meet','seven','family','post']}]
-// sellerFees: { [sellerId]: {seven:60, family:60, post:80, meet:0} }
-const METHODS = {meet:'校內面交',seven:'7-ELEVEN 取貨',family:'全家取貨',post:'郵寄'};
-const STORE_MAPS = {seven:'https://emap.pcsc.com.tw/',family:'https://www.family.com.tw/Marketing/zh/Map'};
+import { buildCreateOrderRequest } from './orderCheckoutRequest.js';
+import { createOrder } from './orderApi.js';
+import { fetchCheckoutPreview } from './orderCheckoutPreviewApi.js';
+import { removePurchasedCartItems } from './cartStore.js';
+
+/**
+ * 結帳頁
+ *
+ * 示範模式：使用前端模擬訂單，不呼叫後端。
+ * 正式模式：準備真正的訂單請求。
+ *
+ * 安全設定：
+ * 未確認獨立測試環境前，不允許真正送出訂單。
+ */
+const ENABLE_REAL_CHECKOUT = false;
+
+// 同一次結帳的識別碼與請求內容
+const CHECKOUT_ATTEMPT_KEY = 'ntou_checkout_attempt_v1';
+
+const METHODS = {
+    meet: '校內面交',
+    seven: '7-ELEVEN 取貨',
+    family: '全家取貨',
+    post: '郵寄'
+};
+
+const STORE_MAPS = {
+    seven: 'https://emap.pcsc.com.tw/',
+    family: 'https://www.family.com.tw/Marketing/zh/Map'
+};
+
+// ==========================================
+// 1. 前端示範資料
+// ==========================================
+
 const demo = {
-  items:[
-    {productId:'demo-book',sellerId:'demo-a',sellerName:'海大同學 A',name:'演算法參考書',price:350,quantity:1,image:'',shippingMethods:['meet','seven','family','post']},
-    {productId:'demo-calculator',sellerId:'demo-a',sellerName:'海大同學 A',name:'工程計算機',price:500,quantity:1,image:'',shippingMethods:['meet','seven','family']}
-  ], sellerFees:{'demo-a':{meet:0,seven:60,family:60,post:80}}
+    items: [
+        {
+            productId: 'demo-book',
+            sellerId: 'demo-a',
+            sellerName: '海大同學 A',
+            name: '演算法參考書',
+            price: 350,
+            quantity: 1,
+            image: '',
+            shippingMethods: [
+                'meet', 'seven', 'family', 'post'
+            ]
+        },
+        {
+            productId: 'demo-calculator',
+            sellerId: 'demo-a',
+            sellerName: '海大同學 A',
+            name: '工程計算機',
+            price: 500,
+            quantity: 1,
+            image: '',
+            shippingMethods: [
+                'meet', 'seven', 'family'
+            ]
+        }
+    ],
+    sellerFees: {
+        'demo-a': {
+            meet: 0,
+            seven: 60,
+            family: 60,
+            post: 80
+        }
+    }
 };
-// 兩位賣家的前端展示資料（?demo=multi），不需要正式會員或資料庫。
-// 測試賣家 A 有兩件商品、賣家 B 有一件商品，驗證自動拆單和各自運費。
+
 const multiSellerDemo = {
-  items: [
-    ...demo.items,
-    {productId:'demo-mouse',sellerId:'demo-b',sellerName:'海大同學 B',name:'二手滑鼠',price:220,quantity:1,image:'',shippingMethods:['seven','family','post']}
-  ],
-  sellerFees: {
-    ...demo.sellerFees,
-    'demo-b': {meet:0,seven:65,family:65,post:70}
-  }
+    items: [
+        ...demo.items,
+        {
+            productId: 'demo-mouse',
+            sellerId: 'demo-b',
+            sellerName: '海大同學 B',
+            name: '二手滑鼠',
+            price: 220,
+            quantity: 1,
+            image: '',
+            shippingMethods: [
+                'seven', 'family', 'post'
+            ]
+        }
+    ],
+    sellerFees: {
+        ...demo.sellerFees,
+        'demo-b': {
+            meet: 0,
+            seven: 65,
+            family: 65,
+            post: 70
+        }
+    }
 };
-const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const money = v => `NT$${Number(v).toLocaleString('zh-TW')}`;
+
+// ==========================================
+// 2. 共用工具
+// ==========================================
+
+const escapeHTML = value =>
+    String(value ?? '').replace(
+        /[&<>"']/g,
+        char => ({
+            '&': '&amp;',
+            '<': '&lt;',
+            '>': '&gt;',
+            '"': '&quot;',
+            "'": '&#39;'
+        }[char])
+    );
+
+const money = value =>
+    `NT$${Number(value).toLocaleString('zh-TW')}`;
+
 const notice = document.querySelector('#checkout-notice');
 const sellerContainer = document.querySelector('#checkout-sellers');
 const summary = document.querySelector('#checkout-summary-lines');
 const submit = document.querySelector('#checkout-submit');
-let isDemo = false;
-let checkout = {items: [], sellerFees: {}};
-const demoMode = new URLSearchParams(location.search).get('demo');
-if (demoMode === '1' || demoMode === 'multi') {
-  checkout = demoMode === 'multi' ? multiSellerDemo : demo;
-  isDemo = true;
-} else {
-  try {
-    const saved = sessionStorage.getItem('checkoutSelection');
-    if (saved) checkout = JSON.parse(saved);
-  } catch {
-    checkout = {items: [], sellerFees: {}};
-  }
-}
-// 資料來自瀏覽器，實際正式下單時必須由後端重新驗證價格、庫存、商品所有權及運費。
-const groups = new Map();
-for (const item of Array.isArray(checkout.items) ? checkout.items : []) {
-  const quantity = Number(item.quantity), price = Number(item.price);
-  if (!item.sellerId || !item.productId || !Number.isInteger(quantity) || quantity < 1 || !Number.isFinite(price) || price < 0) continue;
-  if (!groups.has(item.sellerId)) groups.set(item.sellerId,{sellerId:item.sellerId,name:item.sellerName||'賣家',items:[],method:'',fees:checkout.sellerFees?.[item.sellerId] || {},common:[]});
-  groups.get(item.sellerId).items.push({...item,quantity,price});
-}
-for (const group of groups.values()) {
-  // 每件商品都必須提供配送方式，缺漏時不得假設全部都支援。
-  const validLists = group.items.map(it => Array.isArray(it.shippingMethods) ? it.shippingMethods : []);
-  group.common = Object.keys(METHODS).filter(m => validLists.every(list => list.includes(m)) && Number.isFinite(Number(group.fees[m])) && group.fees[m] !== '' && group.fees[m] != null && Number(group.fees[m]) >= 0);
-  // 超商取貨先選配送類別，再選 7-ELEVEN／全家。
-  group.category = group.common.includes('meet') ? 'meet' : group.common.includes('post') && !group.common.some(m=>m==='seven'||m==='family') ? 'post' : group.common.some(m=>m==='seven'||m==='family') ? 'store' : '';
-  group.method = group.category==='store' ? '' : group.category;
-}
-const sellers = [...groups.values()];
-// 切換配送選項時保留同一位賣家、同一種運送方式下曾填寫的表單內容。
-const shippingDrafts = new Map();
+const confirmButton = document.querySelector('#checkout-preview-confirm');
+
+const demoMode = new URLSearchParams(
+    window.location.search
+).get('demo');
+
+const isDemo =
+    demoMode === '1' ||
+    demoMode === 'multi';
+
+let checkout = {
+    items: [],
+    sellerFees: {}
+};
+
+// 防止連續點擊確認下單
+let submitting = false;
+let checkoutCompleted = false;
+
+
+let officialPreview = null;
+let officialPreviewRequestJson = null;
+
+// 結帳資料版本編號。
+// 每次修改配送資料，就增加版本。
+let checkoutDataVersion = 0;
+
 /**
- * 結帳頁一般狀態不顯示測試說明，只在沒有待結帳商品時顯示提示。
- * 必填錯誤、建立訂單失敗等訊息仍會由對應事件顯示。
+ * 讓先前取得的正式結帳預覽失效。
+ *
+ * 示範模式不受影響。
  */
+function invalidateOfficialPreview() {
+    if (isDemo) {
+        return;
+    }
+
+    checkoutDataVersion++;
+
+    officialPreview = null;
+    officialPreviewRequestJson = null;
+
+    confirmButton.disabled = true;
+}
+
+
+// ==========================================
+// 3. 讀取待結帳商品
+// ==========================================
+
+if (isDemo) {
+    checkout = demoMode === 'multi'
+        ? multiSellerDemo
+        : demo;
+} else {
+    try {
+        const saved = sessionStorage.getItem(
+            'checkoutSelection'
+        );
+
+        if (saved) {
+            checkout = JSON.parse(saved);
+        }
+    } catch {
+        checkout = {
+            items: [],
+            sellerFees: {}
+        };
+    }
+}
+
+// ==========================================
+// 4. 按賣家分組
+// ==========================================
+
+const groups = new Map();
+
+for (
+    const item of
+    Array.isArray(checkout.items) ? checkout.items : []
+) {
+    const quantity = Number(item.quantity);
+    const price = Number(item.price);
+
+    if (
+        !item.sellerId ||
+        !item.productId ||
+        !Number.isSafeInteger(quantity) ||
+        quantity < 1 ||
+        !Number.isFinite(price) ||
+        price < 0
+    ) {
+        continue;
+    }
+
+    if (!groups.has(item.sellerId)) {
+        groups.set(item.sellerId, {
+            sellerId: item.sellerId,
+            name: item.sellerName || '賣家',
+            items: [],
+            method: '',
+            fees: checkout.sellerFees?.[item.sellerId] || {},
+            common: []
+        });
+    }
+
+    groups.get(item.sellerId).items.push({
+        ...item,
+        quantity,
+        price
+    });
+}
+
+for (const group of groups.values()) {
+    const validLists = group.items.map(
+        item =>
+            Array.isArray(item.shippingMethods)
+                ? item.shippingMethods
+                : []
+    );
+
+    group.common = Object.keys(METHODS).filter(
+        method =>
+            validLists.every(
+                list => list.includes(method)
+            ) &&
+            (
+                !isDemo ||
+                (
+                    group.fees[method] !== '' &&
+                    group.fees[method] != null &&
+                    Number.isFinite(Number(group.fees[method])) &&
+                    Number(group.fees[method]) >= 0
+                )
+            )
+    );
+
+    group.category = group.common.includes('meet')
+        ? 'meet'
+        : (
+            group.common.includes('post') &&
+            !group.common.some(
+                method =>
+                    method === 'seven' ||
+                    method === 'family'
+            )
+        )
+            ? 'post'
+            : group.common.some(
+                method =>
+                    method === 'seven' ||
+                    method === 'family'
+            )
+                ? 'store'
+                : '';
+
+    group.method =
+        group.category === 'store'
+            ? ''
+            : group.category;
+}
+
+const sellers = [...groups.values()];
+const shippingDrafts = new Map();
+
+// ==========================================
+// 5. 初始提示
+// ==========================================
+
 notice.hidden = sellers.length > 0;
 notice.className = 'alert alert-info';
+
 notice.textContent = sellers.length === 0
-  ? '目前沒有待結帳商品，請先回購物車勾選商品後再進入結帳。'
-  : '';
-document.querySelector('#checkout-back')?.addEventListener('click',()=>window.location.assign('cart.html'));
+    ? '目前沒有待結帳商品，請先回購物車勾選商品後再進入結帳。'
+    : '';
 
-/** 根據運送方式產生對應的收件／面交欄位。 */
+document.querySelector('#checkout-back')
+    ?.addEventListener('click', () => {
+        window.location.assign('cart.html');
+    });
+
+function showNotice(message, type = 'info') {
+    notice.textContent = message;
+    notice.className = `alert alert-${type}`;
+    notice.hidden = !message;
+}
+
+// ==========================================
+// 6. 產生配送表單
+// ==========================================
+
 function shippingFields(method, id) {
-  const field = (label, name, placeholder='', type='text') => `<div class="col-12 col-md-6"><label class="form-label" for="${id}-${name}">${label} <span class="text-danger">*</span></label><input class="form-control" required id="${id}-${name}" name="${name}" type="${type}" placeholder="${escapeHTML(placeholder)}"></div>`;
-  if (method === 'meet') return `<p class="small text-muted">請先與賣家約好地點及時間。</p><div class="row g-3">${field('面交地點','meetingPlace','例如：海大圖書館一樓')}${field('面交時間','meetingTime','','datetime-local')}</div>`;
-  if (method === 'seven' || method === 'family') return `<p class="small"><a target="_blank" rel="noopener noreferrer" href="${STORE_MAPS[method]}">開啟${METHODS[method]}官方門市地圖</a>（查詢後手動填寫）</p><div class="row g-3">${field('門市名稱','storeName')}${field('門市店號','storeCode')}${field('門市地址','storeAddress')}${field('收件人姓名','recipientName')}${field('聯絡電話','phone','','tel')}</div>`;
-  if (method === 'post') return `<div class="row g-3">${field('收件人姓名','recipientName')}${field('聯絡電話','phone','','tel')}${field('郵遞區號','postalCode')}${field('完整收件地址','address')}</div>`;
-  return '<div class="text-danger">此賣家商品沒有可共同使用且已設定運費的配送方式，請返回購物車分開結帳。</div>';
+    const field = (
+        label,
+        name,
+        placeholder = '',
+        type = 'text'
+    ) => `
+        <div class="col-12 col-md-6">
+            <label
+                class="form-label"
+                for="${id}-${name}">
+                ${label}
+                <span class="text-danger">*</span>
+            </label>
+            <input
+                class="form-control"
+                required
+                id="${id}-${name}"
+                name="${name}"
+                type="${type}"
+                placeholder="${escapeHTML(placeholder)}">
+        </div>
+    `;
+
+    if (method === 'meet') {
+        return `
+            <p class="small text-muted">
+                請先與賣家約好地點及時間。
+            </p>
+            <div class="row g-3">
+                ${field('面交地點', 'meetingPlace', '例如：海大圖書館一樓')}
+                ${field('面交時間', 'meetingTime', '', 'datetime-local')}
+            </div>
+        `;
+    }
+
+    if (method === 'seven' || method === 'family') {
+        return `
+            <p class="small">
+                <a
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    href="${STORE_MAPS[method]}">
+                    開啟${METHODS[method]}官方門市地圖
+                </a>
+                （查詢後手動填寫）
+            </p>
+            <div class="row g-3">
+                ${field('門市名稱', 'storeName')}
+                ${field('門市店號', 'storeCode')}
+                ${field('門市地址', 'storeAddress')}
+                ${field('收件人姓名', 'recipientName')}
+                ${field('聯絡電話', 'phone', '', 'tel')}
+            </div>
+        `;
+    }
+
+    if (method === 'post') {
+        return `
+            <div class="row g-3">
+                ${field('收件人姓名', 'recipientName')}
+                ${field('聯絡電話', 'phone', '', 'tel')}
+                ${field('郵遞區號', 'postalCode')}
+                ${field('完整收件地址', 'address')}
+            </div>
+        `;
+    }
+
+    return `
+        <div class="text-danger">
+            此賣家的商品沒有共同支援的配送方式，
+            請返回購物車調整商品或分開結帳。
+        </div>
+    `;
 }
-/** 產生單一賣家訂單卡片，包含商品、運送選項及收件表單。 */
+
+// ==========================================
+// 7. 產生單一賣家卡片
+// ==========================================
+
 function renderGroup(group, index) {
-  const id = `seller-${index}`;
-  const subtotal = group.items.reduce((sum,it)=>sum+it.price*it.quantity,0);
-  const itemsHTML = group.items.map(it => `<div class="d-flex align-items-center gap-3 py-3 border-bottom"><div class="checkout-product-photo">${it.image?`<img alt="${escapeHTML(it.name)}" src="${escapeHTML(it.image)}">`:''}</div><div class="flex-grow-1"><div class="fw-semibold">${escapeHTML(it.name)}</div><div class="small text-muted">${money(it.price)} × ${it.quantity}</div></div><strong>${money(it.price*it.quantity)}</strong></div>`).join('');
-  const hasStore = group.common.some(m => m==='seven'||m==='family');
-  const categories = [
-    ...(group.common.includes('meet') ? [{key:'meet',label:`校內面交（${money(group.fees.meet)}）`}] : []),
-    ...(hasStore ? [{key:'store',label:'超商取貨'}] : []),
-    ...(group.common.includes('post') ? [{key:'post',label:`郵寄（${money(group.fees.post)}）`}] : []),
-  ];
-  const methodsHTML = categories.map(entry=>`<label class="form-check form-check-inline mb-2"><input class="form-check-input" type="radio" name="${id}-category" value="${entry.key}" data-delivery-category ${group.category===entry.key?'checked':''}><span class="form-check-label">${entry.label}</span></label>`).join('');
-  const brandsHTML = group.category === 'store' ? `<div class="checkout-store-choices rounded-3 p-3 mb-3"><div class="fw-semibold mb-2">請選擇取貨超商</div>${['seven','family'].filter(m=>group.common.includes(m)).map(m=>`<label class="form-check form-check-inline mb-2"><input class="form-check-input" type="radio" name="${id}-brand" value="${m}" data-store-brand ${group.method===m?'checked':''}><span class="form-check-label">${METHODS[m]}（${money(group.fees[m])}）</span></label>`).join('')}<p class="small text-muted mb-0">選擇品牌後，才會顯示對應門市資料。</p></div>` : '';
-  const formContent = group.method ? shippingFields(group.method,id) : group.category === 'store' ? '<p class="text-muted mb-0">請先選擇 7-ELEVEN 或全家。</p>' : shippingFields('',id);
-  const payment = group.method === 'meet' ? '面交現金' : group.method ? '銀行匯款（賣家下單後提供匯款資訊）' : '選擇運送方式後顯示';
-  return `<article class="card shadow-sm border-0 mb-4 checkout-seller-group" data-seller-index="${index}"><div class="card-body p-4"><h2 class="h5 fw-bold">賣家：${escapeHTML(group.name)}</h2>${itemsHTML}<div class="d-flex justify-content-between my-3"><span>商品小計</span><strong>${money(subtotal)}</strong></div><h3 class="h6 fw-bold mt-4">運送方式</h3><p class="text-muted small">同一張訂單只選擇一種運送方式，運費只收一次。超商品牌在這裡選擇。</p><div class="mb-2">${methodsHTML||'<p class="text-danger">無共同配送方式，請返回購物車調整商品。</p>'}</div>${brandsHTML}<form class="checkout-seller-form" novalidate><div class="checkout-form-panel p-3 rounded-3 mb-3"><h3 class="h6 fw-bold mb-3">${group.method?METHODS[group.method]+'資訊':'配送資訊'}</h3>${formContent}</div></form><h3 class="h6 fw-bold">付款方式</h3><p>${payment}</p><button type="button" class="btn btn-outline-secondary btn-sm" disabled>聯絡賣家（聊天室開發中）</button></div></article>`;
+    const id = `seller-${index}`;
+
+    const subtotal = group.items.reduce(
+        (sum, item) =>
+            sum + item.price * item.quantity,
+        0
+    );
+
+    const itemsHTML = group.items.map(item => `
+        <div class="d-flex align-items-center gap-3 py-3 border-bottom">
+            <div class="checkout-product-photo">
+                ${
+                    item.image
+                        ? `<img
+                            alt="${escapeHTML(item.name)}"
+                            src="${escapeHTML(item.image)}">`
+                        : ''
+                }
+            </div>
+            <div class="flex-grow-1">
+                <div class="fw-semibold">
+                    ${escapeHTML(item.name)}
+                </div>
+                <div class="small text-muted">
+                    ${money(item.price)} × ${item.quantity}
+                </div>
+            </div>
+            <strong>
+                ${money(item.price * item.quantity)}
+            </strong>
+        </div>
+    `).join('');
+
+    const hasStore = group.common.some(
+        method =>
+            method === 'seven' ||
+            method === 'family'
+    );
+
+    const categories = [
+        ...(
+            group.common.includes('meet')
+                ? [{
+                    key: 'meet',
+                    label: isDemo
+                        ? `校內面交（${money(group.fees.meet)}）`
+                        : '校內面交（運費於後端試算）'
+                }]
+                : []
+        ),
+        ...(
+            hasStore
+                ? [{
+                    key: 'store',
+                    label: '超商取貨'
+                }]
+                : []
+        ),
+        ...(
+            group.common.includes('post')
+                ? [{
+                    key: 'post',
+                    label: isDemo
+                        ? `郵寄（${money(group.fees.post)}）`
+                        : '郵寄（運費於後端試算）'
+                }]
+                : []
+        )
+    ];
+
+    const methodsHTML = categories.map(entry => `
+        <label class="form-check form-check-inline mb-2">
+            <input
+                class="form-check-input"
+                type="radio"
+                name="${id}-category"
+                value="${entry.key}"
+                data-delivery-category
+                ${group.category === entry.key ? 'checked' : ''}>
+            <span class="form-check-label">
+                ${entry.label}
+            </span>
+        </label>
+    `).join('');
+
+    const brandsHTML = group.category === 'store'
+        ? `
+            <div class="checkout-store-choices rounded-3 p-3 mb-3">
+                <div class="fw-semibold mb-2">
+                    請選擇取貨超商
+                </div>
+                ${
+                    ['seven', 'family']
+                        .filter(method => group.common.includes(method))
+                        .map(method => `
+                            <label class="form-check form-check-inline mb-2">
+                                <input
+                                    class="form-check-input"
+                                    type="radio"
+                                    name="${id}-brand"
+                                    value="${method}"
+                                    data-store-brand
+                                    ${group.method === method ? 'checked' : ''}>
+                                <span class="form-check-label">
+                                    ${METHODS[method]}
+                                    （${isDemo
+                                        ? money(group.fees[method])
+                                        : '運費於後端試算'}）
+                                </span>
+                            </label>
+                        `).join('')
+                }
+                <p class="small text-muted mb-0">
+                    選擇品牌後，才會顯示對應門市資料。
+                </p>
+            </div>
+        `
+        : '';
+
+    const formContent = group.method
+        ? shippingFields(group.method, id)
+        : group.category === 'store'
+            ? '<p class="text-muted mb-0">請先選擇 7-ELEVEN 或全家。</p>'
+            : shippingFields('', id);
+
+    const payment = group.method === 'meet'
+        ? '面交現金'
+        : group.method
+            ? '銀行匯款（賣家下單後提供匯款資訊）'
+            : '選擇運送方式後顯示';
+
+    return `
+        <article
+            class="card shadow-sm border-0 mb-4 checkout-seller-group"
+            data-seller-index="${index}">
+            <div class="card-body p-4">
+                <h2 class="h5 fw-bold">
+                    賣家：${escapeHTML(group.name)}
+                </h2>
+
+                ${itemsHTML}
+
+                <div class="d-flex justify-content-between my-3">
+                    <span>商品小計</span>
+                    <strong data-seller-subtotal>
+                        ${isDemo ? money(subtotal) : '待後端試算'}
+                    </strong>
+                </div>
+
+                ${!isDemo ? `
+                    <p class="small text-muted">
+                        上方商品單價為購物車參考資訊，
+                        正式價格以後端試算結果為準。
+                    </p>
+                ` : ''}
+
+                <h3 class="h6 fw-bold mt-4">
+                    運送方式
+                </h3>
+
+                <p class="text-muted small">
+                    同一張訂單只選擇一種運送方式，運費只收一次。
+                    超商品牌在這裡選擇。
+                </p>
+
+                <div class="mb-2">
+                    ${
+                        methodsHTML ||
+                        '<p class="text-danger">無共同配送方式，請返回購物車調整商品。</p>'
+                    }
+                </div>
+
+                ${brandsHTML}
+
+                <form class="checkout-seller-form" novalidate>
+                    <div class="checkout-form-panel p-3 rounded-3 mb-3">
+                        <h3 class="h6 fw-bold mb-3">
+                            ${
+                                group.method
+                                    ? METHODS[group.method] + '資訊'
+                                    : '配送資訊'
+                            }
+                        </h3>
+                        ${formContent}
+                    </div>
+                </form>
+
+                <h3 class="h6 fw-bold">
+                    付款方式
+                </h3>
+                <p>${payment}</p>
+
+                <button
+                    type="button"
+                    class="btn btn-outline-secondary btn-sm"
+                    disabled>
+                    聯絡賣家（聊天室開發中）
+                </button>
+            </div>
+        </article>
+    `;
 }
-/** 保存目前卡片內輸入的值，以免切換超商品牌或配送方式後消失。 */
+
+// ==========================================
+// 8. 保留配送表單暫存值
+// ==========================================
+
 function rememberShippingFields(article, group) {
-  if (!article || !group.method) return;
-  const values = {};
-  article.querySelectorAll('form.checkout-seller-form [name]').forEach(input => {
-    values[input.name] = input.value;
-  });
-  shippingDrafts.set(JSON.stringify([group.sellerId, group.method]), values);
+    if (!article || !group.method) {
+        return;
+    }
+
+    const values = {};
+
+    article.querySelectorAll(
+        'form.checkout-seller-form [name]'
+    ).forEach(input => {
+        values[input.name] = input.value;
+    });
+
+    shippingDrafts.set(
+        JSON.stringify([group.sellerId, group.method]),
+        values
+    );
 }
 
-/** 重新生成配送卡片後，還原該運送方式先前填過的資料。 */
 function restoreShippingFields(article, group) {
-  if (!article || !group.method) return;
-  const values = shippingDrafts.get(JSON.stringify([group.sellerId, group.method])) || {};
-  article.querySelectorAll('form.checkout-seller-form [name]').forEach(input => {
-    if (Object.hasOwn(values, input.name)) input.value = values[input.name];
-  });
+    if (!article || !group.method) {
+        return;
+    }
+
+    const values = shippingDrafts.get(
+        JSON.stringify([group.sellerId, group.method])
+    ) || {};
+
+    article.querySelectorAll(
+        'form.checkout-seller-form [name]'
+    ).forEach(input => {
+        if (Object.hasOwn(values, input.name)) {
+            input.value = values[input.name];
+        }
+    });
 }
 
-/** 渲染全部賣家卡片，並監聽配送方式／超商品牌的變更。 */
+// ==========================================
+// 9. 渲染賣家卡片
+// ==========================================
+
 function renderSellers() {
-  sellerContainer.innerHTML = sellers.length ? sellers.map(renderGroup).join('') : '<div class="alert alert-warning">沒有可結帳的商品，請返回購物車重新選取。</div>';
-  // 使用事件委派，只更新目前賣家的卡片，不影響其他賣家已填寫的資料。
-  sellerContainer.addEventListener('change',event=>{
-    const input=event.target;
-    if(!input.matches('[data-delivery-category], [data-store-brand]')) return;
-    const article=input.closest('[data-seller-index]');
-    if(!article) return;
-    const index=Number(article.dataset.sellerIndex);
-    const group=sellers[index];
-    rememberShippingFields(article, group);
-    if (input.matches('[data-delivery-category]')) {
-      group.category=input.value;
-      group.method=input.value==='store'?'':input.value;
-    } else if (input.matches('[data-store-brand]')) {
-      group.category='store';
-      group.method=input.value;
+    sellerContainer.innerHTML = sellers.length
+        ? sellers.map(renderGroup).join('')
+        : `
+            <div class="alert alert-warning">
+                沒有可結帳的商品，請返回購物車重新選取。
+            </div>
+        `;
+
+    // 使用事件委派，不影響其他賣家的表單
+    sellerContainer.addEventListener('change', event => {
+        const input = event.target;
+
+        if (!input.matches(
+            '[data-delivery-category], [data-store-brand]'
+        )) {
+            return;
+        }
+
+        const article = input.closest(
+            '[data-seller-index]'
+        );
+
+        if (!article) {
+            return;
+        }
+
+        const index = Number(
+            article.dataset.sellerIndex
+        );
+
+        const group = sellers[index];
+
+        rememberShippingFields(article, group);
+
+        if (input.matches('[data-delivery-category]')) {
+            group.category = input.value;
+
+            group.method = input.value === 'store'
+                ? ''
+                : input.value;
+
+        } else if (input.matches('[data-store-brand]')) {
+            group.category = 'store';
+            group.method = input.value;
+        }
+
+        invalidateOfficialPreview();
+        article.outerHTML = renderGroup(group, index);
+
+        restoreShippingFields(
+            sellerContainer.querySelector(
+                `[data-seller-index="${index}"]`
+            ),
+            group
+        );
+
+        updateSummary();
+    });
+
+
+    // 只要配送表單內容改變，
+    // 先前的正式試算金額立即失效。
+    function onShippingFieldsEdited(event) {
+        if (
+            !event.target.closest(
+                'form.checkout-seller-form'
+            )
+        ) {
+            return;
+        }
+
+        invalidateOfficialPreview();
+        updateSummary();
     }
-    article.outerHTML=renderGroup(group,index);
-    restoreShippingFields(sellerContainer.querySelector(`[data-seller-index="${index}"]`), group);
+
+    // 使用者輸入文字時
+    sellerContainer.addEventListener(
+        'input',
+        onShippingFieldsEdited
+    );
+
+    // 使用者完成欄位變更時
+    // 包含部分日期、選擇型欄位的情況
+    sellerContainer.addEventListener(
+        'change',
+        onShippingFieldsEdited
+    );
+
     updateSummary();
-  });
-  updateSummary();
 }
-/** 計算各賣家商品小計與單次運費，並設定確認按鈕狀態。 */
+
+// ==========================================
+// 10. 更新訂單金額
+// ==========================================
+
+
 function updateSummary() {
-  const subtotal = sellers.reduce((sum,g)=>sum+g.items.reduce((s,it)=>s+it.price*it.quantity,0),0);
-  const ready = sellers.length>0 && sellers.every(g=>g.common.length>0 && g.method && Number.isFinite(Number(g.fees[g.method])));
-  const shipping = ready?sellers.reduce((sum,g)=>sum+Number(g.fees[g.method]),0):null;
-  summary.innerHTML=sellers.map(g=>`<div class="d-flex justify-content-between gap-2 mb-2 checkout-summary-line"><span>${escapeHTML(g.name)}（${g.items.length} 種商品）</span><span>${g.method?`${METHODS[g.method]} ${money(g.fees[g.method])}`:g.category==='store'?'請選擇超商品牌':'未選配送'}</span></div>`).join('');
-  document.querySelector('#checkout-subtotal').textContent=money(subtotal);
-  document.querySelector('#checkout-shipping-fee').textContent=shipping==null?'尚未設定':money(shipping);
-  document.querySelector('#checkout-total').textContent=shipping==null?'—':money(subtotal+shipping);
-  submit.disabled=!ready;
-}
-// 送出前驗證各個配送必填欄位，再開啟二次確認視窗。
-submit.addEventListener('click',()=>{
-  let firstInvalid;
-  for (const form of sellerContainer.querySelectorAll('form.checkout-seller-form')) {
-    for (const input of form.querySelectorAll('input[required]')) {
-      if (!input.value.trim() || !input.checkValidity()) {input.classList.add('is-invalid');firstInvalid??=input;}
-      else input.classList.remove('is-invalid');
+
+    const subtotal = sellers.reduce(
+        (sum, group) =>
+            sum + group.items.reduce(
+                (itemSum, item) =>
+                    itemSum + item.price * item.quantity,
+                0
+            ),
+        0
+    );
+
+    // 示範模式使用前端運費。
+    // 正式模式只要求選好配送方式。
+    const ready =
+        sellers.length > 0 &&
+        sellers.every(group =>
+            group.common.length > 0 &&
+            group.method &&
+            group.common.includes(group.method) &&
+            (
+                !isDemo ||
+                Number.isFinite(
+                    Number(group.fees[group.method])
+                )
+            )
+        );
+
+    const demoShipping = isDemo && ready
+        ? sellers.reduce(
+            (sum, group) =>
+                sum + Number(group.fees[group.method]),
+            0
+        )
+        : null;
+
+    // 正式模式只有後端試算成功後才有金額
+    const previewGroups =
+        !isDemo && officialPreview
+            ? officialPreview.groups
+            : null;
+
+    summary.innerHTML = sellers.map(
+        (group, index) => {
+
+            const shippingLabel = !group.method
+                ? group.category === 'store'
+                    ? '請選擇超商品牌'
+                    : '未選配送'
+                : isDemo
+                    ? `${METHODS[group.method]} ${
+                        money(group.fees[group.method])
+                    }`
+                    : previewGroups
+                        ? `${METHODS[group.method]} ${
+                            money(previewGroups[index].shippingFee)
+                        }`
+                        : `${METHODS[group.method]} 待後端試算`;
+
+            return `
+                <div class="d-flex justify-content-between gap-2 mb-2 checkout-summary-line">
+                    <span>
+                        ${escapeHTML(group.name)}
+                        （${group.items.length} 種商品）
+                    </span>
+                    <span>${shippingLabel}</span>
+                </div>
+            `;
+        }
+    ).join('');
+
+    const subtotalElement = document.querySelector(
+        '#checkout-subtotal'
+    );
+
+    const shippingElement = document.querySelector(
+        '#checkout-shipping-fee'
+    );
+
+    const totalElement = document.querySelector(
+        '#checkout-total'
+    );
+
+    if (isDemo) {
+
+        subtotalElement.textContent = money(subtotal);
+
+        shippingElement.textContent =
+            demoShipping === null
+                ? '尚未設定'
+                : money(demoShipping);
+
+        totalElement.textContent =
+            demoShipping === null
+                ? '—'
+                : money(subtotal + demoShipping);
+
+    } else if (officialPreview) {
+
+        const officialSubtotal =
+            officialPreview.groups.reduce(
+                (sum, group) => sum + group.subtotal,
+                0
+            );
+
+        const officialShipping =
+            officialPreview.groups.reduce(
+                (sum, group) => sum + group.shippingFee,
+                0
+            );
+
+        subtotalElement.textContent =
+            money(officialSubtotal);
+
+        shippingElement.textContent =
+            money(officialShipping);
+
+        totalElement.textContent =
+            money(officialPreview.totalAmount);
+
+    } else {
+
+        subtotalElement.textContent =
+            '待後端試算';
+
+        shippingElement.textContent =
+            '待後端試算';
+
+        totalElement.textContent =
+            '待後端試算';
     }
-  }
-  if(firstInvalid){ firstInvalid.focus();notice.textContent='請先填妥所有賣家的必填配送資料。';notice.className='alert alert-warning';notice.hidden=false;return; }
-  notice.hidden = true; // 驗證通過後隱藏先前的必填提醒。
-  const total = document.querySelector('#checkout-total').textContent;
-  document.querySelector('#checkout-confirm-details').innerHTML=`<p>本次將向 <strong>${sellers.length}</strong> 位賣家購買商品（本次前端測試將分別建立 ${sellers.length} 張訂單）。</p><ul>${sellers.map(g=>`<li>${escapeHTML(g.name)}：${METHODS[g.method]}，運費 ${money(g.fees[g.method])}</li>`).join('')}</ul><p class="fw-bold">應付總額：${total}</p>`;
-  bootstrap.Modal.getOrCreateInstance(document.querySelector('#checkoutConfirmModal')).show();
-});
-// 確認後建立本瀏覽器的測試訂單，並同步前端購物車與商品庫存。
-document.querySelector('#checkout-preview-confirm').addEventListener('click',()=>{
-  // 將每位賣家的配送表單資料保存成一張測試訂單，正式版須改由後端驗證與建立。
-  const drafts=sellers.map((group,index)=>{
-    const fields={};
-    const form=sellerContainer.querySelector(`[data-seller-index="${index}"] form.checkout-seller-form`);
-    for(const input of form.querySelectorAll('[name]')) fields[input.name]=input.value.trim();
-    let destination='';
-    if(group.method==='meet') destination=`${fields.meetingPlace}；${fields.meetingTime.replace('T',' ')}`;
-    else if(group.method==='seven'||group.method==='family') destination=`${fields.storeName}（店號 ${fields.storeCode}），${fields.storeAddress}`;
-    else destination=`${fields.postalCode} ${fields.address}`;
+
+
+    // 正式模式：同步更新各賣家卡片的小計
+    if (!isDemo) {
+        sellerContainer.querySelectorAll(
+            '.checkout-seller-group'
+        ).forEach(article => {
+
+            const index = Number(
+                article.dataset.sellerIndex
+            );
+
+            const subtotalElement =
+                article.querySelector(
+                    '[data-seller-subtotal]'
+                );
+
+            if (!subtotalElement) {
+                return;
+            }
+
+            const previewGroup =
+                officialPreview?.groups?.[index];
+
+            // 尚未試算或試算已失效時，
+            // 不顯示舊金額。
+            subtotalElement.textContent =
+                previewGroup
+                    ? money(previewGroup.subtotal)
+                    : '待後端試算';
+        });
+    }
+
+
+    submit.disabled =
+        !ready ||
+        submitting ||
+        checkoutCompleted;
+}
+
+
+// ==========================================
+// 11. 驗證配送表單
+// ==========================================
+
+function validateShippingForms() {
+    let firstInvalid = null;
+
+    for (
+        const form of
+        sellerContainer.querySelectorAll(
+            'form.checkout-seller-form'
+        )
+    ) {
+        for (
+            const input of
+            form.querySelectorAll('input[required]')
+        ) {
+            if (
+                !input.value.trim() ||
+                !input.checkValidity()
+            ) {
+                input.classList.add('is-invalid');
+
+                if (!firstInvalid) {
+                    firstInvalid = input;
+                }
+            } else {
+                input.classList.remove('is-invalid');
+            }
+        }
+    }
+
+    if (firstInvalid) {
+        firstInvalid.focus();
+
+        showNotice(
+            '請先填妥所有賣家的必填配送資料。',
+            'warning'
+        );
+
+        return false;
+    }
+
+    return true;
+}
+
+// ==========================================
+// 12. 整理每位賣家的配送資料
+// ==========================================
+
+function collectCheckoutDrafts() {
+    return sellers.map((group, index) => {
+        const fields = {};
+
+        const form = sellerContainer.querySelector(
+            `[data-seller-index="${index}"] form.checkout-seller-form`
+        );
+
+        if (!form || !group.method) {
+            throw new Error(
+                '請先完成所有賣家的配送方式選擇'
+            );
+        }
+
+        for (
+            const input of
+            form.querySelectorAll('[name]')
+        ) {
+            fields[input.name] = input.value.trim();
+        }
+
+        let destination = '';
+
+        if (group.method === 'meet') {
+            destination =
+                `${fields.meetingPlace}；` +
+                `${fields.meetingTime.replace('T', ' ')}`;
+
+        } else if (
+            group.method === 'seven' ||
+            group.method === 'family'
+        ) {
+            destination =
+                `${fields.storeName}` +
+                `（店號 ${fields.storeCode}），` +
+                fields.storeAddress;
+
+        } else {
+            destination =
+                `${fields.postalCode} ${fields.address}`;
+        }
+
+        return {
+            sellerId: group.sellerId,
+            sellerName: group.name,
+            items: group.items,
+
+            shippingCode: group.method,
+            shippingMethod: METHODS[group.method],
+            shippingFee: Number(group.fees[group.method]),
+
+            destination,
+            recipient: fields.recipientName || '',
+            phone: fields.phone || '',
+            shippingInfo: fields
+        };
+    });
+}
+
+// ==========================================
+// 13. 保存同一次正式結帳的 UUID
+// ==========================================
+
+function getOrCreateCheckoutAttempt(requestBody) {
+    const requestJson = JSON.stringify(requestBody);
+
+    // 如果之前有尚未確認結果的結帳，
+    // 必須沿用原本的 UUID 和請求內容。
+    const previous = sessionStorage.getItem(
+        CHECKOUT_ATTEMPT_KEY
+    );
+
+    if (previous) {
+        let saved;
+
+        try {
+            saved = JSON.parse(previous);
+        } catch {
+            throw new Error(
+                '先前的結帳紀錄無法讀取，請停止重試並先確認訂單是否已建立。'
+            );
+        }
+
+        if (
+            typeof saved?.requestKey !== 'string' ||
+            typeof saved?.requestJson !== 'string'
+        ) {
+            throw new Error(
+                '先前的結帳紀錄不完整，請先確認訂單狀態。'
+            );
+        }
+
+        if (saved.requestJson !== requestJson) {
+            throw new Error(
+                '之前可能已有一筆結帳送出，' +
+                '目前商品或配送內容不同。' +
+                '請先確認該筆訂單的結果，不要直接建立新交易。'
+            );
+        }
+
+        return saved.requestKey;
+    }
+
+    if (
+        !globalThis.crypto ||
+        typeof crypto.randomUUID !== 'function'
+    ) {
+        throw new Error(
+            '目前環境無法產生安全的結帳識別碼，請使用 localhost 或 HTTPS。'
+        );
+    }
+
+    const requestKey = crypto.randomUUID();
+
+    // 在發送 HTTP 請求之前保存。
+    // 如果儲存失敗，就不能發送正式訂單。
+    sessionStorage.setItem(
+        CHECKOUT_ATTEMPT_KEY,
+        JSON.stringify({
+            requestKey,
+            requestJson
+        })
+    );
+
+    return requestKey;
+}
+
+// ==========================================
+// 14. 建立正式訂單
+// ==========================================
+
+
+/**
+ * 建立正式訂單。
+ *
+ * 流程：
+ * 1. 檢查正式下單是否開啟
+ * 2. 整理後端請求資料
+ * 3. 取得或沿用同一次結帳 UUID
+ * 4. 呼叫後端建立訂單
+ * 5. 驗證後端成功回傳
+ * 6. 更新本次已購買商品的購物車數量
+ * 7. 清理結帳暫存資料
+ *
+ * 注意：
+ * 後端確認成功後，即使購物車清理失敗，
+ * 也不能要求使用者重新下單。
+ */
+async function submitRealCheckout(drafts) {
+
+    if (!ENABLE_REAL_CHECKOUT) {
+        throw new Error(
+            '正式下單目前尚未啟用。' +
+            '本階段只完成前端整合，' +
+            '沒有向後端建立訂單。'
+        );
+    }
+
+    // 建立符合 CreateOrderRequest 的請求資料
+    const requestBody =
+        buildCreateOrderRequest(drafts);
+
+    // 同一次結帳使用相同的 UUID
+    const requestKey =
+        getOrCreateCheckoutAttempt(requestBody);
+
+    // 真正呼叫後端
+    const createdOrders = await createOrder(
+        requestBody,
+        requestKey
+    );
+
+    // 後端回傳格式必須符合預期
+    if (
+        !Array.isArray(createdOrders) ||
+        createdOrders.length !== drafts.length ||
+        !createdOrders.every(order =>
+            typeof order?.id === 'string' &&
+            order.id.trim().length > 0
+        )
+    ) {
+        throw new Error(
+            '後端回應的訂單格式不完整，' +
+            '請先確認訂單是否已建立，' +
+            '不要重新發起新結帳。'
+        );
+    }
+
+    // 到這裡，已收到後端成功回應。
+    // 後續只是前端暫存資料的整理，
+    // 不能再當成「訂單建立失敗」。
+
+    const purchasedItems = drafts.flatMap(group =>
+        group.items.map(item => ({
+            productId: String(item.productId),
+            variant: String(item.variant || 'default'),
+            quantity: Number(item.quantity)
+        }))
+    );
+
+    let cartWarning = '';
+
+    // 只扣除本次已購買的商品數量
+    try {
+        removePurchasedCartItems(purchasedItems);
+    } catch (error) {
+        console.warn(
+            '訂單已建立，但購物車未能自動更新：',
+            error
+        );
+
+        cartWarning =
+            '訂單已建立成功，但購物車未能自動更新。' +
+            '請勿重新下單，返回購物車檢查剩餘商品。';
+    }
+
+    // 已收到成功結果，無論購物車清理是否成功，
+    // 都不再保留這次的待提交 UUID。
+    try {
+        sessionStorage.removeItem('checkoutSelection');
+        sessionStorage.removeItem(CHECKOUT_ATTEMPT_KEY);
+    } catch (error) {
+        console.warn(
+            '訂單已建立，但結帳暫存清理失敗：',
+            error
+        );
+
+        cartWarning =
+            '訂單已建立成功，但部分瀏覽器暫存未清理。' +
+            '請勿重新下單，先確認購買訂單及購物車。';
+    }
+
     return {
-      sellerId:group.sellerId, sellerName:group.name, items:group.items,
-      shippingCode:group.method, shippingMethod:METHODS[group.method], shippingFee:Number(group.fees[group.method]),
-      destination, recipient:fields.recipientName||'', phone:fields.phone||'', shippingInfo:fields
+        orders: createdOrders,
+        cartWarning
     };
-  });
-  const button=document.querySelector('#checkout-preview-confirm');
-  button.disabled=true;
-  try {
-    const created=createPreviewOrders(drafts, {updateCart: !isDemo});
-    sessionStorage.removeItem('checkoutSelection'); // 避免重新整理後重複送出同一份結帳草稿
-    bootstrap.Modal.getOrCreateInstance(document.querySelector('#checkoutConfirmModal')).hide();
-    notice.textContent=`已建立 ${created.length} 筆前端測試訂單；${isDemo?'範例模式不修改購物車': '已扣除測試庫存並移除已下單購物車商品'}。不會通知其他會員。`;
-    notice.className='alert alert-success'; notice.hidden=false;
-    submit.disabled=true;
-    // 透過 query string 開啟個人頁面的「我的購買訂單」。
-    window.location.assign('./selfPage.html?view=purchase');
-  } catch(error) {
-    button.disabled=false;
-    notice.textContent=`無法儲存測試訂單：${error.message}`;
-    notice.className='alert alert-danger';notice.hidden=false;
-    bootstrap.Modal.getOrCreateInstance(document.querySelector('#checkoutConfirmModal')).hide();
-    window.scrollTo({top:0,behavior:'smooth'});
-  }
+}
+
+
+// ==========================================
+// 15. 點擊確認結帳
+// ==========================================
+
+
+submit.addEventListener('click', async () => {
+
+    if (
+        submitting ||
+        checkoutCompleted ||
+        !validateShippingForms()
+    ) {
+        return;
+    }
+
+    showNotice('');
+
+    submitting = true;
+    submit.disabled = true;
+    confirmButton.disabled = true;
+
+    try {
+
+        let preview = null;
+
+        // 正式模式向後端取得最新試算
+        if (!isDemo) {
+
+            invalidateOfficialPreview();
+
+            const requestVersion = checkoutDataVersion;
+
+            const drafts = collectCheckoutDrafts();
+
+            const request =
+                buildCreateOrderRequest(drafts);
+
+            const requestJson =
+                JSON.stringify(request);
+
+            preview = await fetchCheckoutPreview(
+                request
+            );
+
+            // 如果等待後端回應期間，使用者修改過配送資料，
+            // 就拒絕這次已經過期的預覽結果。
+            if (requestVersion !== checkoutDataVersion) {
+                throw new Error(
+                    '結帳資料在試算期間已修改，請重新確認金額。'
+                );
+            }
+
+            // 確認後端回傳的群組和畫面一致
+            if (
+                preview.groups.length !== sellers.length ||
+                preview.groups.some(
+                    (group, index) =>
+                        String(group.sellerId) !==
+                            String(sellers[index].sellerId) ||
+                        group.shippingCode !==
+                            sellers[index].method
+                )
+            ) {
+                throw new Error(
+                    '後端預覽與結帳商品群組不一致，請重新整理商品資料。'
+                );
+            }
+
+            // 避免等待 API 的過程中資料被修改
+            const currentRequest =
+                buildCreateOrderRequest(
+                    collectCheckoutDrafts()
+                );
+
+            if (
+                JSON.stringify(currentRequest) !== requestJson
+            ) {
+                throw new Error(
+                    '配送資料已改變，請重新試算。'
+                );
+            }
+
+            officialPreview = preview;
+            officialPreviewRequestJson = requestJson;
+        }
+
+        const total = isDemo
+            ? document.querySelector(
+                '#checkout-total'
+            ).textContent
+            : money(preview.totalAmount);
+
+        const description = isDemo
+            ? '本次只會建立前端示範訂單，不修改後端資料。'
+            : '這是目前的試算價格，正式下單時後端仍會重新驗證。';
+
+        document.querySelector(
+            '#checkout-confirm-details'
+        ).innerHTML = `
+            <p>
+                本次將向
+                <strong>${sellers.length}</strong>
+                位賣家購買商品。
+            </p>
+
+            <ul>
+                ${sellers.map((group, index) => `
+                    <li>
+                        ${escapeHTML(group.name)}：
+                        ${METHODS[group.method]}，
+                        運費 ${
+                            isDemo
+                                ? money(group.fees[group.method])
+                                : money(preview.groups[index].shippingFee)
+                        }
+                    </li>
+                `).join('')}
+            </ul>
+
+            <p class="fw-bold">
+                ${isDemo ? '前端示範' : '後端正式試算'}
+                應付總額：${total}
+            </p>
+
+            <p class="small text-muted">
+                ${description}
+            </p>
+
+            ${
+                !isDemo && !ENABLE_REAL_CHECKOUT
+                    ? `
+                        <p class="text-warning fw-semibold">
+                            正式下單尚未啟用，
+                            本次僅可查看後端試算。
+                        </p>
+                    `
+                    : ''
+            }
+        `;
+
+        updateSummary();
+
+        // 正式下單尚未啟用，禁止確認送出
+        confirmButton.disabled =
+            !isDemo && !ENABLE_REAL_CHECKOUT;
+
+        bootstrap.Modal.getOrCreateInstance(
+            document.querySelector(
+                '#checkoutConfirmModal'
+            )
+        ).show();
+
+    } catch (error) {
+
+        invalidateOfficialPreview();
+
+        showNotice(
+            error.message || '無法取得後端結帳預覽',
+            'danger'
+        );
+
+        window.scrollTo({
+            top: 0,
+            behavior: 'smooth'
+        });
+
+    } finally {
+
+        submitting = false;
+
+        updateSummary();
+    }
 });
+
+
+// ==========================================
+// 16. 二次確認後建立訂單
+// ==========================================
+
+confirmButton.addEventListener('click', async () => {
+    if (
+        submitting ||
+        checkoutCompleted ||
+        (!isDemo && !ENABLE_REAL_CHECKOUT)
+    ) {
+        return;
+    }
+
+    if (!validateShippingForms()) {
+        return;
+    }
+
+    submitting = true;
+    confirmButton.disabled = true;
+    submit.disabled = true;
+
+    try {
+        const drafts = collectCheckoutDrafts();
+
+        // 示範模式完全沿用原本的前端流程
+        if (isDemo) {
+            const created = createPreviewOrders(
+                drafts,
+                { updateCart: false }
+            );
+
+            sessionStorage.removeItem(
+                'checkoutSelection'
+            );
+
+            bootstrap.Modal.getOrCreateInstance(
+                document.querySelector('#checkoutConfirmModal')
+            ).hide();
+
+            showNotice(
+                `已建立 ${created.length} 筆前端測試訂單；` +
+                '範例模式不修改購物車，也不通知其他會員。',
+                'success'
+            );
+
+            window.location.assign(
+                './selfPage.html?demo=1&view=purchase'
+            );
+
+            return;
+        }
+
+        // 確認表單和試算時的內容完全一致
+        const request = buildCreateOrderRequest(drafts);
+
+        if (
+            !officialPreview ||
+            JSON.stringify(request) !== officialPreviewRequestJson
+        ) {
+            throw new Error(
+                '結帳資料已變更，請重新試算金額。'
+            );
+        }
+
+        if (!ENABLE_REAL_CHECKOUT) {
+            throw new Error(
+                '正式下單尚未啟用，本階段只提供後端試算。'
+            );
+        }
+
+        // 未來啟用正式下單時，先重新確認價格與運費
+        const latest = await fetchCheckoutPreview(request);
+
+        if (
+            JSON.stringify(latest) !==
+            JSON.stringify(officialPreview)
+        ) {
+            invalidateOfficialPreview();
+
+            throw new Error(
+                '價格或運費已變更，請重新確認結帳金額。'
+            );
+        }
+
+        // 正式建立訂單只呼叫一次
+        const result = await submitRealCheckout(drafts);
+
+        // 後端已確認成功，不允許再次提交
+        checkoutCompleted = true;
+
+        bootstrap.Modal.getOrCreateInstance(
+            document.querySelector('#checkoutConfirmModal')
+        ).hide();
+
+        if (result.cartWarning) {
+            // 若購物車整理失敗，留在頁面顯示警告，
+            // 避免重新導向後使用者看不到訊息。
+            showNotice(
+                result.cartWarning,
+                'warning'
+            );
+
+            window.scrollTo({
+                top: 0,
+                behavior: 'smooth'
+            });
+
+        } else {
+            showNotice(
+                `已成功建立 ${result.orders.length} 筆正式訂單。`,
+                'success'
+            );
+
+            window.location.assign(
+                './selfPage.html?view=purchase'
+            );
+        }
+
+    } catch (error) {
+        console.error(
+            '結帳處理未完成：',
+            error
+        );
+
+        bootstrap.Modal.getOrCreateInstance(
+            document.querySelector('#checkoutConfirmModal')
+        ).hide();
+
+        // 不清除結帳 UUID。
+        // 若之前已向後端送出，結果可能不明，
+        // 必須先確認狀態再決定是否使用同一 UUID 重試。
+        showNotice(
+            error.message || '結帳處理未完成',
+            'danger'
+        );
+
+        window.scrollTo({
+            top: 0,
+            behavior: 'smooth'
+        });
+
+    } finally {
+        submitting = false;
+
+        // 正式模式必須已取得有效預覽，
+        // 並且正式下單功能已啟用，才可確認。
+        confirmButton.disabled =
+            checkoutCompleted ||
+            (
+                !isDemo &&
+                (
+                    !ENABLE_REAL_CHECKOUT ||
+                    !officialPreview
+                )
+            );
+
+        updateSummary();
+    }
+});
+
+// ==========================================
+// 17. 初始化畫面
+// ==========================================
 
 renderSellers();

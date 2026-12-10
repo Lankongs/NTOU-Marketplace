@@ -367,13 +367,6 @@ function openCheckout() {
     return;
   }
 
-  // 同一輪前端結帳暫限一位賣家，避免在尚無正式身分與運費資料時錯誤拆單。
-  const sellerIds = new Set(chosen.map(data => data.sellerId));
-  if (sellerIds.size > 1) {
-    notice('目前一次只能向一位賣家結帳；請先勾選同一賣家的商品，其他商品會保留在購物車。', true);
-    return;
-  }
-
   const invalidShipping = chosen.filter(data =>
     checkoutMethods(currentProducts.get(String(data.item.productId)) || {}).length === 0
   );
@@ -399,24 +392,59 @@ function openCheckout() {
     };
   });
 
-  // 目前尚無會員及後端：同一瀏覽器只能模擬一份賣家運費設定。
-  // 真正多賣家的運費必須在後端依 sellerId 分別取得，不能共用此設定。
-  const SHIPPING_FEE_STORAGE_KEY = 'ntou_marketplace_seller_shipping_fees_preview_v1';
-  let previewFees = {meet: 0, seven: 60, family: 60, post: 80};
-  let feeSource = 'default-demo';
-  try {
-    const saved = JSON.parse(sessionStorage.getItem(SHIPPING_FEE_STORAGE_KEY) || 'null');
-    if (saved && ['seven', 'family', 'post'].every(name => Number.isSafeInteger(saved[name]) && saved[name] >= 0)) {
-      previewFees = {meet: 0, seven: saved.seven, family: saved.family, post: saved.post};
-      feeSource = 'browser-demo';
+
+  // 確認每位賣家的商品有共同配送方式
+  const sellerMethods = new Map();
+
+  for (const item of items) {
+    const sellerId = String(item.sellerId);
+
+    if (!sellerMethods.has(sellerId)) {
+      sellerMethods.set(sellerId, {
+        name: item.sellerName,
+        methods: new Set(item.shippingMethods)
+      });
+
+      continue;
     }
-  } catch (error) {
-    console.warn('測試運費設定讀取失敗，採用示範費率', error);
+
+    const seller = sellerMethods.get(sellerId);
+
+    // 取交集：只保留這位賣家所有商品
+    // 都共同支援的配送方式
+    seller.methods = new Set(
+      [...seller.methods].filter(method =>
+        item.shippingMethods.includes(method)
+      )
+    );
   }
+
+  const invalidSellers = [...sellerMethods.values()]
+    .filter(seller => seller.methods.size === 0);
+
+  if (invalidSellers.length > 0) {
+    notice(
+      '以下賣家的商品沒有共同配送方式：' +
+      invalidSellers.map(seller => seller.name).join('、') +
+      '。請調整勾選商品或分開結帳。',
+      true
+    );
+
+    return;
+  }
+
+
+  // 正式運費由後端 /api/orders/preview 計算。
+  // 此處不填入任何假運費。
   const sellerFees = {};
-  for (const item of items) sellerFees[item.sellerId] = {...previewFees};
   try {
-    sessionStorage.setItem(CHECKOUT_KEY, JSON.stringify({items, sellerFees, previewFees: true, feeSource}));
+    sessionStorage.setItem(
+        CHECKOUT_KEY,
+        JSON.stringify({
+            items,
+            sellerFees
+        })
+    );
     window.location.assign('./checkout.html');
   } catch(e) {
     console.error(e);
