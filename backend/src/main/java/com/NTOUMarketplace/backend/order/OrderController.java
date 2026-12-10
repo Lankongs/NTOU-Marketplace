@@ -2,6 +2,7 @@
 package com.NTOUMarketplace.backend.order;
 
 import java.util.List;
+import java.util.ArrayList;
 
 import com.NTOUMarketplace.backend.auth.MemberRepository;
 
@@ -32,18 +33,21 @@ public class OrderController {
     // 新增：正式建立訂單的 Service
     private final OrderCreationService orderCreationService;
     private final OrderDetailService orderDetailService;
+    private final OrderCheckoutPreparationService preparationService;
 
     
     public OrderController(
             OrderService orderService,
             MemberRepository memberRepository,
             OrderCreationService orderCreationService,
-            OrderDetailService orderDetailService) {
+            OrderDetailService orderDetailService,
+            OrderCheckoutPreparationService preparationService) {
 
         this.orderService = orderService;
         this.memberRepository = memberRepository;
         this.orderCreationService = orderCreationService;
         this.orderDetailService = orderDetailService;
+        this.preparationService = preparationService;
     }
 
 
@@ -73,6 +77,84 @@ public class OrderController {
     private Long getCurrentMemberId(Authentication auth) {
         return getCurrentMember(auth).id();
     }
+
+
+    // ==========================================
+    // 結帳預覽 API
+    // POST /api/orders/preview
+    //
+    // 只驗證、查詢與計算金額。
+    // 不建立訂單，不扣除庫存。
+    // ==========================================
+
+    // 單一賣家的試算結果
+    public record CheckoutPreviewGroup(
+            Long sellerId,
+            String shippingCode,
+            int shippingFee,
+            int subtotal,
+            int totalAmount
+    ) {
+    }
+
+    // 整次結帳的試算結果
+    public record CheckoutPreviewResponse(
+            List<CheckoutPreviewGroup> groups,
+            long totalAmount
+    ) {
+    }
+
+    @PostMapping("/preview")
+    public CheckoutPreviewResponse previewOrders(
+            Authentication auth,
+            @Valid @RequestBody CreateOrderRequest request) {
+
+        // 1. 確認買家已登入
+        Long buyerId = getCurrentMemberId(auth);
+
+        // 2. 呼叫既有 Service 驗證並試算
+        //    prepare() 只查詢資料，不建立訂單
+        List<OrderCheckoutPreparationService.PreparedOrder>
+                preparedOrders = preparationService.prepare(
+                        request,
+                        buyerId
+                );
+
+        // 3. 整理每位賣家的試算結果
+        List<CheckoutPreviewGroup> groups =
+                new ArrayList<>();
+
+        long grandTotal = 0;
+
+        for (
+                OrderCheckoutPreparationService.PreparedOrder
+                        prepared : preparedOrders
+        ) {
+
+            groups.add(new CheckoutPreviewGroup(
+                    prepared.sellerId(),
+                    prepared.shippingCode(),
+                    prepared.shippingFee(),
+                    prepared.subtotal(),
+                    prepared.totalAmount()
+            ));
+
+            // 使用 long，避免多賣家合計時 int 溢位
+            grandTotal = Math.addExact(
+                    grandTotal,
+                    prepared.totalAmount()
+            );
+        }
+
+        // 4. 回傳預覽結果
+        //    不呼叫 orderRepository.save()
+        //    不呼叫 inventoryService.decreaseStock()
+        return new CheckoutPreviewResponse(
+                List.copyOf(groups),
+                grandTotal
+        );
+    }
+
 
 
     // ==========================================
