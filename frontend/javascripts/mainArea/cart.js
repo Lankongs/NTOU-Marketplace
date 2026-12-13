@@ -1,109 +1,360 @@
+
 /**
  * 購物車頁面互動
- * TEMP-PRODUCT-API：目前使用瀏覽器暫存資料，未來改接後端 API。
+ * 正式模式使用 Spring Boot 購物車 API。
+ * ?demo=1 保留原本的前端示範功能。
  */
+
+import { itemKey } from './cartStore.js';
+import { api } from '../auth/api.js';
 import {
-  updateCartQuantity,
-  removeCartItem,
-  syncCartWithCatalog,
-  itemKey,
-} from './cartStore.js';
+  updateCartItemQuantity,
+  deleteCartItem
+} from './cartApi.js';
 
-// ===== 1. 頁面設定與示範商品 =====
+// ==========================================
+// 1. 頁面設定與示範商品
+// ==========================================
+
 const DEMO = new URLSearchParams(location.search).get('demo') === '1';
-const $ = (id) => document.getElementById(id);
-const money = (value) => 'NT$ ' + Math.max(0, Number(value) || 0).toLocaleString('zh-TW');
 
-// 示範商品資料：只有網址包含 ?demo=1 時才使用
-// TEMP-PRODUCT-API：將來的商品名稱、價格、庫存、賣家等資訊來自後端
+const $ = (id) => document.getElementById(id);
+
+const money = (value) =>
+  'NT$ ' + Math.max(0, Number(value) || 0).toLocaleString('zh-TW');
+
+// 示範模式使用的商品資料
 const demoProducts = [
   {
-    id: 'demo1', type: 'direct', name: '計算機 Casio fx-991EX',
-    price: 450, quantity: 5, image: '', sellerId: 'a',
-    sellerName: '海大二手小舖', status: 'selling', shipping: '校內面交',
+    id: 'demo1',
+    type: 'direct',
+    name: '計算機 Casio fx-991EX',
+    price: 450,
+    quantity: 5,
+    image: '',
+    sellerId: 'a',
+    sellerName: '海大二手小舖',
+    status: 'selling',
+    shipping: '校內面交'
   },
   {
-    id: 'demo2', type: 'direct', name: '資料結構與演算法原文書',
-    price: 280, quantity: 3, image: '', sellerId: 'a',
-    sellerName: '海大二手小舖', status: 'selling', shipping: '校內面交',
+    id: 'demo2',
+    type: 'direct',
+    name: '資料結構與演算法原文書',
+    price: 280,
+    quantity: 3,
+    image: '',
+    sellerId: 'a',
+    sellerName: '海大二手小舖',
+    status: 'selling',
+    shipping: '校內面交'
   },
   {
-    id: 'demo3', type: 'direct', name: '無線藍牙滑鼠',
-    price: 320, quantity: 8, image: '', sellerId: 'b',
-    sellerName: '基隆生活選物', status: 'selling', shipping: '超商取貨',
+    id: 'demo3',
+    type: 'direct',
+    name: '無線藍牙滑鼠',
+    price: 320,
+    quantity: 8,
+    image: '',
+    sellerId: 'b',
+    sellerName: '基隆生活選物',
+    status: 'selling',
+    shipping: '超商取貨'
   },
   {
-    id: 'demo4', type: 'direct', name: '校園紀念帆布袋',
-    price: 180, quantity: 0, image: '', sellerId: 'b',
-    sellerName: '基隆生活選物', status: 'sold', shipping: '校內面交',
-  },
+    id: 'demo4',
+    type: 'direct',
+    name: '校園紀念帆布袋',
+    price: 180,
+    quantity: 0,
+    image: '',
+    sellerId: 'b',
+    sellerName: '基隆生活選物',
+    status: 'sold',
+    shipping: '校內面交'
+  }
 ];
 
-/** 建立 demo=1 使用的測試購物車項目。 */
+// 建立示範模式的購物車商品
 function defaultDemoItems() {
   return [
     { productId: 'demo1', variant: 'default', qty: 1 },
     { productId: 'demo2', variant: 'default', qty: 2 },
     { productId: 'demo3', variant: 'default', qty: 1 },
-    { productId: 'demo4', variant: 'default', qty: 1 },
+    { productId: 'demo4', variant: 'default', qty: 1 }
   ];
 }
 
 let demoItems = defaultDemoItems();
+
+// 使用者目前勾選的商品
 let selected = new Set();
+
+// 目前購物車中的商品項目
 let currentItems = [];
+
+// 商品詳細資料
 let currentProducts = new Map();
 
-// ===== 2. 畫面提示與商品資料 =====
-/** 在購物車頁面顯示一般提示或錯誤訊息。 */
+// 防止重複送出修改請求
+let cartBusy = false;
+
+
+// ==========================================
+// 2. 提示訊息與商品資料
+// ==========================================
+
+// 顯示購物車提示或錯誤訊息
+
 function notice(message, warning = false) {
-  const node = $('cart-notice');
-  node.textContent = message;
-  node.classList.toggle('warning', warning);
-  node.hidden = !message;
+    const node = $('cart-notice');
+
+    node.replaceChildren();
+    node.classList.toggle('warning', warning);
+    node.hidden = !message;
+
+    if (!message) {
+        return;
+    }
+
+    // 通知文字
+    const text = document.createElement('span');
+    text.textContent = message;
+
+    // 關閉通知按鈕
+    const closeButton = document.createElement('button');
+    closeButton.type = 'button';
+    closeButton.className = 'btn-close ms-3';
+    closeButton.setAttribute('aria-label', '關閉通知');
+
+    closeButton.addEventListener('click', () => {
+        notice('');
+    });
+
+    node.append(text, closeButton);
 }
 
-/** 取得目前購物車與商品資料；正式模式從 sessionStorage 同步商品清單。 */
+
+// 從後端取得完整的購物車資料
+async function loadCartFromBackend() {
+
+  const cart = await api('/api/cart/details', {
+    cache: 'no-store'
+  });
+
+  if (!cart || !Array.isArray(cart.items)) {
+    throw new Error('後端回傳的購物車資料格式不正確');
+  }
+
+  // 將後端商品數量轉成原本 cart.js 使用的 qty
+  currentItems = cart.items.map((item) => ({
+    productId: String(item.productId),
+    variant: item.variant || 'default',
+    qty: Number(item.quantity) || 0
+  }));
+
+  // 建立商品 ID 與完整商品資訊的對應
+  currentProducts = new Map(
+    cart.items.map((item) => [
+      String(item.productId),
+      {
+        id: String(item.productId),
+        name: item.name,
+        image: item.image,
+        price: item.price,
+        quantity: item.stock,
+        type: item.type,
+        status: item.status,
+        sellerId: item.sellerId,
+        sellerName: item.sellerName,
+        shipping: item.shipping,
+        available: item.available,
+        reason: item.reason
+      }
+    ])
+  );
+}
+
+
+/**
+ * 根據最新庫存，自動調整購物車數量。
+ * 只處理仍在販售、庫存大於 0 的商品。
+ */
+async function autoAdjustCartQuantities() {
+
+    if (DEMO) return;
+
+    const adjusted = [];
+    const failed = [];
+
+    for (const item of currentItems) {
+
+        const product = currentProducts.get(
+            String(item.productId)
+        );
+
+        const stock = Number(product?.quantity);
+
+        // 商品下架、售完或其他不可購買狀態，不自動修改
+        if (
+            product?.available !== true ||
+            !Number.isInteger(stock) ||
+            stock <= 0
+        ) {
+            continue;
+        }
+
+        // 數量正常，不需要調整
+        if (
+            !Number.isInteger(item.qty) ||
+            item.qty <= stock
+        ) {
+            continue;
+        }
+
+        const oldQuantity = item.qty;
+
+        try {
+
+            // 將購物車數量更新到 MongoDB
+            await updateCartItemQuantity(
+                item.productId,
+                stock
+            );
+
+            // 數量已改變，取消該商品的勾選
+            selected.delete(
+                itemKey(item.productId, item.variant)
+            );
+
+            adjusted.push(
+                `「${product.name}」已由 ${oldQuantity} 件調整為 ${stock} 件`
+            );
+
+        } catch (error) {
+
+            console.error(
+                "自動調整購物車數量失敗：",
+                error
+            );
+
+            failed.push(product.name || item.productId);
+        }
+    }
+
+    // 沒有異動就不顯示任何通知
+    if (adjusted.length === 0 && failed.length === 0) {
+        return;
+    }
+
+    // 重新取得後端最新購物車資料
+    await loadCartFromBackend();
+
+    // 顯示一次性的調整通知
+    if (adjusted.length > 0 && failed.length === 0) {
+
+        notice(
+            "購物車庫存已更新：" +
+            adjusted.join("；") +
+            "。請確認購買數量後再結帳。",
+            true
+        );
+
+    } else {
+
+        const messages = [];
+
+        if (adjusted.length > 0) {
+            messages.push(adjusted.join("；"));
+        }
+
+        if (failed.length > 0) {
+            messages.push(
+                "以下商品無法自動調整，請稍後重試：" +
+                failed.join("、")
+            );
+        }
+
+        notice(messages.join("。"), true);
+    }
+}
+
+
+// 示範模式使用本地測試商品
 function currentView() {
   if (DEMO) {
     currentItems = demoItems;
-    currentProducts = new Map(demoProducts.map((product) => [product.id, product]));
-    return;
-  }
 
-  // 購物車商品資料來源：目前從 sessionStorage 取得。
-  // TEMP-PRODUCT-API：將來改為後端購物車與商品 API。
-  const synced = syncCartWithCatalog();
-  currentItems = synced.items;
-  currentProducts = synced.products;
-
-  if (synced.warnings.length > 0) {
-    notice(synced.warnings.join('；'), true);
+    currentProducts = new Map(
+      demoProducts.map((product) => [
+        product.id,
+        product
+      ])
+    );
   }
 }
 
-/** 把購物車項目和商品資料整理成畫面所需的內容。 */
+// 整理一筆商品顯示需要的資料
 function details(item) {
-  const product = currentProducts.get(String(item.productId));
-  const snapshot = item.snapshot || {};
-  const sellerName = product?.sellerName || product?.seller?.name || snapshot.sellerName || '賣家資訊待補';
-  const sellerId = String(product?.sellerId || product?.seller?.id || snapshot.sellerId || 'unknown');
-  const stock = product ? Math.max(0, Math.floor(Number(product.quantity) || 0)) : 0;
-  const active = Boolean(
-    product &&
-    product.type === 'direct' &&
-    product.status !== 'delisted' &&
-    product.status !== 'sold' &&
-    product.sellerStatus !== 'suspended' &&
-    stock > 0
+
+  const product = currentProducts.get(
+    String(item.productId)
   );
 
-  let reason = '';
-  if (!product) reason = '商品資訊已失效';
-  else if (product.type !== 'direct') reason = '非直購商品';
-  else if (product.sellerStatus === 'suspended') reason = '賣家已停權';
-  else if (product.status === 'delisted') reason = '商品已下架';
-  else if (product.status === 'sold' || stock <= 0) reason = '商品已售完';
+  const snapshot = item.snapshot || {};
+
+  const sellerName =
+    product?.sellerName ||
+    product?.seller?.name ||
+    snapshot.sellerName ||
+    '賣家資訊待補';
+
+  const sellerId = String(
+    product?.sellerId ??
+    product?.seller?.id ??
+    snapshot.sellerId ??
+    'unknown'
+  );
+
+  const stock = product
+    ? Math.max(0, Math.floor(Number(product.quantity) || 0))
+    : 0;
+
+  // 正式模式採用後端提供的 available
+  // 並確認購物車數量沒有超過庫存
+  const active = DEMO
+    ? Boolean(
+        product &&
+        product.type === 'direct' &&
+        product.status !== 'delisted' &&
+        product.status !== 'sold' &&
+        product.sellerStatus !== 'suspended' &&
+        stock > 0
+      )
+    : Boolean(
+        product?.available &&
+        item.qty > 0 &&
+        item.qty <= stock
+      );
+
+  let reason = product?.reason || '';
+
+  if (!reason && !product) {
+    reason = '商品資訊已失效';
+  } else if (!reason && item.qty > stock) {
+    reason = '購物車數量超過目前庫存';
+  } else if (!reason && product?.type !== 'direct') {
+    reason = '非直購商品';
+  } else if (!reason && product?.sellerStatus === 'suspended') {
+    reason = '賣家已停權';
+  } else if (!reason && product?.status === 'delisted') {
+    reason = '商品已下架';
+  } else if (
+    !reason &&
+    (product?.status === 'sold' || stock <= 0)
+  ) {
+    reason = '商品已售完';
+  }
 
   return {
     item,
@@ -115,194 +366,474 @@ function details(item) {
     stock,
     active,
     reason,
-    key: itemKey(item.productId, item.variant),
+    key: itemKey(item.productId, item.variant)
   };
 }
 
-// ===== 3. 建立重複使用的 HTML 元素 =====
-/** 產生指定標籤與 CSS 類別的 HTML 元素。 */
+
+// ==========================================
+// 3. 建立 HTML 元素
+// ==========================================
+
+// 建立指定標籤與 CSS 類別的元素
 function el(tag, className = '', content = '') {
+
   const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (content) node.textContent = content;
+
+  if (className) {
+    node.className = className;
+  }
+
+  if (content) {
+    node.textContent = content;
+  }
+
   return node;
 }
 
-/** 建立帶有無障礙標籤的勾選框。 */
-function labelCheckbox(checked, disabled = false, ariaLabel = '') {
+// 建立勾選框
+function labelCheckbox(
+  checked,
+  disabled = false,
+  ariaLabel = ''
+) {
+
   const checkbox = document.createElement('input');
+
   checkbox.type = 'checkbox';
   checkbox.checked = checked;
   checkbox.disabled = disabled;
+
   checkbox.setAttribute('aria-label', ariaLabel);
+
   return checkbox;
 }
 
-// ===== 4. 購物車單筆商品顯示 =====
-// 購物車商品：每件商品的圖片、名稱、價格、數量與刪除按鈕都在這裡建立。
-/** 建立單筆購物車商品列，包含勾選、數量和刪除操作。 */
-function itemNode(data) {
-  const row = el('article', 'cart-item' + (data.active ? '' : ' invalid'));
 
+// ==========================================
+// 4. 建立單筆購物車商品畫面
+// ==========================================
+
+function itemNode(data) {
+
+  const row = el(
+    'article',
+    'cart-item' + (data.active ? '' : ' invalid')
+  );
+
+  // ------------------------------
   // 商品勾選框
-  const checkbox = labelCheckbox(selected.has(data.key), !data.active, '選取' + data.name);
+  // ------------------------------
+
+  const checkbox = labelCheckbox(
+    selected.has(data.key),
+    cartBusy || !data.active,
+    '選取' + data.name
+  );
+
   checkbox.addEventListener('change', () => {
-    if (checkbox.checked) selected.add(data.key);
-    else selected.delete(data.key);
+
+    if (checkbox.checked) {
+      selected.add(data.key);
+    } else {
+      selected.delete(data.key);
+    }
+
     render();
   });
+
   row.append(checkbox);
 
+  // ------------------------------
   // 商品圖片
+  // ------------------------------
+
   const photo = el('div', 'cart-item-image');
-  if (data.image && /^(data:image\/|https?:\/|\/|\.\/)/i.test(data.image)) {
+
+  if (
+    data.image &&
+    /^(data:image\/|https?:\/|\/|\.\/)/i.test(data.image)
+  ) {
+
     const image = document.createElement('img');
+
     image.src = data.image;
     image.alt = data.name;
-    image.onerror = () => { photo.textContent = '📦'; };
+
+    image.onerror = () => {
+      photo.textContent = '📦';
+    };
+
     photo.append(image);
+
   } else {
     photo.textContent = '📦';
   }
+
   row.append(photo);
 
-  // 商品名稱、規格、價格與失效原因
+  // ------------------------------
+  // 商品名稱、規格與價格
+  // ------------------------------
+
   const main = el('div', 'cart-item-main');
-  main.append(el('h3', 'cart-item-name', data.name));
-  main.append(el('div', 'cart-item-meta', data.item.variant !== 'default'
-    ? '規格：' + data.item.variant
-    : '預設規格'));
-  main.append(el('div', 'cart-item-price', money(data.price)));
-  if (!data.active) main.append(el('div', 'cart-item-status', data.reason));
+
+  main.append(
+    el('h3', 'cart-item-name', data.name)
+  );
+
+  main.append(
+    el(
+      'div',
+      'cart-item-meta',
+      data.item.variant !== 'default'
+        ? '規格：' + data.item.variant
+        : '預設規格'
+    )
+  );
+
+  main.append(
+    el('div', 'cart-item-price', money(data.price))
+  );
+
+  // 商品無法購買時顯示原因
+  if (!data.active) {
+    main.append(
+      el('div', 'cart-item-status', data.reason)
+    );
+  }
+
   row.append(main);
 
-  // 商品數量加減與輸入
+  // ------------------------------
+  // 商品數量操作區
+  // ------------------------------
+
   const actions = el('div', 'cart-item-actions');
   const quantity = el('div', 'cart-qty');
 
+  // 減少數量
   const minus = el('button', '', '−');
-  minus.type = 'button';
-  minus.disabled = !data.active;
-  minus.setAttribute('aria-label', '減少 ' + data.name);
-  minus.addEventListener('click', () => editQty(data, data.item.qty - 1));
 
+  minus.type = 'button';
+  minus.disabled = cartBusy || !data.active;
+
+  minus.setAttribute(
+    'aria-label',
+    '減少 ' + data.name
+  );
+
+  minus.addEventListener('click', () => {
+    editQty(data, data.item.qty - 1);
+  });
+
+  // 數量輸入框
   const input = document.createElement('input');
+
   input.type = 'number';
   input.min = '0';
   input.max = String(data.stock);
   input.step = '1';
   input.value = data.item.qty;
-  input.disabled = !data.active;
-  input.setAttribute('aria-label', data.name + ' 數量');
-  input.addEventListener('change', () => editQty(data, input.value));
 
+  input.disabled = cartBusy || !data.active;
+
+  input.setAttribute(
+    'aria-label',
+    data.name + ' 數量'
+  );
+
+  input.addEventListener('change', () => {
+    editQty(data, input.value);
+  });
+
+  // 增加數量
   const plus = el('button', '', '+');
+
   plus.type = 'button';
-  plus.disabled = !data.active || data.item.qty >= data.stock;
-  plus.setAttribute('aria-label', '增加 ' + data.name);
-  plus.addEventListener('click', () => editQty(data, data.item.qty + 1));
+
+  plus.disabled =
+    cartBusy ||
+    !data.active ||
+    data.item.qty >= data.stock;
+
+  plus.setAttribute(
+    'aria-label',
+    '增加 ' + data.name
+  );
+
+  plus.addEventListener('click', () => {
+    editQty(data, data.item.qty + 1);
+  });
 
   quantity.append(minus, input, plus);
 
-  // 刪除購物車商品
-  const deleteButton = el('button', 'cart-delete', '⌫ 刪除');
+  // ------------------------------
+  // 刪除商品
+  // ------------------------------
+
+  const deleteButton = el(
+    'button',
+    'cart-delete',
+    '⌫ 刪除'
+  );
+
   deleteButton.type = 'button';
+  deleteButton.disabled = cartBusy;
+
   deleteButton.addEventListener('click', () => {
-    remove(data);
-    selected.delete(data.key);
-    render();
-    notice('已將商品從購物車移除');
+
+    runCartMutation(async () => {
+
+      await remove(data);
+
+      selected.delete(data.key);
+
+      notice('已將商品從購物車移除');
+    });
   });
 
   actions.append(quantity, deleteButton);
   row.append(actions);
+
   return row;
 }
 
-// ===== 5. 購物車商品數量與刪除操作 =====
-/** 移除購物車中的指定商品或示範商品。 */
-function remove(data) {
-  if (DEMO) {
-    demoItems = demoItems.filter((item) => itemKey(item.productId, item.variant) !== data.key);
-  } else {
-    // TEMP-PRODUCT-API：未來改成呼叫後端刪除購物車 API
-    removeCartItem(data.item.productId, data.item.variant);
+
+// ==========================================
+// 5. 修改商品數量與刪除商品
+// ==========================================
+
+// 執行購物車修改操作
+async function runCartMutation(action) {
+
+  // 防止同時送出多個請求
+  if (cartBusy) {
+    return;
+  }
+
+  cartBusy = true;
+  render();
+
+  try {
+
+    await action();
+
+    // 正式模式：修改完成後重新讀取後端資料
+    if (!DEMO) {
+      await loadCartFromBackend();
+    }
+
+  } catch (error) {
+
+    console.error('購物車操作失敗：', error);
+
+    notice(
+      error.message || '購物車操作失敗，請稍後再試。',
+      true
+    );
+
+  } finally {
+
+    cartBusy = false;
+    render();
   }
 }
 
-/** 修改購物車商品數量，並限制不能超過庫存。 */
+// 刪除指定商品
+async function remove(data) {
+
+  if (DEMO) {
+
+    demoItems = demoItems.filter(
+      (item) =>
+        itemKey(item.productId, item.variant) !== data.key
+    );
+
+  } else {
+
+    // 正式模式：呼叫 DELETE API
+    await deleteCartItem(data.item.productId);
+  }
+}
+
+// 修改商品數量
 function editQty(data, rawValue) {
+
   const value = Number(rawValue);
 
-  if (rawValue === '' || !Number.isInteger(value) || value < 0) {
+  // 檢查數量是否為合法整數
+  if (
+    rawValue === '' ||
+    !Number.isInteger(value) ||
+    value < 0
+  ) {
+
     notice('數量必須是 0 到庫存上限的整數', true);
     render();
     return;
   }
 
-  if (value === 0) {
-    remove(data);
-    selected.delete(data.key);
-    render();
-    notice('已將商品從購物車移除');
-    return;
-  }
-
+  // 避免超過商品庫存
   const quantity = Math.min(value, data.stock);
-  if (value > data.stock) notice('僅剩 ' + data.stock + ' 件，已調整數量', true);
 
-  if (DEMO) {
-    data.item.qty = quantity;
-  } else {
-    // TEMP-PRODUCT-API：未來改成呼叫後端修改購物車數量 API
-    updateCartQuantity(data.item.productId, data.item.variant, quantity);
+  if (value > data.stock) {
+    notice(
+      '僅剩 ' + data.stock + ' 件，已調整數量',
+      true
+    );
   }
-  render();
+
+  runCartMutation(async () => {
+
+    // 數量為 0 時刪除商品
+    if (quantity === 0) {
+
+      await remove(data);
+
+      selected.delete(data.key);
+
+      notice('已將商品從購物車移除');
+
+    } else if (DEMO) {
+
+      // 示範模式：修改本地資料
+      data.item.qty = quantity;
+
+    } else {
+
+      // 正式模式：呼叫 PUT API
+      await updateCartItemQuantity(
+        data.item.productId,
+        quantity
+      );
+    }
+  });
 }
 
-// ===== 6. 畫面渲染：賣家分組、全選與總金額 =====
-/** 依賣家分組重畫購物車，計算勾選數量與總額。 */
-function render() {
-  currentView();
-  const all = currentItems.map(details);
-  const validKeys = new Set(all.filter((data) => data.active).map((data) => data.key));
-  selected = new Set([...selected].filter((key) => validKeys.has(key)));
 
-  $('cart-item-count').textContent = all.length + ' 件商品';
+// ==========================================
+// 6. 購物車畫面渲染
+// ==========================================
+
+function render() {
+
+  currentView();
+
+  // 整理所有商品的顯示資料
+  const all = currentItems.map(details);
+
+  // 只保留可購買商品的勾選狀態
+  const validKeys = new Set(
+    all
+      .filter((data) => data.active)
+      .map((data) => data.key)
+  );
+
+  selected = new Set(
+    [...selected].filter(
+      (key) => validKeys.has(key)
+    )
+  );
+
+  // ------------------------------
+  // 商品數量與空購物車提示
+  // ------------------------------
+
+  $('cart-item-count').textContent =
+    all.length + ' 件商品';
+
   $('cart-empty').hidden = all.length > 0;
+
   $('cart-list-toolbar').hidden = all.length === 0;
 
-  // 將購物車商品依賣家分組
+  // ------------------------------
+  // 依賣家分組
+  // ------------------------------
+
   const grouped = new Map();
+
   for (const data of all) {
-    const groupKey = data.sellerId + '|' + data.sellerName;
+
+    const groupKey =
+      data.sellerId + '|' + data.sellerName;
+
     if (!grouped.has(groupKey)) {
-      grouped.set(groupKey, { name: data.sellerName, items: [] });
+
+      grouped.set(groupKey, {
+        name: data.sellerName,
+        items: []
+      });
     }
+
     grouped.get(groupKey).items.push(data);
   }
-  const groups = [...grouped.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
 
-  // 購物車商品位置：把每位賣家與所屬商品放入 cart.html 的 #cart-seller-groups
+  const groups = [...grouped.values()].sort(
+    (a, b) =>
+      a.name.localeCompare(b.name, 'zh-Hant')
+  );
+
+  // 購物車商品顯示位置
   const container = $('cart-seller-groups');
+
   container.replaceChildren();
-  $('cart-seller-summary').textContent = groups.length + ' 個賣家';
+
+  $('cart-seller-summary').textContent =
+    groups.length + ' 個賣家';
+
+  // ------------------------------
+  // 建立每個賣家區塊
+  // ------------------------------
 
   for (const group of groups) {
-    const wrapper = el('section', 'cart-seller-group');
-    const header = el('div', 'cart-seller-head');
-    const headerLeft = el('div', 'cart-seller-head-left');
-    const available = group.items.filter((data) => data.active);
-    const checked = available.length > 0 && available.every((data) => selected.has(data.key));
 
-    // 該賣家商品的全選框
-    const checkbox = labelCheckbox(checked, available.length === 0, '全選 ' + group.name + ' 商品');
-    checkbox.indeterminate = available.some((data) => selected.has(data.key)) && !checked;
+    const wrapper = el(
+      'section',
+      'cart-seller-group'
+    );
+
+    const header = el(
+      'div',
+      'cart-seller-head'
+    );
+
+    const headerLeft = el(
+      'div',
+      'cart-seller-head-left'
+    );
+
+    const available = group.items.filter(
+      (data) => data.active
+    );
+
+    const checked =
+      available.length > 0 &&
+      available.every(
+        (data) => selected.has(data.key)
+      );
+
+    // 賣家全選框
+    const checkbox = labelCheckbox(
+      checked,
+      cartBusy || available.length === 0,
+      '全選 ' + group.name + ' 商品'
+    );
+
+    // 只有全部商品勾選時，才顯示勾選狀態
+    checkbox.indeterminate = false;
+
     checkbox.addEventListener('change', () => {
+
       available.forEach((data) => {
-        if (checkbox.checked) selected.add(data.key);
-        else selected.delete(data.key);
+
+        if (checkbox.checked) {
+          selected.add(data.key);
+        } else {
+          selected.delete(data.key);
+        }
       });
+
       render();
     });
 
@@ -311,95 +842,224 @@ function render() {
       el('span', 'cart-store-mark', '⌂'),
       el('span', 'cart-seller-name', group.name)
     );
-    header.append(headerLeft, el('span', 'cart-seller-count', group.items.length + ' 件商品'));
+
+    header.append(
+      headerLeft,
+      el(
+        'span',
+        'cart-seller-count',
+        group.items.length + ' 件商品'
+      )
+    );
+
     wrapper.append(header);
-    group.items.forEach((data) => wrapper.append(itemNode(data)));
+
+    // 將該賣家的所有商品加入畫面
+    group.items.forEach((data) => {
+      wrapper.append(itemNode(data));
+    });
+
     container.append(wrapper);
   }
 
-  // 整個購物車全選狀態
-  const available = all.filter((data) => data.active);
-  const checked = available.length > 0 && available.every((data) => selected.has(data.key));
+  // ------------------------------
+  // 全部商品全選
+  // ------------------------------
+
+  const available = all.filter(
+    (data) => data.active
+  );
+
+  const checked =
+    available.length > 0 &&
+    available.every(
+      (data) => selected.has(data.key)
+    );
+
   const selectAll = $('cart-select-all-top');
+
   selectAll.checked = checked;
-  selectAll.indeterminate = available.some((data) => selected.has(data.key)) && !checked;
-  selectAll.disabled = available.length === 0;
 
-  // 訂單摘要：已選件數、商品小計與總金額
-  const selectedItems = available.filter((data) => selected.has(data.key));
-  const count = selectedItems.reduce((sum, data) => sum + data.item.qty, 0);
-  const subtotal = selectedItems.reduce((sum, data) => sum + data.price * data.item.qty, 0);
+  // 不使用部分選取狀態
+  selectAll.indeterminate = false;
 
-  $('cart-selected-count').textContent = count + ' 件';
-  $('cart-subtotal').textContent = money(subtotal);
-  $('cart-total').textContent = money(subtotal);
-  $('cart-checkout').disabled = count === 0;
+  selectAll.disabled =
+    cartBusy || available.length === 0;
+
+  // ------------------------------
+  // 計算勾選商品數量與總金額
+  // ------------------------------
+
+  const selectedItems = available.filter(
+    (data) => selected.has(data.key)
+  );
+
+  const count = selectedItems.reduce(
+    (sum, data) => sum + data.item.qty,
+    0
+  );
+
+  const subtotal = selectedItems.reduce(
+    (sum, data) => sum + data.price * data.item.qty,
+    0
+  );
+
+  $('cart-selected-count').textContent =
+    count + ' 件';
+
+  $('cart-subtotal').textContent =
+    money(subtotal);
+
+  $('cart-total').textContent =
+    money(subtotal);
+
+  $('cart-checkout').disabled =
+    cartBusy || count === 0;
 }
 
-// ===== 7. 將勾選商品交給結帳頁（前端暫存） =====
-// 本階段不會建立訂單；等後端完成，再改成由 API 驗證商品與運費。
+
+// ==========================================
+// 7. 結帳資料整理
+// ==========================================
+
 const CHECKOUT_KEY = 'checkoutSelection';
 
-/** 將商品儲存的配送名稱轉換成結帳頁識別碼。 */
+// 轉換商品運送方式
 function checkoutMethods(product) {
-  // 未來商品可提供陣列，例如 ['meet', 'seven']。
+
   const aliases = {
-    meet: 'meet', '校內面交': 'meet', '面交': 'meet',
-    seven: 'seven', '7-ELEVEN': 'seven', '7-11': 'seven', '7-ELEVEN 取貨': 'seven',
-    family: 'family', '全家': 'family', '全家取貨': 'family',
-    post: 'post', '郵寄': 'post', '郵寄包裹': 'post',
-    store: 'store', '超商取貨': 'store', '超商取貨 (7-11 / 全家)': 'store', '超商取貨（7-11／全家）': 'store', '超商取貨（7-11 / 全家）': 'store',
+    meet: 'meet',
+    '校內面交': 'meet',
+    '面交': 'meet',
+
+    seven: 'seven',
+    '7-ELEVEN': 'seven',
+    '7-11': 'seven',
+    '7-ELEVEN 取貨': 'seven',
+
+    family: 'family',
+    '全家': 'family',
+    '全家取貨': 'family',
+
+    post: 'post',
+    '郵寄': 'post',
+    '郵寄包裹': 'post',
+
+    store: 'store',
+    '超商取貨': 'store',
+    '超商取貨 (7-11 / 全家)': 'store',
+    '超商取貨（7-11／全家）': 'store',
+    '超商取貨（7-11 / 全家）': 'store'
   };
-  const source = product.shippingMethods ?? product.shipping ?? [];
-  const list = Array.isArray(source) ? source : [source];
-  // 商品只標示「超商取貨」時，結帳頁再讓買家選擇 7-ELEVEN 或全家。
-  // 選的是取貨品牌，不會在刊登商品階段強迫選定超商。
-  const methods = list.map(value => aliases[String(value).trim()]).filter(Boolean);
-  return [...new Set(methods.flatMap(value => value === 'store' ? ['seven', 'family'] : [value]))];
+
+  const source =
+    product.shippingMethods ??
+    product.shipping ??
+    [];
+
+  const list = Array.isArray(source)
+    ? source
+    : [source];
+
+  const methods = list
+    .map((value) => aliases[String(value).trim()])
+    .filter(Boolean);
+
+  // 超商取貨展開為 7-ELEVEN 和全家
+  return [
+    ...new Set(
+      methods.flatMap((value) =>
+        value === 'store'
+          ? ['seven', 'family']
+          : [value]
+      )
+    )
+  ];
 }
 
-/** 將勾選商品寫入結帳暫存，限制一次僅同一位賣家，然後跳轉。 */
+// 將勾選商品交給結帳頁
 function openCheckout() {
+
   currentView();
-  const chosen = currentItems.map(details).filter(data => selected.has(data.key) && data.active);
+
+  const chosen = currentItems
+    .map(details)
+    .filter(
+      (data) =>
+        selected.has(data.key) &&
+        data.active
+    );
+
   if (chosen.length === 0) {
+
     notice('請先勾選可以購買的商品。', true);
     return;
   }
 
-  const invalidShipping = chosen.filter(data =>
-    checkoutMethods(currentProducts.get(String(data.item.productId)) || {}).length === 0
+  // ------------------------------
+  // 檢查商品運送方式
+  // ------------------------------
+
+  const invalidShipping = chosen.filter(
+    (data) =>
+      checkoutMethods(
+        currentProducts.get(
+          String(data.item.productId)
+        ) || {}
+      ).length === 0
   );
+
   if (invalidShipping.length > 0) {
-    notice('以下商品的配送方式尚未明確指定，暫時無法進入結帳：' +
-      invalidShipping.map(data => data.name).join('、') +
-      '。請確認商品已設定支援的運送方式。', true);
+
+    notice(
+      '以下商品的配送方式尚未明確指定，暫時無法進入結帳：' +
+      invalidShipping.map(
+        (data) => data.name
+      ).join('、') +
+      '。請確認商品已設定支援的運送方式。',
+      true
+    );
+
     return;
   }
 
-  const items = chosen.map(data => {
-    const product = currentProducts.get(String(data.item.productId));
+  // ------------------------------
+  // 整理要結帳的商品
+  // ------------------------------
+
+  const items = chosen.map((data) => {
+
+    const product = currentProducts.get(
+      String(data.item.productId)
+    );
+
     return {
       productId: String(data.item.productId),
-      variant: String(data.item.variant || 'default'),
+      variant: String(
+        data.item.variant || 'default'
+      ),
       sellerId: data.sellerId,
       sellerName: data.sellerName,
       name: data.name,
       image: data.image,
       price: data.price,
       quantity: data.item.qty,
-      shippingMethods: checkoutMethods(product),
+      shippingMethods: checkoutMethods(product)
     };
   });
 
+  // ------------------------------
+  // 檢查同賣家商品的共同運送方式
+  // ------------------------------
 
-  // 確認每位賣家的商品有共同配送方式
   const sellerMethods = new Map();
 
   for (const item of items) {
+
     const sellerId = String(item.sellerId);
 
     if (!sellerMethods.has(sellerId)) {
+
       sellerMethods.set(sellerId, {
         name: item.sellerName,
         methods: new Set(item.shippingMethods)
@@ -410,22 +1070,27 @@ function openCheckout() {
 
     const seller = sellerMethods.get(sellerId);
 
-    // 取交集：只保留這位賣家所有商品
-    // 都共同支援的配送方式
     seller.methods = new Set(
-      [...seller.methods].filter(method =>
-        item.shippingMethods.includes(method)
+      [...seller.methods].filter(
+        (method) =>
+          item.shippingMethods.includes(method)
       )
     );
   }
 
-  const invalidSellers = [...sellerMethods.values()]
-    .filter(seller => seller.methods.size === 0);
+  const invalidSellers = [
+    ...sellerMethods.values()
+  ].filter(
+    (seller) => seller.methods.size === 0
+  );
 
   if (invalidSellers.length > 0) {
+
     notice(
       '以下賣家的商品沒有共同配送方式：' +
-      invalidSellers.map(seller => seller.name).join('、') +
+      invalidSellers.map(
+        (seller) => seller.name
+      ).join('、') +
       '。請調整勾選商品或分開結帳。',
       true
     );
@@ -433,48 +1098,136 @@ function openCheckout() {
     return;
   }
 
+  // ------------------------------
+  // 將結帳資料暫存後跳轉頁面
+  // ------------------------------
 
-  // 正式運費由後端 /api/orders/preview 計算。
-  // 此處不填入任何假運費。
+  // 運費交由訂單後端計算
   const sellerFees = {};
+
   try {
+
     sessionStorage.setItem(
-        CHECKOUT_KEY,
-        JSON.stringify({
-            items,
-            sellerFees
-        })
+      CHECKOUT_KEY,
+      JSON.stringify({
+        items,
+        sellerFees
+      })
     );
+
     window.location.assign('./checkout.html');
-  } catch(e) {
-    console.error(e);
-    notice('無法暫存結帳資料，請確認瀏覽器是否允許 sessionStorage。', true);
+
+  } catch (error) {
+
+    console.error(error);
+
+    notice(
+      '無法暫存結帳資料，請確認瀏覽器是否允許 sessionStorage。',
+      true
+    );
   }
 }
 
-// ===== 8. 頁面初始化 =====
-async function init() {
-  $('cart-select-all-top').addEventListener('change', (event) => {
-    currentView();
-    for (const data of currentItems.map(details).filter((item) => item.active)) {
-      if (event.target.checked) selected.add(data.key);
-      else selected.delete(data.key);
-    }
-    render();
-  });
 
-  // 購物車勾選商品 → 暫存結帳資料 → 前往 checkout.html。
-  $('cart-checkout').addEventListener('click', openCheckout);
+// ==========================================
+// 8. 初始化購物車頁面
+// ==========================================
+
+async function init() {
+
+  // ------------------------------
+  // 全選按鈕
+  // ------------------------------
+
+  $('cart-select-all-top').addEventListener(
+    'change',
+    (event) => {
+
+      currentView();
+
+      const available = currentItems
+        .map(details)
+        .filter(
+          (data) => data.active
+        );
+
+      for (const data of available) {
+
+        if (event.target.checked) {
+          selected.add(data.key);
+        } else {
+          selected.delete(data.key);
+        }
+      }
+
+      render();
+    }
+  );
+
+  // ------------------------------
+  // 前往結帳
+  // ------------------------------
+
+  $('cart-checkout').addEventListener(
+    'click',
+    openCheckout
+  );
+
+  // ------------------------------
+  // 示範模式
+  // ------------------------------
 
   if (DEMO) {
+
     $('cart-preview-hint').hidden = false;
-    $('cart-reset-demo').addEventListener('click', () => {
-      demoItems = defaultDemoItems();
-      selected.clear();
-      notice('');
-      render();
-    });
+
+    $('cart-reset-demo').addEventListener(
+      'click',
+      () => {
+
+        demoItems = defaultDemoItems();
+
+        selected.clear();
+
+        notice('');
+        render();
+      }
+    );
   }
+
+  // ------------------------------
+  // 正式模式：讀取 MongoDB 購物車
+  // ------------------------------
+
+
+if (!DEMO) {
+
+    notice("正在載入購物車…");
+
+    try {
+
+        // 1. 從 MongoDB 取得購物車
+        await loadCartFromBackend();
+
+        notice("");
+
+        // 2. 檢查最新庫存，自動調整超量商品
+        await autoAdjustCartQuantities();
+
+    } catch (error) {
+
+        console.error("載入購物車失敗：", error);
+
+        notice(
+            error.message ||
+            "無法載入購物車，請稍後重試。",
+            true
+        );
+    }
+}
+
+
+  // 顯示購物車
   render();
 }
 

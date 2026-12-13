@@ -56,7 +56,10 @@ public class OrderCreationServiceTest {
                 orderRepository,
                 submissionService,
                 submissionRepository,
-                outboxRepository
+                outboxRepository,
+                org.mockito.Mockito.mock(
+                        com.NTOUMarketplace.backend.cart.CartOrderSyncService.class
+                )
         );
 
         // 模擬提交紀錄建立成功
