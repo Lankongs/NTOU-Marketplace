@@ -56,9 +56,27 @@ public class OrderCheckoutPreparationService {
 
     // 驗證整次結帳內容，計算每位賣家的訂單金額
     // 此方法只讀取資料，不扣庫存，也不建立正式訂單
+    // 完整結帳試算：必須驗證配送資料
     public List<PreparedOrder> prepare(
             CreateOrderRequest request,
             Long buyerId) {
+            
+        return calculate(request, buyerId, true);
+    }
+
+    // 即時金額試算：不要求先填完配送資料
+    public List<PreparedOrder> estimate(
+            CreateOrderRequest request,
+            Long buyerId) {
+            
+        return calculate(request, buyerId, false);
+    }
+
+    // 共用商品、庫存、賣家及運費的計算邏輯
+    private List<PreparedOrder> calculate(
+            CreateOrderRequest request,
+            Long buyerId,
+            boolean validateShippingInfo) {
 
         // 第一步：驗證商品、庫存、賣家與配送方式
         validator.validateProducts(request, buyerId);
@@ -72,10 +90,12 @@ public class OrderCheckoutPreparationService {
         for (CreateOrderRequest.Group group : request.groups()) {
 
             // 新增：檢查收件資訊是否完整
-            shippingInfoValidator.validate(
-                    group.shippingCode(),
-                    group.shippingInfo()
-            );
+            if (validateShippingInfo) {
+                shippingInfoValidator.validate(
+                        group.shippingCode(),
+                        group.shippingInfo()
+                );
+            }
 
             List<PreparedItem> preparedItems = new ArrayList<>();
 
@@ -100,9 +120,9 @@ public class OrderCheckoutPreparationService {
                         || product.getQuantity() < item.quantity()
                         || !"direct".equals(product.getType())
                         || !"selling".equals(product.getStatus())
-                        || product.getShipping() == null
-                        || !product.getShipping()
-                                .contains(group.shippingCode())) {
+                        || !OrderShippingMethods.supports(
+                                product.getShipping(),
+                                group.shippingCode())) {
 
                     throw new ResponseStatusException(
                             HttpStatus.CONFLICT,

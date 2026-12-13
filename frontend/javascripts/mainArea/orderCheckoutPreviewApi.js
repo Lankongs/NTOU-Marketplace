@@ -155,3 +155,29 @@ export async function fetchCheckoutPreview(request) {
 
     return normalizeCheckoutPreview(result);
 }
+
+
+/**
+ * 即時金額試算。
+ *
+ * 呼叫 POST /api/orders/estimate
+ * 不建立訂單、不扣庫存。
+ */
+export async function fetchCheckoutEstimate(request) {
+    if (
+        !request ||
+        !Array.isArray(request.groups) ||
+        request.groups.length === 0
+    ) {
+        throw new Error(
+            '沒有可以試算的結帳商品'
+        );
+    }
+
+    const result = await post(
+        '/api/orders/estimate',
+        request
+    );
+
+    return normalizeCheckoutPreview(result);
+}

@@ -208,3 +208,54 @@ export function buildCreateOrderRequest(groups) {
         groups: groups.map(buildGroup)
     };
 }
+
+
+/**
+ * 建立即時金額試算請求。
+ *
+ * 與正式結帳不同：
+ * 不需要先填寫收件人、門市、面交時間等資料。
+ *
+ * 商品與配送方式仍必須合法。
+ */
+export function buildEstimateOrderRequest(groups) {
+    if (!Array.isArray(groups) || groups.length === 0) {
+        throw new Error('目前沒有可以試算的商品');
+    }
+
+    return {
+        groups: groups.map(group => {
+            if (
+                !group ||
+                typeof group !== 'object' ||
+                Array.isArray(group)
+            ) {
+                throw new Error('賣家訂單資料格式不正確');
+            }
+
+            if (
+                !Array.isArray(group.items) ||
+                group.items.length === 0
+            ) {
+                throw new Error('賣家訂單不能沒有商品');
+            }
+
+            const shippingCode = requiredString(
+                group.shippingCode,
+                '配送方式'
+            );
+
+            if (!VALID_SHIPPING_CODES.has(shippingCode)) {
+                throw new Error(
+                    `不支援的配送方式：${shippingCode}`
+                );
+            }
+
+            return {
+                items: group.items.map(buildItem),
+                shippingCode,
+                shippingInfo: {}
+            };
+        })
+    };
+}

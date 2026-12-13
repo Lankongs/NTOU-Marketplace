@@ -104,32 +104,58 @@ public class OrderController {
     ) {
     }
 
+    
+    // ==========================================
+    // 正式結帳預覽
+    // POST /api/orders/preview
+    // 必須檢查完整配送資料
+    // ==========================================
     @PostMapping("/preview")
     public CheckoutPreviewResponse previewOrders(
             Authentication auth,
             @Valid @RequestBody CreateOrderRequest request) {
 
-        // 1. 確認買家已登入
         Long buyerId = getCurrentMemberId(auth);
 
-        // 2. 呼叫既有 Service 驗證並試算
-        //    prepare() 只查詢資料，不建立訂單
-        List<OrderCheckoutPreparationService.PreparedOrder>
-                preparedOrders = preparationService.prepare(
-                        request,
-                        buyerId
-                );
+        var preparedOrders = preparationService.prepare(
+                request,
+                buyerId
+        );
 
-        // 3. 整理每位賣家的試算結果
-        List<CheckoutPreviewGroup> groups =
-                new ArrayList<>();
+        return buildPreviewResponse(preparedOrders);
+    }
 
+    // ==========================================
+    // 即時金額試算
+    // POST /api/orders/estimate
+    // 不要求先填完配送資料
+    // ==========================================
+    @PostMapping("/estimate")
+    public CheckoutPreviewResponse estimateOrders(
+            Authentication auth,
+            @Valid @RequestBody CreateOrderRequest request) {
+
+        Long buyerId = getCurrentMemberId(auth);
+
+        var preparedOrders = preparationService.estimate(
+                request,
+                buyerId
+        );
+
+        return buildPreviewResponse(preparedOrders);
+    }
+
+    // ==========================================
+    // 共用試算結果轉換
+    // ==========================================
+    private CheckoutPreviewResponse buildPreviewResponse(
+            List<OrderCheckoutPreparationService.PreparedOrder> preparedOrders) {
+
+        List<CheckoutPreviewGroup> groups = new ArrayList<>();
         long grandTotal = 0;
 
-        for (
-                OrderCheckoutPreparationService.PreparedOrder
-                        prepared : preparedOrders
-        ) {
+        for (OrderCheckoutPreparationService.PreparedOrder
+                prepared : preparedOrders) {
 
             groups.add(new CheckoutPreviewGroup(
                     prepared.sellerId(),
@@ -139,21 +165,18 @@ public class OrderController {
                     prepared.totalAmount()
             ));
 
-            // 使用 long，避免多賣家合計時 int 溢位
             grandTotal = Math.addExact(
                     grandTotal,
                     prepared.totalAmount()
             );
         }
 
-        // 4. 回傳預覽結果
-        //    不呼叫 orderRepository.save()
-        //    不呼叫 inventoryService.decreaseStock()
         return new CheckoutPreviewResponse(
                 List.copyOf(groups),
                 grandTotal
         );
     }
+
 
 
 
