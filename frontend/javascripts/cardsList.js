@@ -99,7 +99,11 @@ function renderCardToDOM(productData) {
  */
 async function renderCardsByCategory() {
   const categoryName = sessionStorage.getItem(CURRENT_CATEGORY) || DEFAULT_CATEGORY;
-  const keyword = new URLSearchParams(window.location.search).get("keyword")?.trim() || "";
+  const params = new URLSearchParams(window.location.search);
+  const keyword = params.get("keyword")?.trim() || "";
+  const type = params.get("type") || undefined;
+  const status = params.get("status") || undefined;
+  const sort = params.get("sort") || undefined;
   const titleEl = document.getElementById("category-title");
   if (titleEl) {
     titleEl.textContent = keyword
@@ -114,8 +118,7 @@ async function renderCardsByCategory() {
   renderStatusMessage(cardsArea, "商品載入中…");
 
   try {
-    const filters = {};
-    if (keyword) filters.keyword = keyword;
+    const filters = { keyword: keyword || undefined, type, status, sort };
     if (categoryName !== DEFAULT_CATEGORY) filters.tag = categoryName;
     const products = await fetchProducts(filters);
     if (currentVersion !== requestVersion) return;
