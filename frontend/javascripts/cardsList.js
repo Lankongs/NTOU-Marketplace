@@ -99,9 +99,12 @@ function renderCardToDOM(productData) {
  */
 async function renderCardsByCategory() {
   const categoryName = sessionStorage.getItem(CURRENT_CATEGORY) || DEFAULT_CATEGORY;
+  const keyword = new URLSearchParams(window.location.search).get("keyword")?.trim() || "";
   const titleEl = document.getElementById("category-title");
   if (titleEl) {
-    titleEl.textContent = categoryName;
+    titleEl.textContent = keyword
+      ? `「${keyword}」的搜尋結果${categoryName !== DEFAULT_CATEGORY ? ` · ${categoryName}` : ""}`
+      : categoryName;
   }
 
   const cardsArea = document.getElementById("cards-lists-area");
@@ -111,14 +114,18 @@ async function renderCardsByCategory() {
   renderStatusMessage(cardsArea, "商品載入中…");
 
   try {
-    const products = await fetchProducts(
-      categoryName && categoryName !== DEFAULT_CATEGORY ? { tag: categoryName } : {},
-    );
+    const filters = {};
+    if (keyword) filters.keyword = keyword;
+    if (categoryName !== DEFAULT_CATEGORY) filters.tag = categoryName;
+    const products = await fetchProducts(filters);
     if (currentVersion !== requestVersion) return;
 
     cardsArea.replaceChildren();
     if (products.length === 0) {
-      renderStatusMessage(cardsArea, `目前「${categoryName}」尚無商品。`);
+      renderStatusMessage(
+        cardsArea,
+        keyword ? "找不到符合搜尋條件的商品。" : `目前「${categoryName}」尚無商品。`,
+      );
       return;
     }
 
