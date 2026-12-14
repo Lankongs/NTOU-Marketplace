@@ -518,4 +518,84 @@ public class OrderStatusServiceTest {
 
         verifyNoInteractions(mongoTemplate);
     }
+
+
+    // ==========================================
+    // 測試：已出貨訂單不可再次確認出貨
+    // ==========================================
+
+    @Test
+    void shouldRejectRepeatedShipment() {
+
+        mockVisibleOrder();
+
+        // 模擬訂單狀態已不符合更新條件
+        when(mongoTemplate.findAndModify(
+                any(Query.class),
+                any(Update.class),
+                any(FindAndModifyOptions.class),
+                eq(Order.class)
+        )).thenReturn(null);
+
+        ResponseStatusException exception =
+                assertThrows(
+                        ResponseStatusException.class,
+                        () -> statusService.shipOrder(
+                                ORDER_ID,
+                                SELLER_ID,
+                                null
+                        )
+                );
+
+        // 重複出貨應回傳 409 Conflict
+        assertEquals(
+                HttpStatus.CONFLICT,
+                exception.getStatusCode()
+        );
+
+        // 必須限制只有尚未出貨的訂單才能更新
+        verifyUpdateConditions(
+                "sellerId",
+                SELLER_ID,
+                "paid",
+                "pending"
+        );
+    }
+
+
+    // ==========================================
+    // 測試：已完成訂單不可再次完成
+    // ==========================================
+
+    @Test
+    void shouldRejectRepeatedCompletion() {
+
+        mockVisibleOrder();
+
+        // 模擬 MongoDB 找不到符合狀態條件的訂單
+        // 例如訂單已完成，不能再次更新
+        when(mongoTemplate.findAndModify(
+                any(Query.class),
+                any(Update.class),
+                any(FindAndModifyOptions.class),
+                eq(Order.class)
+        )).thenReturn(null);
+
+        ResponseStatusException exception =
+                assertThrows(
+                        ResponseStatusException.class,
+                        () -> statusService.completeOrder(
+                                ORDER_ID,
+                                BUYER_ID
+                        )
+                );
+
+        // 不合法的狀態轉換應回傳 409 Conflict
+        assertEquals(
+                HttpStatus.CONFLICT,
+                exception.getStatusCode()
+        );
+    }
+
+
 }
