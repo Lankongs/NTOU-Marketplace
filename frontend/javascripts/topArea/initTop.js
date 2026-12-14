@@ -33,10 +33,22 @@ const NAV_HTML = `
             篩選
           </button>
           <ul class="dropdown-menu" aria-labelledby="filterDropdown">
-            <li><a class="dropdown-item" href="#">依日期排序</a></li>
-            <li><a class="dropdown-item" href="#">依熱門度</a></li>
+            <li><h6 class="dropdown-header">交易模式</h6></li>
+            <li><button type="button" class="dropdown-item" data-filter-key="type" data-filter-value="">全部模式</button></li>
+            <li><button type="button" class="dropdown-item" data-filter-key="type" data-filter-value="direct">直購</button></li>
+            <li><button type="button" class="dropdown-item" data-filter-key="type" data-filter-value="auction">競標</button></li>
             <li><hr class="dropdown-divider" /></li>
-            <li><a class="dropdown-item" href="#">進階篩選...</a></li>
+            <li><h6 class="dropdown-header">商品狀態</h6></li>
+            <li><button type="button" class="dropdown-item" data-filter-key="status" data-filter-value="">全部狀態</button></li>
+            <li><button type="button" class="dropdown-item" data-filter-key="status" data-filter-value="selling">販售中</button></li>
+            <li><button type="button" class="dropdown-item" data-filter-key="status" data-filter-value="sold">已售出</button></li>
+            <li><hr class="dropdown-divider" /></li>
+            <li><h6 class="dropdown-header">價格排序</h6></li>
+            <li><button type="button" class="dropdown-item" data-filter-key="sort" data-filter-value="">預設排序</button></li>
+            <li><button type="button" class="dropdown-item" data-filter-key="sort" data-filter-value="price_asc">價格由低到高</button></li>
+            <li><button type="button" class="dropdown-item" data-filter-key="sort" data-filter-value="price_desc">價格由高到低</button></li>
+            <li><hr class="dropdown-divider" /></li>
+            <li><button type="button" class="dropdown-item text-danger" id="clear-product-filters">清除篩選條件</button></li>
           </ul>
         </div>
       </div>
@@ -168,6 +180,40 @@ function bindNavEvents() {
       event.preventDefault();
       submitSearch();
     }
+  });
+
+  // 篩選條件寫入 URL，讓首頁沿用現有 API 發出組合查詢。
+  const filterKeys = ["type", "status", "sort"];
+  document.querySelectorAll("[data-filter-key]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const key = button.dataset.filterKey;
+      const value = button.dataset.filterValue;
+      if (!filterKeys.includes(key)) return;
+
+      const current = new URLSearchParams(window.location.search);
+      const params = new URLSearchParams();
+      const keyword = searchInput?.value.trim() || "";
+      if (keyword) params.set("keyword", keyword);
+
+      for (const filterKey of filterKeys) {
+        const filterValue = current.get(filterKey);
+        if (filterValue) params.set(filterKey, filterValue);
+      }
+
+      if (value) params.set(key, value);
+      else params.delete(key);
+
+      window.location.assign(`./index.html?${params.toString()}`);
+    });
+  });
+
+  // 清除商品類型、狀態及價格排序，但保留目前的搜尋關鍵字。
+  document.getElementById("clear-product-filters")?.addEventListener("click", () => {
+    const keyword = searchInput?.value.trim() || "";
+    const params = new URLSearchParams();
+    if (keyword) params.set("keyword", keyword);
+    const query = params.toString();
+    window.location.assign(`./index.html${query ? `?${query}` : ""}`);
   });
 
   // 頂層「會員按鈕」：若已登入跳轉至 selfPage.html，非登入跳轉至 login.html
