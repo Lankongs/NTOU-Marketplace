@@ -195,6 +195,34 @@ export async function cancelOrder(
     );
 }
 
+/**
+ * 回覆取消訂單申請。
+ *
+ * approve：同意取消
+ * reject：拒絕取消
+ *
+ * 只有另一方可以回覆，權限由後端驗證。
+ */
+export async function respondOrderCancellation(
+    orderId,
+    decision
+) {
+    const validId = validateOrderId(orderId);
+
+    if (
+        decision !== "approve" &&
+        decision !== "reject"
+    ) {
+        throw new Error("取消申請的回覆不正確");
+    }
+
+    return post(
+        `${ORDERS_PATH}/${encodeURIComponent(validId)}/cancel/respond`,
+        { decision }
+    );
+}
+
+
 // ==========================================
 // 5. 賣家確認付款
 // ==========================================

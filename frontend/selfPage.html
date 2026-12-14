@@ -219,9 +219,12 @@
               <p id="sales-action-description" class="mb-3"></p>
               <div id="sales-action-reason-wrapper" hidden>
                 <label for="sales-action-reason" class="form-label">取消原因（必填）</label>
-                <textarea id="sales-action-reason" class="form-control" rows="3" maxlength="300" placeholder="請輸入原因"></textarea>
+                <textarea id="sales-action-reason" class="form-control" rows="3" maxlength="200" placeholder="請輸入原因"></textarea>
               </div>
-              <p class="text-muted small mb-0 mt-3">這是前端操作示意，不會更新真實訂單或他人帳號。</p>
+              <p class="text-muted small mb-0 mt-3">
+                  正式訂單操作會更新後端資料；
+                  示範訂單操作僅修改模擬資料。
+              </p>              
             </div>
             <div class="modal-footer">
               <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">返回</button>

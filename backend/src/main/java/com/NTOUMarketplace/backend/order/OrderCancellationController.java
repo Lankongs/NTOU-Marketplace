@@ -42,7 +42,8 @@ public class OrderCancellationController {
 
     // ==========================================
     // POST /api/orders/{orderId}/cancel
-    // 買家取消訂單
+    // 買家或賣家提出取消訂單申請
+    // 不直接取消訂單，也不恢復庫存
     // ==========================================
 
     @PostMapping("/{orderId}/cancel")
@@ -82,4 +83,52 @@ public class OrderCancellationController {
                 request.reason()
         );
     }
+
+
+    // ==========================================
+    // 回覆取消訂單申請
+    // decision: approve 或 reject
+    // ==========================================
+
+    public record CancelResponseRequest(
+            @NotBlank(message = "請選擇取消回覆")
+            String decision
+    ) {
+    }
+
+    // POST /api/orders/{orderId}/cancel/respond
+    @PostMapping("/{orderId}/cancel/respond")
+    public Order respondCancellation(
+            Authentication auth,
+            @PathVariable String orderId,
+            @Valid @RequestBody CancelResponseRequest request) {
+
+        // 第一步：檢查是否登入
+        if (auth == null
+                || !auth.isAuthenticated()
+                || auth instanceof AnonymousAuthenticationToken) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "請先登入");
+        }
+
+        // 第二步：從登入狀態取得真正的會員 ID
+        var member = memberRepository
+                .find(auth.getName())
+                .orElseThrow(() ->
+                        new ResponseStatusException(
+                                HttpStatus.UNAUTHORIZED,
+                                "找不到登入會員")
+                );
+
+        // 第三步：交由 Service 驗證及處理
+        return cancellationService.respondCancellation(
+                orderId,
+                member.id(),
+                request.decision()
+        );
+    }
+
+
 }
