@@ -7,6 +7,7 @@ import java.util.UUID;
 import java.util.ArrayList;
 
 import com.NTOUMarketplace.backend.product.Product;
+import com.NTOUMarketplace.backend.auth.MemberRepository;
 import com.mongodb.ConnectionString;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
@@ -48,6 +49,7 @@ public class OrderCreationMongoTest {
     private TransactionTemplate transactionTemplate;
 
     private OrderRepository orderRepository;
+    private MemberRepository memberRepository;
     private OrderSubmissionRepository submissionRepository;
     private OrderNotificationOutboxRepository outboxRepository;
     private CartRepository cartRepository;
@@ -144,6 +146,9 @@ public class OrderCreationMongoTest {
                 preparationService,
                 inventoryService,
                 orderRepository,
+                org.mockito.Mockito.mock(
+                        com.NTOUMarketplace.backend.auth.MemberRepository.class
+                ),
                 submissionService,
                 submissionRepository,
                 outboxRepository,

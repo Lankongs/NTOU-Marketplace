@@ -7,6 +7,7 @@ import java.util.Objects;
 
 import com.NTOUMarketplace.backend.product.Product;
 import com.NTOUMarketplace.backend.cart.CartOrderSyncService;
+import com.NTOUMarketplace.backend.auth.MemberRepository;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -19,6 +20,7 @@ public class OrderCreationService {
     private final OrderCheckoutPreparationService preparationService;
     private final OrderInventoryService inventoryService;
     private final OrderRepository orderRepository;
+    private final MemberRepository memberRepository;
     private final OrderSubmissionService submissionService;
     private final OrderSubmissionRepository submissionRepository;
     private final CartOrderSyncService cartOrderSyncService;
@@ -31,6 +33,7 @@ public class OrderCreationService {
             OrderCheckoutPreparationService preparationService,
             OrderInventoryService inventoryService,
             OrderRepository orderRepository,
+            MemberRepository memberRepository,
             OrderSubmissionService submissionService,
             OrderSubmissionRepository submissionRepository,
             OrderNotificationOutboxRepository outboxRepository,
@@ -39,6 +42,7 @@ public class OrderCreationService {
         this.preparationService = preparationService;
         this.inventoryService = inventoryService;
         this.orderRepository = orderRepository;
+        this.memberRepository = memberRepository;
         this.submissionService = submissionService;
         this.submissionRepository = submissionRepository;
         this.outboxRepository = outboxRepository;
@@ -128,12 +132,19 @@ public class OrderCreationService {
                 orderItems.add(orderItem);
             }
 
-            // 第五步：建立訂單物件
+            
+            // 第五步：取得賣家名稱並建立訂單物件
+            String sellerName = memberRepository
+                    .findById(prepared.sellerId())
+                    .map(MemberRepository.Member::displayName)
+                    .filter(name -> !name.isBlank())
+                    .orElse("賣家 #" + prepared.sellerId());
+
             Order order = Order.createProcessing(
                     buyerId,
                     prepared.sellerId(),
                     buyerName,
-                    null,
+                    sellerName,
                     orderItems,
                     prepared.shippingCode(),
                     group.shippingInfo(),
@@ -141,6 +152,7 @@ public class OrderCreationService {
                     prepared.subtotal(),
                     prepared.totalAmount()
             );
+
 
             // 標記交易內已扣除庫存
             order.markInventoryAdjusted();

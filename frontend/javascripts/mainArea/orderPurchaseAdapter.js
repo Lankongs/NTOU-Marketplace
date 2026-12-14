@@ -126,6 +126,21 @@ function normalizeOrder(order) {
     const shippingCode =
         String(order.shippingCode ?? "");
 
+        // 保留後端提供的賣家 ID
+        const sellerId =
+            order.sellerId == null
+                ? ""
+                : String(order.sellerId);
+        
+        // 舊訂單沒有賣家名稱時，以 ID 作為備援
+        
+        const sellerName =
+            String(order.sellerDisplayName ?? "").trim() ||
+            String(order.sellerName ?? "").trim() ||
+            (sellerId
+                ? `賣家 #${sellerId}`
+                : "賣家資訊未提供");
+
     return {
         id: order.id,
 
@@ -136,9 +151,8 @@ function normalizeOrder(order) {
 
         createdAt: formatDate(order.createdAt),
 
-        sellerName:
-            order.sellerName ||
-            "賣家資訊未提供",
+        sellerId: sellerId,
+        sellerName: sellerName,
 
         paymentStatus:
             order.paymentStatus ?? "pending",

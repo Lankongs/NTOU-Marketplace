@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.ArrayList;
 
 import com.NTOUMarketplace.backend.auth.MemberRepository;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 
 import jakarta.validation.Valid;
 
@@ -77,6 +78,41 @@ public class OrderController {
     private Long getCurrentMemberId(Authentication auth) {
         return getCurrentMember(auth).id();
     }
+
+
+    // 買家訂單的 API 回應
+    // 保留原本的訂單欄位，額外提供賣家顯示名稱
+    public record PurchaseOrderView(
+            @JsonUnwrapped Order order,
+            String sellerDisplayName
+    ) {
+    }
+
+    // 取得訂單顯示用的賣家名稱
+    // 不修改 MongoDB 中的原始訂單
+    private PurchaseOrderView toPurchaseOrderView(Order order) {
+
+        String sellerName = order.getSellerName();
+
+        // 舊訂單沒有儲存賣家名稱時，查詢會員資料
+        if (sellerName == null || sellerName.isBlank()) {
+
+            Long sellerId = order.getSellerId();
+
+            if (sellerId == null) {
+                sellerName = "賣家資訊未提供";
+            } else {
+                sellerName = memberRepository.findById(sellerId)
+                        .map(MemberRepository.Member::displayName)
+                        .filter(name ->
+                                name != null && !name.isBlank())
+                        .orElse("賣家 #" + sellerId);
+            }
+        }
+
+        return new PurchaseOrderView(order, sellerName);
+    }
+
 
 
     // ==========================================
@@ -221,20 +257,30 @@ public class OrderController {
     // GET /api/orders/purchases
     // ==========================================
 
+    
     @GetMapping("/purchases")
-    public List<Order> getPurchases(
+    public List<PurchaseOrderView> getPurchases(
             Authentication auth,
             @RequestParam(required = false) String status) {
 
         Long buyerId = getCurrentMemberId(auth);
 
+        List<Order> orders;
+
         if (status == null || status.isBlank()) {
-            return orderService.getBuyerOrders(buyerId);
+            orders = orderService.getBuyerOrders(buyerId);
+        } else {
+            orders = orderService.getBuyerOrdersByStatus(
+                    buyerId, status);
         }
 
-        return orderService.getBuyerOrdersByStatus(
-                buyerId, status);
+        // 將訂單轉成買家畫面使用的資料
+        // 舊訂單沒有 sellerName 時，補查會員顯示名稱
+        return orders.stream()
+                .map(this::toPurchaseOrderView)
+                .toList();
     }
+
 
     // ==========================================
     // 原有功能：查詢銷售訂單

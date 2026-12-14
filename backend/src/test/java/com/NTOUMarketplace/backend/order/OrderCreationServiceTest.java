@@ -3,8 +3,10 @@ package com.NTOUMarketplace.backend.order;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import com.NTOUMarketplace.backend.product.Product;
+import com.NTOUMarketplace.backend.auth.MemberRepository;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,6 +23,7 @@ public class OrderCreationServiceTest {
     private OrderCheckoutPreparationService preparationService;
     private OrderInventoryService inventoryService;
     private OrderRepository orderRepository;
+    private MemberRepository memberRepository;
     private OrderSubmissionService submissionService;
     private OrderSubmissionRepository submissionRepository;
     private OrderNotificationOutboxRepository outboxRepository;
@@ -41,6 +44,7 @@ public class OrderCreationServiceTest {
                 mock(OrderInventoryService.class);
 
         orderRepository = mock(OrderRepository.class);
+        memberRepository = mock(MemberRepository.class);
 
         submissionService = mock(OrderSubmissionService.class);
 
@@ -50,10 +54,12 @@ public class OrderCreationServiceTest {
         outboxRepository =
                 mock(OrderNotificationOutboxRepository.class);
 
+        
         creationService = new OrderCreationService(
                 preparationService,
                 inventoryService,
                 orderRepository,
+                memberRepository,
                 submissionService,
                 submissionRepository,
                 outboxRepository,
@@ -61,6 +67,7 @@ public class OrderCreationServiceTest {
                         com.NTOUMarketplace.backend.cart.CartOrderSyncService.class
                 )
         );
+
 
         // 模擬提交紀錄建立成功
         when(submissionService.reserve(10L, REQUEST_KEY))
@@ -160,6 +167,19 @@ public class OrderCreationServiceTest {
         mockPreparation();
         mockOrderSave();
 
+        // 模擬會員 ID 20 的賣家資料
+        when(memberRepository.findById(20L))
+                .thenReturn(Optional.of(
+                        new MemberRepository.Member(
+                                20L,
+                                "seller20",
+                                "測試賣家",
+                                "test-hash",
+                                null,
+                                null
+                        )
+                ));
+
         when(inventoryService.decreaseStock("book001", 2))
                 .thenReturn(createProduct(300));
 
@@ -183,6 +203,7 @@ public class OrderCreationServiceTest {
 
         assertEquals(10L, order.getBuyerId());
         assertEquals(20L, order.getSellerId());
+        assertEquals("測試賣家", order.getSellerName());
         assertEquals(600, order.getTotalAmount());
         assertTrue(order.isInventoryAdjusted());
 

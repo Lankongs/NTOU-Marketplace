@@ -41,6 +41,15 @@ public class MemberRepository {
         return Optional.ofNullable(mongo.findOne(Query.query(Criteria.where("account").is(account)), Member.class));
     }
 
+
+    // 透過會員 ID 查詢會員資料
+    public Optional<Member> findById(long id) {
+        return Optional.ofNullable(
+                mongo.findById(id, Member.class)
+        );
+    }
+
+
     public boolean schoolEmailInUse(String schoolEmail) {
         // Also match accounts created before the unique key was introduced.
         var address = Pattern.compile("\\A" + Pattern.quote(schoolEmail) + "\\z",
