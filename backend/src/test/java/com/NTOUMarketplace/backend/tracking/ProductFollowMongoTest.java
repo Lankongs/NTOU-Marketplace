@@ -17,6 +17,29 @@ class ProductFollowMongoTest extends MongoIntegrationTest {
     @Autowired ProductFollowRepository follows;
     @Autowired MongoTemplate mongo;
 
+    @Test void listPreservesOrderAndHidesUnavailableProducts() {
+        var now = java.time.Instant.now();
+        var collection = mongo.getCollection("products");
+        collection.insertOne(new Document("_id", "a").append("status", "sold").append("price", 99));
+        collection.insertOne(new Document("_id", "b").append("status", "delisted"));
+        try {
+            follows.insert(new ProductFollow("3:a", 3, "a", now));
+            follows.insert(new ProductFollow("3:b", 3, "b", now.plusSeconds(1)));
+            follows.insert(new ProductFollow("3:c", 3, "c", now.plusSeconds(2)));
+            assertTrue(service.list(4).isEmpty());
+            var items = service.list(3);
+            assertEquals(java.util.List.of("c", "b", "a"),
+                items.stream().map(ProductFollowService.FollowItem::productId).toList());
+            assertNull(items.get(0).product());
+            assertNull(items.get(1).product());
+            assertEquals(99, items.get(2).product().price());
+            service.unfollow(3, "c");
+            assertEquals(2, service.list(3).size());
+        } finally {
+            for (String id : java.util.List.of("a", "b", "c")) service.unfollow(3, id);
+        }
+    }
+
     @Test void concurrentFollowsPersistOnceAndMembersRemainIsolated() throws Exception {
         mongo.getCollection("products").insertOne(new Document("_id", "tracked-product"));
         var pool = Executors.newFixedThreadPool(8);

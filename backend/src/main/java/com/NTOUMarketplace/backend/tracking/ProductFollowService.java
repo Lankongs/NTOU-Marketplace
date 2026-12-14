@@ -1,6 +1,9 @@
 package com.NTOUMarketplace.backend.tracking;
 
 import java.time.Instant;
+import java.util.List;
+import java.util.HashMap;
+import com.NTOUMarketplace.backend.product.ProductSummaryView;
 import com.NTOUMarketplace.backend.product.ProductRepository;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
@@ -15,6 +18,23 @@ public class ProductFollowService {
     public ProductFollowService(ProductFollowRepository follows, ProductRepository products) {
         this.follows = follows;
         this.products = products;
+    }
+
+    public record FollowItem(String productId, Instant createdAt, ProductSummaryView product) {}
+
+    public List<FollowItem> list(long memberId) {
+        var records = follows.findByMemberIdOrderByCreatedAtDescIdDesc(memberId);
+        if (records.isEmpty()) return List.of();
+
+        // 一次取得商品，再依追蹤順序組合。下架或已刪除的商品只保留取消入口。
+        var visible = new HashMap<String, ProductSummaryView>();
+        for (var product : products.findAllById(records.stream().map(ProductFollow::productId).toList())) {
+            if (!"delisted".equals(product.getStatus())) {
+                visible.put(product.getId(), ProductSummaryView.from(product));
+            }
+        }
+        return records.stream().map(record -> new FollowItem(record.productId(),
+            record.createdAt(), visible.get(record.productId()))).toList();
     }
 
     public boolean isFollowing(long memberId, String productId) {

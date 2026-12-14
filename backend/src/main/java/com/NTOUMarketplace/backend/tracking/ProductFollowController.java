@@ -8,7 +8,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 @RestController
-@RequestMapping("/api/products/{productId}/follow")
+@RequestMapping("/api")
 public class ProductFollowController {
     private final ProductFollowService follows;
     private final MemberRepository members;
@@ -18,20 +18,25 @@ public class ProductFollowController {
         this.members = members;
     }
 
+    @GetMapping("/me/follows")
+    public java.util.List<ProductFollowService.FollowItem> list(Authentication auth) {
+        return follows.list(memberId(auth));
+    }
+
     public record FollowState(boolean following) {}
 
-    @GetMapping
+    @GetMapping("/products/{productId}/follow")
     public FollowState get(@PathVariable String productId, Authentication auth) {
         return new FollowState(follows.isFollowing(memberId(auth), productId));
     }
 
-    @PutMapping
+    @PutMapping("/products/{productId}/follow")
     public FollowState follow(@PathVariable String productId, Authentication auth) {
         follows.follow(memberId(auth), productId);
         return new FollowState(true);
     }
 
-    @DeleteMapping
+    @DeleteMapping("/products/{productId}/follow")
     public FollowState unfollow(@PathVariable String productId, Authentication auth) {
         follows.unfollow(memberId(auth), productId);
         return new FollowState(false);

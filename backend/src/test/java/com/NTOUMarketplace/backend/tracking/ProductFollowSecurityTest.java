@@ -29,6 +29,14 @@ class ProductFollowSecurityTest {
             new MemberRepository.Member(10L, "alice", "Alice", "hash", null, null)));
     }
 
+    @Test void listUsesOnlySessionMember() throws Exception {
+        mvc.perform(get("/api/me/follows")).andExpect(status().isUnauthorized());
+        loginMember();
+        mvc.perform(get("/api/me/follows?memberId=999").with(user("alice")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$").isArray());
+        verify(follows).list(10L);
+    }
+
     @Test void allEndpointsRequireLogin() throws Exception {
         mvc.perform(get(PATH)).andExpect(status().isUnauthorized());
         mvc.perform(put(PATH).with(csrf())).andExpect(status().isUnauthorized());
