@@ -129,6 +129,23 @@ public class OrderStatusServiceTest {
                 Boolean.FALSE,
                 query.getBoolean("inventoryRestored")
         );
+
+
+        // 驗證取消待回覆期間不能付款、出貨或完成
+        var cancelCondition = (org.bson.Document)
+                query.get("cancelStatus");
+
+        assertNotNull(cancelCondition);
+
+        assertEquals(
+                java.util.Arrays.asList(
+                        null,
+                        "none",
+                        "rejected"
+                ),
+                cancelCondition.getList("$in", Object.class)
+        );
+
     }
 
     // ==========================================
