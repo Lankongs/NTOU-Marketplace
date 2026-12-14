@@ -23,6 +23,14 @@ const $ = (id) => document.getElementById(id);
 const money = (value) =>
   'NT$ ' + Math.max(0, Number(value) || 0).toLocaleString('zh-TW');
 
+// 購物車顯示的配送方式名稱
+const SHIPPING_LABELS = {
+  meet: '校內面交',
+  seven: '7-ELEVEN',
+  family: '全家',
+  post: '郵寄'
+};
+
 // 示範模式使用的商品資料
 const demoProducts = [
   {
@@ -364,6 +372,7 @@ function details(item) {
     sellerName,
     sellerId,
     stock,
+    shippingMethods: checkoutMethods(product || snapshot),
     active,
     reason,
     key: itemKey(item.productId, item.variant)
@@ -416,6 +425,22 @@ function labelCheckbox(
 
 function itemNode(data) {
 
+  // 點擊圖片或名稱時，前往商品詳細頁面
+  const productId = String(data.item.productId ?? '').trim();
+
+  const canOpenProduct =
+      !DEMO &&
+      productId !== '' &&
+      data.name !== '未知商品';
+
+  const openProductDetail = () => {
+      if (!canOpenProduct) return;
+
+      window.location.assign(
+          `./cardInfo.html?id=${encodeURIComponent(productId)}`
+      );
+  };
+
   const row = el(
     'article',
     'cart-item' + (data.active ? '' : ' invalid')
@@ -448,7 +473,16 @@ function itemNode(data) {
   // 商品圖片
   // ------------------------------
 
-  const photo = el('div', 'cart-item-image');
+  const photo = el(
+      canOpenProduct ? 'button' : 'div',
+      'cart-item-image' + (canOpenProduct ? ' cart-product-link' : '')
+  );
+
+  if (canOpenProduct) {
+      photo.type = 'button';
+      photo.setAttribute('aria-label', `查看商品：${data.name}`);
+      photo.addEventListener('click', openProductDetail);
+  }
 
   if (
     data.image &&
@@ -478,9 +512,24 @@ function itemNode(data) {
 
   const main = el('div', 'cart-item-main');
 
-  main.append(
-    el('h3', 'cart-item-name', data.name)
-  );
+  const nameTitle = el('h3', 'cart-item-name');
+
+  if (canOpenProduct) {
+      const nameButton = el(
+          'button',
+          'cart-product-name-link',
+          data.name
+      );
+
+      nameButton.type = 'button';
+      nameButton.addEventListener('click', openProductDetail);
+
+      nameTitle.append(nameButton);
+  } else {
+      nameTitle.textContent = data.name;
+  }
+
+  main.append(nameTitle);
 
   main.append(
     el(
@@ -491,6 +540,51 @@ function itemNode(data) {
         : '預設規格'
     )
   );
+
+
+  // ------------------------------
+  // 商品支援的運送方式
+  // ------------------------------
+
+  const shippingInfo = el(
+    'div',
+    'cart-item-shipping'
+  );
+
+  shippingInfo.append(
+    el('span', 'cart-shipping-label', '支援配送：')
+  );
+
+  if (data.shippingMethods.length > 0) {
+
+    // 每個運送方式各自顯示成標籤
+    data.shippingMethods.forEach((method) => {
+
+      shippingInfo.append(
+        el(
+          'span',
+          'cart-shipping-method',
+          SHIPPING_LABELS[method]
+        )
+      );
+
+    });
+
+  } else {
+
+    // 商品沒有提供可辨識的運送方式
+    shippingInfo.append(
+      el(
+        'span',
+        'cart-shipping-empty',
+        '未提供配送資訊'
+      )
+    );
+
+  }
+
+  main.append(shippingInfo);
+
 
   main.append(
     el('div', 'cart-item-price', money(data.price))
@@ -853,6 +947,59 @@ function render() {
     );
 
     wrapper.append(header);
+
+
+    // ----------------------------------
+    // 已選商品的共同配送方式
+    // ----------------------------------
+
+    const chosenItems = group.items.filter(
+        (data) => data.active && selected.has(data.key)
+    );
+
+    // 一件商品的配送方式已顯示在商品資訊中，
+    // 只有勾選兩件以上時才額外顯示共同配送方式。
+    if (chosenItems.length >= 2) {
+
+        // 取第一件商品的配送方式作為初始集合，
+        // 再與後續商品逐一取交集。
+        const sharedMethods = chosenItems.slice(1).reduce(
+            (common, data) =>
+                common.filter((method) =>
+                    data.shippingMethods.includes(method)
+                ),
+            [...chosenItems[0].shippingMethods]
+        );
+
+        const hasSharedMethods = sharedMethods.length > 0;
+
+        const shippingSummary = el(
+            'div',
+            'cart-shared-shipping' +
+                (hasSharedMethods ? '' : ' is-warning')
+        );
+
+        if (hasSharedMethods) {
+
+            const methodNames = sharedMethods
+                .map((method) => SHIPPING_LABELS[method] || method)
+                .join('、');
+
+            shippingSummary.textContent =
+                `已選 ${chosenItems.length} 件商品，` +
+                `共同支援配送：${methodNames}`;
+
+        } else {
+
+            shippingSummary.textContent =
+                `已選 ${chosenItems.length} 件商品沒有共同配送方式，` +
+                '請調整勾選或分開結帳。';
+
+        }
+
+        wrapper.append(shippingSummary);
+    }
+
 
     // 將該賣家的所有商品加入畫面
     group.items.forEach((data) => {
