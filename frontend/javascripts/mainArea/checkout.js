@@ -208,11 +208,17 @@ if (isDemo) {
 // ==========================================
 
 const groups = new Map();
+let invalidCheckoutItemCount = 0;
 
 for (
     const item of
     Array.isArray(checkout.items) ? checkout.items : []
 ) {
+    if (!item || typeof item !== 'object') {
+        invalidCheckoutItemCount++;
+        continue;
+    }
+
     const quantity = Number(item.quantity);
     const price = Number(item.price);
 
@@ -224,6 +230,7 @@ for (
         !Number.isFinite(price) ||
         price < 0
     ) {
+        invalidCheckoutItemCount++;
         continue;
     }
 
@@ -301,12 +308,21 @@ const shippingDrafts = new Map();
 // 5. 初始提示
 // ==========================================
 
-notice.hidden = sellers.length > 0;
-notice.className = 'alert alert-info';
+notice.hidden =
+    sellers.length > 0 &&
+    invalidCheckoutItemCount === 0;
 
-notice.textContent = sellers.length === 0
-    ? '目前沒有待結帳商品，請先回購物車勾選商品後再進入結帳。'
-    : '';
+notice.className = invalidCheckoutItemCount > 0
+    ? 'alert alert-danger'
+    : 'alert alert-info';
+
+notice.textContent = invalidCheckoutItemCount > 0
+    ? `有 ${invalidCheckoutItemCount} 筆商品資料異常，` +
+      '為避免漏掉商品，本次無法結帳。' +
+      '請返回購物車重新確認。'
+    : sellers.length === 0
+        ? '目前沒有待結帳商品，請先回購物車勾選商品後再進入結帳。'
+        : '';
 
 document.querySelector('#checkout-back')
     ?.addEventListener('click', () => {
@@ -764,6 +780,7 @@ function updateSummary() {
     // 示範模式使用前端運費。
     // 正式模式只要求選好配送方式。
     const ready =
+        invalidCheckoutItemCount === 0 &&
         sellers.length > 0 &&
         sellers.every(group =>
             group.common.length > 0 &&
@@ -942,6 +959,7 @@ async function refreshCheckoutEstimate() {
 
     // 所有賣家都選好配送方式後才能試算
     const ready =
+        invalidCheckoutItemCount === 0 &&
         sellers.length > 0 &&
         sellers.every(group =>
             group.method &&
