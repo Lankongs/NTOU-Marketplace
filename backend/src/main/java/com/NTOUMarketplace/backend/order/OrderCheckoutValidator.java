@@ -110,8 +110,9 @@ public class OrderCheckoutValidator {
                                 "商品不存在"));
 
                 // 商品必須支援買家選擇的配送方式
-                if (product.getShipping() == null
-                        || !product.getShipping().contains(shippingCode)) {
+                if (!OrderShippingMethods.supports(
+                        product.getShipping(),
+                        shippingCode)) {
 
                     throw new ResponseStatusException(
                             HttpStatus.CONFLICT,

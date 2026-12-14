@@ -478,4 +478,100 @@ public class OrderControllerTest {
         verifyNoInteractions(creationService);
     }
 
+
+    // 測試 12：配送資料尚未填寫，也能呼叫即時金額試算
+    @Test
+    void shouldEstimateWithoutShippingInfoAndWithoutCreatingOrder()
+            throws Exception {
+
+        // 1. 模擬已登入的買家
+        var member = new MemberRepository.Member(
+                100L,
+                "buyer01",
+                "測試買家",
+                "test-hash",
+                null,
+                null
+        );
+
+        when(memberRepository.find("buyer01"))
+                .thenReturn(Optional.of(member));
+
+        var authentication =
+                new UsernamePasswordAuthenticationToken(
+                        "buyer01",
+                        "N/A",
+                        List.of(new SimpleGrantedAuthority(
+                                "ROLE_MEMBER"
+                        ))
+                );
+
+        // 2. 尚未填寫配送資訊
+        String requestJson = """
+                {
+                  "groups": [
+                    {
+                      "items": [
+                        {
+                          "productId": "test-product-001",
+                          "quantity": 1
+                        }
+                      ],
+                      "shippingCode": "meet",
+                      "shippingInfo": {}
+                    }
+                  ]
+                }
+                """;
+
+        // 3. 模擬後端計算結果
+        // 商品小計 70、面交運費 0、總額 70
+        var preparedOrder =
+                new OrderCheckoutPreparationService.PreparedOrder(
+                        200L,
+                        "meet",
+                        0,
+                        70,
+                        70,
+                        List.of()
+                );
+
+        when(preparationService.estimate(
+                any(CreateOrderRequest.class),
+                eq(100L)
+        )).thenReturn(List.of(preparedOrder));
+
+        // 4. 呼叫新 API，檢查回傳金額
+        mockMvc.perform(
+                post("/api/orders/estimate")
+                        .principal(authentication)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestJson)
+        )
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.groups[0].sellerId").value(200))
+                .andExpect(jsonPath("$.groups[0].shippingCode").value("meet"))
+                .andExpect(jsonPath("$.groups[0].shippingFee").value(0))
+                .andExpect(jsonPath("$.groups[0].subtotal").value(70))
+                .andExpect(jsonPath("$.groups[0].totalAmount").value(70))
+                .andExpect(jsonPath("$.totalAmount").value(70));
+
+        // 5. 確認使用 estimate()，而不是正式的 prepare()
+        verify(preparationService).estimate(
+                argThat(request ->
+                        request.groups().get(0).shippingInfo().isEmpty()
+                ),
+                eq(100L)
+        );
+
+        verify(preparationService, never()).prepare(
+                any(CreateOrderRequest.class),
+                anyLong()
+        );
+
+        // 6. 確認沒有真正建立訂單
+        verifyNoInteractions(creationService);
+    }
+
+
 }
