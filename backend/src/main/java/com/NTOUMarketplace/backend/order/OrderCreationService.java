@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Objects;
 
 import com.NTOUMarketplace.backend.product.Product;
+import com.NTOUMarketplace.backend.cart.CartOrderSyncService;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -20,6 +21,7 @@ public class OrderCreationService {
     private final OrderRepository orderRepository;
     private final OrderSubmissionService submissionService;
     private final OrderSubmissionRepository submissionRepository;
+    private final CartOrderSyncService cartOrderSyncService;
 
     // 新增：訂單通知待處理紀錄的 Repository
     private final OrderNotificationOutboxRepository outboxRepository;
@@ -31,7 +33,8 @@ public class OrderCreationService {
             OrderRepository orderRepository,
             OrderSubmissionService submissionService,
             OrderSubmissionRepository submissionRepository,
-            OrderNotificationOutboxRepository outboxRepository) {
+            OrderNotificationOutboxRepository outboxRepository,
+            CartOrderSyncService cartOrderSyncService) {
 
         this.preparationService = preparationService;
         this.inventoryService = inventoryService;
@@ -39,6 +42,7 @@ public class OrderCreationService {
         this.submissionService = submissionService;
         this.submissionRepository = submissionRepository;
         this.outboxRepository = outboxRepository;
+        this.cartOrderSyncService = cartOrderSyncService;
     }
 
     // 正式建立訂單
@@ -102,9 +106,9 @@ public class OrderCreationService {
                                 item.unitPrice())
                         || !"direct".equals(updatedProduct.getType())
                         || !"selling".equals(updatedProduct.getStatus())
-                        || updatedProduct.getShipping() == null
-                        || !updatedProduct.getShipping()
-                                .contains(prepared.shippingCode())) {
+                        || !OrderShippingMethods.supports(
+                                updatedProduct.getShipping(),
+                                prepared.shippingCode())) {
 
                     throw new ResponseStatusException(
                             HttpStatus.CONFLICT,
@@ -187,6 +191,14 @@ public class OrderCreationService {
                         "訂單通知事件儲存失敗");
             }
         }
+
+        // ========================================
+        // 訂單建立後，同步扣除 MongoDB 購物車
+        // ========================================
+        cartOrderSyncService.deductPurchasedItems(
+                buyerId,
+                createdOrders
+        );
 
         // 第八步：更新提交紀錄，保存全部訂單 ID
         submission.markCompleted(createdOrderIds);

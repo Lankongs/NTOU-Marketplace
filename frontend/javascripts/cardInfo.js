@@ -1,5 +1,5 @@
 import { setupTrackButtons } from "./product/productTracking.js";
-import { addToCart } from "./mainArea/cartStore.js";
+import { post } from "./auth/api.js";
 import { fetchProductById, placeBid } from "./product/productApi.js";
 import {
   formatDateTime,
@@ -130,32 +130,44 @@ function setupQuantityController(maxQuantity) {
 }
 
 // ===== 直購商品：加入購物車 =====
+
 async function handleAddToCart(product, button) {
   if (button.dataset.cartBusy === "true") return;
+
   button.dataset.cartBusy = "true";
   button.disabled = true;
 
   try {
     const input = document.getElementById("input-qty");
     const quantity = Number(input?.value ?? 1);
+
     if (!Number.isInteger(quantity) || quantity < 1) {
       throw new Error("請輸入有效的購買數量");
     }
 
-    const result = addToCart(product, quantity);
-    alert(
-      result.clamped
-        ? `庫存僅剩 ${result.qty} 件，購物車數量已調整`
-        : `已將 ${quantity} 件「${product.name}」加入購物車！`,
-    );
+    // 呼叫後端購物車 API
+    await post("/api/cart/items", {
+      productId: product.id,
+      quantity: quantity
+    });
+
+    alert(`已將 ${quantity} 件「${product.name}」加入購物車！`);
+
   } catch (error) {
+    if (error.status === 401) {
+      alert("請先登入後再加入購物車");
+      window.location.assign("./login.html");
+      return;
+    }
+
     alert("錯誤：" + (error.message || "加入購物車失敗"));
+
   } finally {
     button.dataset.cartBusy = "false";
+
     button.disabled =
       product.type !== "direct" ||
-      product.status === "delisted" ||
-      product.status === "sold" ||
+      product.status !== "selling" ||
       Number(product.quantity) <= 0;
   }
 }

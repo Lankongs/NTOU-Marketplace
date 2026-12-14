@@ -1,8 +1,15 @@
 import { createPreviewOrders } from './orderPreviewStore.js';
-import { buildCreateOrderRequest } from './orderCheckoutRequest.js';
+import {
+    buildCreateOrderRequest,
+    buildEstimateOrderRequest
+} from './orderCheckoutRequest.js';
+
 import { createOrder } from './orderApi.js';
-import { fetchCheckoutPreview } from './orderCheckoutPreviewApi.js';
-import { removePurchasedCartItems } from './cartStore.js';
+
+import {
+    fetchCheckoutPreview,
+    fetchCheckoutEstimate
+} from './orderCheckoutPreviewApi.js';
 
 /**
  * 結帳頁
@@ -143,6 +150,10 @@ let checkoutCompleted = false;
 
 let officialPreview = null;
 let officialPreviewRequestJson = null;
+// 即時試算結果，獨立於正式結帳預覽
+let estimatePreview = null;
+// 用來防止舊的 API 回應覆蓋最新金額
+let estimateRevision = 0;
 
 // 結帳資料版本編號。
 // 每次修改配送資料，就增加版本。
@@ -439,7 +450,7 @@ function renderGroup(group, index) {
                     key: 'meet',
                     label: isDemo
                         ? `校內面交（${money(group.fees.meet)}）`
-                        : '校內面交（運費於後端試算）'
+                        : '校內面交'
                 }]
                 : []
         ),
@@ -457,7 +468,7 @@ function renderGroup(group, index) {
                     key: 'post',
                     label: isDemo
                         ? `郵寄（${money(group.fees.post)}）`
-                        : '郵寄（運費於後端試算）'
+                        : '郵寄'
                 }]
                 : []
         )
@@ -497,10 +508,9 @@ function renderGroup(group, index) {
                                     data-store-brand
                                     ${group.method === method ? 'checked' : ''}>
                                 <span class="form-check-label">
-                                    ${METHODS[method]}
-                                    （${isDemo
-                                        ? money(group.fees[method])
-                                        : '運費於後端試算'}）
+                                   ${METHODS[method]}${isDemo
+                                        ? `（${money(group.fees[method])}）`
+                                        : ''}
                                 </span>
                             </label>
                         `).join('')
@@ -699,6 +709,7 @@ function renderSellers() {
         );
 
         updateSummary();
+        void refreshCheckoutEstimate();
     });
 
 
@@ -774,11 +785,12 @@ function updateSummary() {
         )
         : null;
 
-    // 正式模式只有後端試算成功後才有金額
-    const previewGroups =
-        !isDemo && officialPreview
-            ? officialPreview.groups
-            : null;
+    // 優先顯示正式預覽，否則使用即時試算結果
+    const displayedPreview = !isDemo
+        ? (officialPreview ?? estimatePreview)
+        : null;
+
+    const previewGroups = displayedPreview?.groups ?? null;
 
     summary.innerHTML = sellers.map(
         (group, index) => {
@@ -835,16 +847,16 @@ function updateSummary() {
                 ? '—'
                 : money(subtotal + demoShipping);
 
-    } else if (officialPreview) {
+    } else if (displayedPreview) {
 
         const officialSubtotal =
-            officialPreview.groups.reduce(
+            displayedPreview.groups.reduce(
                 (sum, group) => sum + group.subtotal,
                 0
             );
 
         const officialShipping =
-            officialPreview.groups.reduce(
+            displayedPreview.groups.reduce(
                 (sum, group) => sum + group.shippingFee,
                 0
             );
@@ -856,7 +868,7 @@ function updateSummary() {
             money(officialShipping);
 
         totalElement.textContent =
-            money(officialPreview.totalAmount);
+            money(displayedPreview.totalAmount);
 
     } else {
 
@@ -891,7 +903,7 @@ function updateSummary() {
             }
 
             const previewGroup =
-                officialPreview?.groups?.[index];
+                displayedPreview?.groups?.[index];
 
             // 尚未試算或試算已失效時，
             // 不顯示舊金額。
@@ -908,6 +920,107 @@ function updateSummary() {
         submitting ||
         checkoutCompleted;
 }
+
+
+/**
+ * 即時金額試算。
+ *
+ * 只呼叫 /api/orders/estimate，
+ * 不建立訂單、不修改庫存或購物車。
+ */
+async function refreshCheckoutEstimate() {
+    if (isDemo || checkoutCompleted) {
+        return;
+    }
+
+    // 每次重新試算都增加版本編號
+    const revision = ++estimateRevision;
+
+    // 避免顯示上一種運送方式的舊金額
+    estimatePreview = null;
+    updateSummary();
+
+    // 所有賣家都選好配送方式後才能試算
+    const ready =
+        sellers.length > 0 &&
+        sellers.every(group =>
+            group.method &&
+            group.common.includes(group.method)
+        );
+
+    if (!ready) {
+        return;
+    }
+
+    try {
+        // 只需要商品、數量、配送方式
+        // 不必填完地址、門市或面交時間
+        const request = buildEstimateOrderRequest(
+            sellers.map(group => ({
+                items: group.items,
+                shippingCode: group.method
+            }))
+        );
+
+        const preview = await fetchCheckoutEstimate(
+            request
+        );
+
+        // 如果使用者已經選了其他配送方式，
+        // 舊請求的結果就不能再更新畫面。
+        if (
+            revision !== estimateRevision ||
+            checkoutCompleted ||
+            submitting
+        ) {
+            return;
+        }
+
+        // 確認後端回應對應目前的賣家與運送方式
+        if (
+            preview.groups.length !== sellers.length ||
+            preview.groups.some((group, index) =>
+                String(group.sellerId) !==
+                    String(sellers[index].sellerId) ||
+                group.shippingCode !==
+                    sellers[index].method
+            )
+        ) {
+            throw new Error(
+                '後端試算結果與目前配送方式不一致'
+            );
+        }
+
+        // 保存即時試算結果
+        estimatePreview = preview;
+
+    } catch (error) {
+        if (
+            revision !== estimateRevision ||
+            checkoutCompleted ||
+            submitting
+        ) {
+            return;
+        }
+
+        console.warn('即時試算失敗：', error);
+
+        showNotice(
+            `即時試算失敗：${error.message || '請稍後重試'}`,
+            'warning'
+        );
+
+    } finally {
+        if (
+            revision === estimateRevision &&
+            !checkoutCompleted &&
+            !submitting
+        ) {
+            updateSummary();
+        }
+    }
+}
+
 
 
 // ==========================================
@@ -1152,29 +1265,9 @@ async function submitRealCheckout(drafts) {
     // 後續只是前端暫存資料的整理，
     // 不能再當成「訂單建立失敗」。
 
-    const purchasedItems = drafts.flatMap(group =>
-        group.items.map(item => ({
-            productId: String(item.productId),
-            variant: String(item.variant || 'default'),
-            quantity: Number(item.quantity)
-        }))
-    );
-
+    // MongoDB 購物車已由訂單後端在 Transaction 中同步更新。
+    // 前端不需要再次扣除商品數量。
     let cartWarning = '';
-
-    // 只扣除本次已購買的商品數量
-    try {
-        removePurchasedCartItems(purchasedItems);
-    } catch (error) {
-        console.warn(
-            '訂單已建立，但購物車未能自動更新：',
-            error
-        );
-
-        cartWarning =
-            '訂單已建立成功，但購物車未能自動更新。' +
-            '請勿重新下單，返回購物車檢查剩餘商品。';
-    }
 
     // 已收到成功結果，無論購物車清理是否成功，
     // 都不再保留這次的待提交 UUID。
@@ -1539,3 +1632,4 @@ confirmButton.addEventListener('click', async () => {
 // ==========================================
 
 renderSellers();
+void refreshCheckoutEstimate();

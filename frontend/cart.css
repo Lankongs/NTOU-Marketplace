@@ -173,11 +173,81 @@
     overflow-wrap: anywhere;
 }
 
+
+/* 商品圖片與名稱可以點擊進入詳細頁 */
+.ntou-cart-page .cart-product-link {
+    padding: 0;
+    cursor: pointer;
+}
+
+.ntou-cart-page .cart-product-link:hover {
+    border-color: #0d6efd;
+}
+
+.ntou-cart-page .cart-product-name-link {
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+/* 滑鼠移到商品名稱時才出現連結效果 */
+.ntou-cart-page .cart-product-name-link:hover {
+    color: #0d6efd;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+/* 鍵盤操作時顯示焦點 */
+.ntou-cart-page .cart-product-link:focus-visible,
+.ntou-cart-page .cart-product-name-link:focus-visible {
+    outline: 2px solid #0d6efd;
+    outline-offset: 3px;
+}
+
+
 .ntou-cart-page .cart-item-meta {
     margin-bottom: 9px;
     color: #6c757d;
     font-size: 0.85rem;
 }
+
+
+/* 商品支援的配送方式 */
+.ntou-cart-page .cart-item-shipping {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0;
+    margin-bottom: 10px;
+    font-size: 0.85rem;
+    color: #6c757d;
+}
+
+.ntou-cart-page .cart-shipping-label {
+    margin-right: 4px;
+    color: #6c757d;
+}
+
+.ntou-cart-page .cart-shipping-method {
+    color: #6c757d;
+    font-size: inherit;
+    white-space: nowrap;
+}
+
+/* 不同配送方式之間使用頓號分隔 */
+.ntou-cart-page .cart-shipping-method:not(:last-child)::after {
+    content: "、";
+}
+
+.ntou-cart-page .cart-shipping-empty {
+    color: #dc3545;
+    font-size: 0.85rem;
+}
+
 
 .ntou-cart-page .cart-item-price {
     color: #0d6efd;
@@ -385,5 +455,26 @@
         flex-direction: row;
         justify-content: space-between;
         align-items: center;
+    }
+}
+
+
+/* 同賣家已選商品的共同配送方式 */
+.ntou-cart-page .cart-shared-shipping {
+    padding: 12px 24px;
+    border-bottom: 1px solid #e9ecef;
+    color: #6c757d;
+    font-size: 0.85rem;
+    line-height: 1.6;
+}
+
+/* 沒有共同配送方式時的提醒 */
+.ntou-cart-page .cart-shared-shipping.is-warning {
+    color: #b02a37;
+}
+
+@media (max-width: 768px) {
+    .ntou-cart-page .cart-shared-shipping {
+        padding: 10px 16px;
     }
 }
