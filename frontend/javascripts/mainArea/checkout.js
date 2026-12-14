@@ -20,7 +20,7 @@ import {
  * 安全設定：
  * 未確認獨立測試環境前，不允許真正送出訂單。
  */
-const ENABLE_REAL_CHECKOUT = false;
+const ENABLE_REAL_CHECKOUT = true;
 
 // 同一次結帳的識別碼與請求內容
 const CHECKOUT_ATTEMPT_KEY = 'ntou_checkout_attempt_v1';
