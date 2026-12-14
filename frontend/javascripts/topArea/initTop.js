@@ -145,22 +145,30 @@ function bindNavEvents() {
     });
   }
 
-  // 搜尋表單：包含送出按鈕與 Enter 事件（公開）
+  // 共用搜尋欄：把使用者輸入帶到首頁，首頁會用 keyword 呼叫後端。
+  const searchInput = document.getElementById("cart-search");
   const searchButton = document.getElementById("cart-search-button");
-  if (searchButton) {
-    searchButton.addEventListener("click", () => {
-      window.location.assign("./index.html");
-    });
+  if (searchInput) {
+    searchInput.value = new URLSearchParams(window.location.search).get("keyword") || "";
   }
 
-  const searchPlacehold = document.getElementById("cart-search");
-  if (searchPlacehold) {
-    searchPlacehold.addEventListener("keydown", (event) => {
-      if (event.key === 'Enter') {
-        window.location.assign("./index.html");
-      }
-    });
+  function submitSearch() {
+    const keyword = searchInput?.value.trim() || "";
+    // 新搜尋從全站開始，不沿用上一個分類；之後可再切換側邊欄縮小範圍。
+    sessionStorage.setItem(CURRENT_CATEGORY, "推薦");
+    const params = new URLSearchParams();
+    if (keyword) params.set("keyword", keyword);
+    const query = params.toString();
+    window.location.assign(`./index.html${query ? `?${query}` : ""}`);
   }
+
+  searchButton?.addEventListener("click", submitSearch);
+  searchInput?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      submitSearch();
+    }
+  });
 
   // 頂層「會員按鈕」：若已登入跳轉至 selfPage.html，非登入跳轉至 login.html
   const userButton = document.getElementById("user-button");
