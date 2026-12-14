@@ -5,6 +5,7 @@ import {
 } from './orderCheckoutRequest.js';
 
 import { createOrder } from './orderApi.js';
+import { api } from '../auth/api.js';
 
 import {
     fetchCheckoutPreview,
@@ -1649,5 +1650,87 @@ confirmButton.addEventListener('click', async () => {
 // 17. 初始化畫面
 // ==========================================
 
-renderSellers();
-void refreshCheckoutEstimate();
+
+async function initializeCheckout() {
+
+    // 示範模式維持原本流程
+    if (isDemo || sellers.length === 0) {
+        renderSellers();
+        void refreshCheckoutEstimate();
+        return;
+    }
+
+    sellerContainer.innerHTML =
+        '<div class="alert alert-info">正在確認各賣家的運費設定...</div>';
+
+    try {
+        // 每位賣家分別取得自己的運費
+        const feeMaps = await Promise.all(
+            sellers.map(group =>
+                api(
+                    `/api/shipping-settings/sellers/${encodeURIComponent(group.sellerId)}`,
+                    { cache: 'no-store' }
+                )
+            )
+        );
+
+        sellers.forEach((group, index) => {
+            const fees = feeMaps[index];
+
+            if (
+                !fees ||
+                typeof fees !== 'object' ||
+                Array.isArray(fees)
+            ) {
+                throw new Error('後端運費資料格式不正確');
+            }
+
+            group.fees = fees;
+
+            // 保留商品支援，而且賣家確實設定運費的方法
+            group.common = group.common.filter(method =>
+                Number.isSafeInteger(fees[method]) &&
+                fees[method] >= 0
+            );
+
+            // 原本預選的方式若不可用，重新選擇
+            if (!group.common.includes(group.method)) {
+                group.category = group.common.includes('meet')
+                    ? 'meet'
+                    : group.common.some(method =>
+                        method === 'seven' || method === 'family'
+                    )
+                        ? 'store'
+                        : group.common.includes('post')
+                            ? 'post'
+                            : '';
+
+                group.method =
+                    group.category === 'store'
+                        ? ''
+                        : group.category;
+            }
+        });
+
+    } catch (error) {
+
+        // API 查詢失敗時，禁止繼續結帳
+        // 避免使用不確定的運費
+        sellers.forEach(group => {
+            group.common = [];
+            group.category = '';
+            group.method = '';
+        });
+
+        showNotice(
+            `無法確認賣家運費設定：${error.message || '請重新整理頁面'}`,
+            'danger'
+        );
+    }
+
+    renderSellers();
+    void refreshCheckoutEstimate();
+}
+
+void initializeCheckout();
+
