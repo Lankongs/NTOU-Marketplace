@@ -610,7 +610,10 @@ function itemNode(data) {
   const minus = el('button', '', '−');
 
   minus.type = 'button';
-  minus.disabled = cartBusy || !data.active;
+  minus.disabled =
+    cartBusy ||
+    !data.active ||
+    data.item.qty <= 1;
 
   minus.setAttribute(
     'aria-label',

@@ -155,6 +155,8 @@ let officialPreviewRequestJson = null;
 let estimatePreview = null;
 // 用來防止舊的 API 回應覆蓋最新金額
 let estimateRevision = 0;
+// 即時試算狀態：idle、loading、success、error
+let estimateStatus = 'idle';
 
 // 結帳資料版本編號。
 // 每次修改配送資料，就增加版本。
@@ -565,7 +567,7 @@ function renderGroup(group, index) {
                 <div class="d-flex justify-content-between my-3">
                     <span>商品小計</span>
                     <strong data-seller-subtotal>
-                        ${isDemo ? money(subtotal) : '待後端試算'}
+                        ${isDemo ? money(subtotal) : '—'}
                     </strong>
                 </div>
 
@@ -611,13 +613,6 @@ function renderGroup(group, index) {
                     付款方式
                 </h3>
                 <p>${payment}</p>
-
-                <button
-                    type="button"
-                    class="btn btn-outline-secondary btn-sm"
-                    disabled>
-                    聯絡賣家（聊天室開發中）
-                </button>
             </div>
         </article>
     `;
@@ -810,6 +805,13 @@ function updateSummary() {
 
     const previewGroups = displayedPreview?.groups ?? null;
 
+    // 根據即時試算狀態顯示適當的提示
+    const estimateHint = !ready
+        ? '請先選擇配送方式'
+        : estimateStatus === 'error'
+            ? '試算失敗，請重新整理'
+            : '試算中…';
+
     summary.innerHTML = sellers.map(
         (group, index) => {
 
@@ -825,7 +827,7 @@ function updateSummary() {
                         ? `${METHODS[group.method]} ${
                             money(previewGroups[index].shippingFee)
                         }`
-                        : `${METHODS[group.method]} 待後端試算`;
+                        : `${METHODS[group.method]} ${estimateHint}`;
 
             return `
                 <div class="d-flex justify-content-between gap-2 mb-2 checkout-summary-line">
@@ -888,17 +890,15 @@ function updateSummary() {
         totalElement.textContent =
             money(displayedPreview.totalAmount);
 
+    
     } else {
+        subtotalElement.textContent =  estimateHint;
 
-        subtotalElement.textContent =
-            '待後端試算';
+        shippingElement.textContent = estimateHint;
 
-        shippingElement.textContent =
-            '待後端試算';
-
-        totalElement.textContent =
-            '待後端試算';
+        totalElement.textContent = estimateHint;
     }
+
 
 
     // 正式模式：同步更新各賣家卡片的小計
@@ -928,7 +928,7 @@ function updateSummary() {
             subtotalElement.textContent =
                 previewGroup
                     ? money(previewGroup.subtotal)
-                    : '待後端試算';
+                    : estimateHint;
         });
     }
 
@@ -953,10 +953,13 @@ async function refreshCheckoutEstimate() {
 
     // 每次重新試算都增加版本編號
     const revision = ++estimateRevision;
+    // 重試時清除上一次即時試算的錯誤提示
+    if (notice.textContent.startsWith('即時試算失敗：')) {
+        showNotice(''); 
+    }
 
     // 避免顯示上一種運送方式的舊金額
     estimatePreview = null;
-    updateSummary();
 
     // 所有賣家都選好配送方式後才能試算
     const ready =
@@ -967,11 +970,17 @@ async function refreshCheckoutEstimate() {
             group.common.includes(group.method)
         );
 
+    
+    // 根據是否選好配送方式，設定目前狀態
+    estimateStatus = ready ? 'loading' : 'idle';
+    updateSummary();
+
     if (!ready) {
         return;
     }
 
     try {
+
         // 只需要商品、數量、配送方式
         // 不必填完地址、門市或面交時間
         const request = buildEstimateOrderRequest(
@@ -1012,6 +1021,7 @@ async function refreshCheckoutEstimate() {
 
         // 保存即時試算結果
         estimatePreview = preview;
+        estimateStatus = 'success';
 
     } catch (error) {
         if (
@@ -1022,6 +1032,7 @@ async function refreshCheckoutEstimate() {
             return;
         }
 
+        estimateStatus = 'error';
         console.warn('即時試算失敗：', error);
 
         showNotice(
