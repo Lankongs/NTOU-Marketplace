@@ -1,3 +1,4 @@
+import { setupTrackButtons } from "./product/productTracking.js";
 import { post } from "./auth/api.js";
 import { fetchProductById, placeBid } from "./product/productApi.js";
 import {
@@ -169,29 +170,6 @@ async function handleAddToCart(product, button) {
       product.status !== "selling" ||
       Number(product.quantity) <= 0;
   }
-}
-
-
-// 暫無後端功能：追蹤商品按鈕切換
-function setupTrackButtons() {
-  const trackButtons = document.querySelectorAll(".btn-track");
-  trackButtons.forEach((btn) => {
-    btn.onclick = () => {
-      const icon = btn.querySelector("i");
-      const text = btn.querySelector(".track-text");
-      const isTracked = icon.classList.contains("bi-heart-fill");
-
-      if (isTracked) {
-        icon.className = "bi bi-heart me-1";
-        text.textContent = "追蹤商品";
-        btn.classList.remove("border-danger", "text-danger");
-      } else {
-        icon.className = "bi bi-heart-fill text-danger me-1";
-        text.textContent = "已追蹤商品";
-        btn.classList.add("border-danger", "text-danger");
-      }
-    };
-  });
 }
 
 // 渲染商品基本資訊（名稱、照片、分類標籤、運送方式、描述）
@@ -495,7 +473,7 @@ function renderProductDetails(product) {
     renderAuctionSection(product);
   }
 
-  setupTrackButtons();
+  void setupTrackButtons(product.id);
 }
 
 async function init() {

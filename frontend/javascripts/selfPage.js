@@ -1,3 +1,4 @@
+import { loadTrackingList } from "./mainArea/trackingList.js";
 import { initSelfProducts, setProductFilter } from "./mainArea/selfProducts.js";
 import { initShippingSettings } from "./mainArea/shippingSettings.js";
 
@@ -7,10 +8,12 @@ const SECTION_IDS = [
   "self-shipping-section",
   "self-purchase-section",
   "self-sales-section",
+  "self-tracking-section",
 ];
 const ACTION_LINK_IDS = [
   "self-purchase-link",
   "self-sales-link",
+  "self-tracking-link",
   "self-shipping-link",
 ];
 
@@ -47,6 +50,17 @@ function bindSidebarNavigation() {
     });
   });
 
+  const tracking = document.getElementById("self-tracking-link");
+  tracking.addEventListener("click", () => {
+    switchSection("self-tracking-section", tracking);
+    void loadTrackingList();
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted && !document.getElementById("self-tracking-section").hidden) {
+      void loadTrackingList();
+    }
+  });
+
   const purchaseLink = document.getElementById("self-purchase-link");
   purchaseLink?.addEventListener("click", () => {
     switchSection("self-purchase-section", purchaseLink);
@@ -70,7 +84,9 @@ function initSelfPage() {
 
   // 下單後可透過 ?view=purchase 或 ?view=sales 自動開啟對應訂單頁籤。
   const requestedView = new URLSearchParams(window.location.search).get("view");
-  if (requestedView === "purchase") {
+  if (requestedView === "tracking") {
+    document.getElementById("self-tracking-link").click();
+  } else if (requestedView === "purchase") {
     document.getElementById("self-purchase-link")?.click();
   } else if (requestedView === "sales") {
     document.getElementById("self-sales-link")?.click();

@@ -85,6 +85,11 @@
                 <i class="bi bi-hammer me-2"></i>競標商品
               </button>
               <hr class="mx-3 my-2" />
+              <button type="button" id="self-tracking-link" aria-controls="self-tracking-section"
+                class="list-group-item list-group-item-action border-0 rounded-2 mx-2 mb-1 text-start"
+                style="width: calc(100% - 1rem);">
+                <i class="bi bi-heart me-2"></i>我的追蹤清單
+              </button>
               <!-- 買家訂單：右側三個橫向頁籤，原商品篩選邏輯不變 -->
               <button type="button" id="self-purchase-link"
                 class="list-group-item list-group-item-action border-0 rounded-2 mx-2 mb-1 text-start"
@@ -110,6 +115,15 @@
 
         <!-- 右側主要內容區：商品卡片展示與操作 -->
         <div class="col-12 col-md-9 col-lg-10">
+          <section id="self-tracking-section" hidden aria-labelledby="tracking-title">
+            <div class="card shadow-sm border-0 bg-white p-3 p-md-4">
+              <div class="d-flex align-items-center justify-content-between mb-3">
+                <h2 class="h4 fw-bold mb-0" id="tracking-title">我的追蹤清單</h2>
+                <span class="small text-muted">最近追蹤優先</span>
+              </div>
+              <div id="tracking-list" aria-live="polite"></div>
+            </div>
+          </section>
           <section id="self-products-section">
           <div class="card shadow-sm border-0 bg-white p-4">
             <!-- 頂部標題與快速操作 -->
