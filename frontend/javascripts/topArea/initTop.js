@@ -1,5 +1,6 @@
 import { api, post } from '../auth/api.js';
 import { initNotificationMenu } from '../notification/notificationMenu.js';
+import { buildFilterNavigationUrl } from '../product/browseFilters.mjs';
 
 const CURRENT_CATEGORY = "last_page";
 const NAV_HTML = `
@@ -182,38 +183,26 @@ function bindNavEvents() {
     }
   });
 
-  // 篩選條件寫入 URL，讓首頁沿用現有 API 發出組合查詢。
-  const filterKeys = ["type", "status", "sort"];
+  // 只調整被選中的篩選項目，保留其他條件與搜尋關鍵字。
   document.querySelectorAll("[data-filter-key]").forEach((button) => {
     button.addEventListener("click", () => {
-      const key = button.dataset.filterKey;
-      const value = button.dataset.filterValue;
-      if (!filterKeys.includes(key)) return;
-
-      const current = new URLSearchParams(window.location.search);
-      const params = new URLSearchParams();
       const keyword = searchInput?.value.trim() || "";
-      if (keyword) params.set("keyword", keyword);
-
-      for (const filterKey of filterKeys) {
-        const filterValue = current.get(filterKey);
-        if (filterValue) params.set(filterKey, filterValue);
-      }
-
-      if (value) params.set(key, value);
-      else params.delete(key);
-
-      window.location.assign(`./index.html?${params.toString()}`);
+      const url = buildFilterNavigationUrl(window.location.search, {
+        key: button.dataset.filterKey,
+        value: button.dataset.filterValue,
+        keyword,
+      });
+      window.location.assign(url);
     });
   });
 
-  // 清除商品類型、狀態及價格排序，但保留目前的搜尋關鍵字。
+  // 清除類型、狀態和排序，保留搜尋關鍵字（與既有行為一致）。
   document.getElementById("clear-product-filters")?.addEventListener("click", () => {
     const keyword = searchInput?.value.trim() || "";
-    const params = new URLSearchParams();
-    if (keyword) params.set("keyword", keyword);
-    const query = params.toString();
-    window.location.assign(`./index.html${query ? `?${query}` : ""}`);
+    window.location.assign(buildFilterNavigationUrl(window.location.search, {
+      clear: true,
+      keyword,
+    }));
   });
 
   // 頂層「會員按鈕」：若已登入跳轉至 selfPage.html，非登入跳轉至 login.html

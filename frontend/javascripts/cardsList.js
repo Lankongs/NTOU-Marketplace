@@ -1,4 +1,5 @@
 import { fetchProducts } from "./product/productApi.js";
+import { buildProductFilters, getActiveFilterLabels } from "./product/browseFilters.mjs";
 import {
   escapeHTML,
   formatDateTime,
@@ -99,11 +100,26 @@ function renderCardToDOM(productData) {
  */
 async function renderCardsByCategory() {
   const categoryName = sessionStorage.getItem(CURRENT_CATEGORY) || DEFAULT_CATEGORY;
-  const params = new URLSearchParams(window.location.search);
-  const keyword = params.get("keyword")?.trim() || "";
-  const type = params.get("type") || undefined;
-  const status = params.get("status") || undefined;
-  const sort = params.get("sort") || undefined;
+  const filters = buildProductFilters(window.location.search, categoryName);
+  const keyword = filters.keyword || "";
+  const activeFiltersEl = document.getElementById("active-product-filters");
+  if (activeFiltersEl) {
+    const labels = getActiveFilterLabels(filters);
+    activeFiltersEl.replaceChildren();
+    activeFiltersEl.hidden = labels.length === 0;
+    if (labels.length > 0) {
+      const labelEl = document.createElement("span");
+      labelEl.className = "text-muted small me-1";
+      labelEl.textContent = "目前條件：";
+      activeFiltersEl.appendChild(labelEl);
+      for (const label of labels) {
+        const chip = document.createElement("span");
+        chip.className = "badge rounded-pill bg-light text-dark border";
+        chip.textContent = label;
+        activeFiltersEl.appendChild(chip);
+      }
+    }
+  }
   const titleEl = document.getElementById("category-title");
   if (titleEl) {
     titleEl.textContent = keyword
@@ -118,8 +134,6 @@ async function renderCardsByCategory() {
   renderStatusMessage(cardsArea, "商品載入中…");
 
   try {
-    const filters = { keyword: keyword || undefined, type, status, sort };
-    if (categoryName !== DEFAULT_CATEGORY) filters.tag = categoryName;
     const products = await fetchProducts(filters);
     if (currentVersion !== requestVersion) return;
 
