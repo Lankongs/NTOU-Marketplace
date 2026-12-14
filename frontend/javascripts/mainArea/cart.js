@@ -530,17 +530,17 @@ function itemNode(data) {
   }
 
   main.append(nameTitle);
-
-  main.append(
-    el(
-      'div',
-      'cart-item-meta',
-      data.item.variant !== 'default'
-        ? '規格：' + data.item.variant
-        : '預設規格'
-    )
-  );
-
+  // 只有商品真的有規格時才顯示
+  const variant = String(data.item.variant ?? '').trim();
+  if (
+    variant &&
+    variant.toLowerCase() !== 'default' &&
+    variant !== '預設規格'
+  ) {
+    main.append(
+      el('div', 'cart-item-meta', `規格：${variant}`)
+    );
+  }
 
   // ------------------------------
   // 商品支援的運送方式
