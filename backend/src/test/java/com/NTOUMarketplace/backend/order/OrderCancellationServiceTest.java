@@ -419,11 +419,35 @@ public class OrderCancellationServiceTest {
         assertEquals(true,
                 fields.getBoolean("inventoryRestored"));
 
-        verify(mongoTemplate, times(1)).updateFirst(
-                any(Query.class),
-                any(Update.class),
+        var productQueryCaptor =
+                org.mockito.ArgumentCaptor.forClass(Query.class);
+        var productUpdateCaptor =
+                org.mockito.ArgumentCaptor.forClass(Update.class);
+
+        verify(mongoTemplate, times(2)).updateFirst(
+                productQueryCaptor.capture(),
+                productUpdateCaptor.capture(),
                 eq(Product.class)
         );
+
+        var firstInc = (org.bson.Document)
+                productUpdateCaptor.getAllValues()
+                        .get(0)
+                        .getUpdateObject()
+                        .get("$inc");
+        assertNotNull(firstInc);
+        assertEquals(2, firstInc.get("quantity"));
+
+        var secondQuery = productQueryCaptor.getAllValues().get(1).getQueryObject();
+        assertEquals("sold", secondQuery.getString("status"));
+
+        var secondSet = (org.bson.Document)
+                productUpdateCaptor.getAllValues()
+                        .get(1)
+                        .getUpdateObject()
+                        .get("$set");
+        assertNotNull(secondSet);
+        assertEquals("selling", secondSet.getString("status"));
     }
 
     // 測試 9：賣家拒絕取消，交易繼續且庫存不變

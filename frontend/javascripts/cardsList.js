@@ -46,7 +46,11 @@ function renderCardToDOM(productData) {
       ? `<span class="badge bg-success">直購</span>`
       : `<span class="badge bg-danger">競標</span>`;
 
-  const isSold = productData.status === "sold";
+  const isSold =
+    productData.status === "sold" ||
+    (productData.type === "direct" &&
+      productData.quantity != null &&
+      Number(productData.quantity) <= 0);
   const statusBadge = isSold ? `<span class="badge bg-dark ms-1">已售出</span>` : "";
 
   // 相容舊資料：若商品仍帶有「推薦」標籤則不重複顯示於卡片上

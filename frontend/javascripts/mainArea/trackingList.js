@@ -33,7 +33,10 @@ function renderItem({ productId, product, createdAt }) {
     const auction = product.type === "auction";
     const price = auction ? product.currentPrice ?? product.startPrice : product.price;
     const ended = auction && Date.parse(product.endTime) <= Date.now();
-    const status = product.status === "sold" ? "已售出" : ended ? "已結標" : auction ? "目前出價" : "直購";
+    const soldOut =
+      product.status === "sold" ||
+      (!auction && product.quantity != null && Number(product.quantity) <= 0);
+    const status = soldOut ? "已售出" : ended ? "已結標" : auction ? "目前出價" : "直購";
     info.append(element("div", "fw-semibold", status + (price == null ? "" : " · NT$" + price.toLocaleString("zh-TW"))));
   }
   info.append(element("div", "small text-muted mt-1", "追蹤於 " + formatDateTime(createdAt)));

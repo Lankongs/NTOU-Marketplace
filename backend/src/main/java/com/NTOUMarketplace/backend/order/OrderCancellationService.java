@@ -339,6 +339,25 @@ public class OrderCancellationService {
                             HttpStatus.CONFLICT,
                             "庫存恢復失敗，取消操作將回滾");
                 }
+
+                // 若商品原本因售完而為 sold，恢復庫存後自動轉回 selling（不影響賣家手動下架的 delisted）
+                Query relistIfSoldQuery = Query.query(
+                        Criteria.where("_id")
+                                .is(item.getProductId())
+                                .and("sellerId")
+                                .is(order.getSellerId())
+                                .and("type")
+                                .is("direct")
+                                .and("status")
+                                .is("sold")
+                                .and("quantity")
+                                .gt(0)
+                );
+                mongoTemplate.updateFirst(
+                        relistIfSoldQuery,
+                        new Update().set("status", "selling"),
+                        Product.class
+                );
             }
         }
 

@@ -77,6 +77,26 @@ public class OrderInventoryService {
                     "商品已售出、下架或庫存不足，請重新整理");
         }
 
+        // 若扣減後庫存歸零，於同一交易內原子將直購商品狀態轉為 sold
+        if (updatedProduct.getQuantity() != null && updatedProduct.getQuantity() <= 0) {
+            Query markSoldQuery = new Query(
+                    Criteria.where("id").is(productId)
+                            .and("type").is("direct")
+                            .and("status").is("selling")
+                            .and("quantity").lte(0)
+            );
+            Update markSoldUpdate = new Update().set("status", "sold");
+            Product soldProduct = mongoTemplate.findAndModify(
+                    markSoldQuery,
+                    markSoldUpdate,
+                    options,
+                    Product.class
+            );
+            if (soldProduct != null) {
+                return soldProduct;
+            }
+        }
+
         return updatedProduct;
     }
 }
