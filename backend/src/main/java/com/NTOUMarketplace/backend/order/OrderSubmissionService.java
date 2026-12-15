@@ -2,6 +2,7 @@
 package com.NTOUMarketplace.backend.order;
 
 import java.util.UUID;
+import java.util.Optional;
 
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
@@ -76,4 +77,31 @@ public class OrderSubmissionService {
                     "此筆結帳請求已經提交，請勿重複下單");
         }
     }
+
+
+    // 根據買家 ID 與結帳 UUID 查詢提交紀錄
+    // 僅供查詢，不會建立訂單或修改庫存
+    public Optional<OrderSubmission> findByBuyerAndRequestKey(
+            Long buyerId,
+            String requestKey) {
+
+        if (buyerId == null || buyerId <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "請先登入"
+            );
+        }
+
+        // 沿用原本 UUID 格式驗證
+        validateRequestKey(requestKey);
+
+        // 使用買家 ID + UUID 查詢，避免讀取別人的紀錄
+        return repository
+                .findById(buyerId + ":" + requestKey)
+                .filter(submission ->
+                        buyerId.equals(submission.getBuyerId())
+                        && requestKey.equals(submission.getRequestKey())
+                );
+    }
+
 }

@@ -121,4 +121,53 @@ public class OrderSubmissionServiceTest {
                 submission.getOrderIds().get(0)
         );
     }
+
+    // 測試 6：買家可以查詢自己已完成的結帳
+    @Test
+    void buyerShouldFindOwnCompletedSubmission() {
+
+        OrderSubmission submission =
+                OrderSubmission.create(1001L, REQUEST_KEY);
+
+        submission.markCompleted(
+                java.util.List.of("order001", "order002")
+        );
+
+        when(repository.findById("1001:" + REQUEST_KEY))
+                .thenReturn(java.util.Optional.of(submission));
+
+        var result = service.findByBuyerAndRequestKey(
+                1001L, REQUEST_KEY
+        );
+
+        assertTrue(result.isPresent());
+        assertEquals("completed", result.get().getStatus());
+        assertEquals(2, result.get().getOrderIds().size());
+
+        verify(repository).findById(
+                "1001:" + REQUEST_KEY
+        );
+    }
+
+    // 測試 7：不能讀取其他買家的結帳紀錄
+    @Test
+    void buyerShouldNotReadOtherBuyersSubmission() {
+
+        OrderSubmission otherBuyersSubmission =
+                OrderSubmission.create(1001L, REQUEST_KEY);
+
+        // 模擬 Repository 意外回傳不屬於買家的資料
+        when(repository.findById("1002:" + REQUEST_KEY))
+                .thenReturn(
+                    java.util.Optional.of(otherBuyersSubmission)
+                );
+
+        var result = service.findByBuyerAndRequestKey(
+                1002L, REQUEST_KEY
+        );
+
+        // 即使 Repository 回傳資料，Service 仍應拒絕
+        assertTrue(result.isEmpty());
+    }
+
 }

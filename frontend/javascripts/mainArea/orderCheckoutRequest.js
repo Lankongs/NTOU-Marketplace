@@ -259,3 +259,194 @@ export function buildEstimateOrderRequest(groups) {
         })
     };
 }
+
+
+/**
+ * 將買家已確認的後端試算價格，
+ * 加入正式下單請求。
+ *
+ * baseRequest：尚未加入確認價格的請求
+ * preview：後端正式預覽 API 的回應
+ *
+ * 注意：
+ * 只產生新的請求物件，不修改原本資料。
+ */
+export function buildConfirmedCreateOrderRequest(
+    baseRequest,
+    preview
+) {
+    if (
+        !Array.isArray(baseRequest?.groups) ||
+        !Array.isArray(preview?.groups) ||
+        baseRequest.groups.length !== preview.groups.length ||
+        baseRequest.groups.length === 0
+    ) {
+        throw new Error(
+            '結帳預覽與訂單群組不一致，請重新試算。'
+        );
+    }
+
+    const groups = baseRequest.groups.map(
+        (group, index) => {
+            const previewGroup = preview.groups[index];
+
+            if (
+                !previewGroup ||
+                group.shippingCode !== previewGroup.shippingCode ||
+                !Array.isArray(group.items) ||
+                !Array.isArray(previewGroup.items) ||
+                group.items.length !== previewGroup.items.length
+            ) {
+                throw new Error(
+                    '結帳預覽與商品資料不一致，請重新試算。'
+                );
+            }
+
+            const shippingFee = previewGroup.shippingFee;
+
+            if (
+                !Number.isSafeInteger(shippingFee) ||
+                shippingFee < 0
+            ) {
+                throw new Error(
+                    '無法確認後端正式運費。'
+                );
+            }
+
+            const seenProductIds = new Set();
+
+            const items = group.items.map((item, itemIndex) => {
+                const previewItem =
+                    previewGroup.items[itemIndex];
+
+                if (
+                    !previewItem ||
+                    String(item.productId) !==
+                        String(previewItem.productId) ||
+                    item.quantity !== previewItem.quantity ||
+                    seenProductIds.has(String(item.productId))
+                ) {
+                    throw new Error(
+                        '預覽商品或數量不一致，請重新試算。'
+                    );
+                }
+
+                seenProductIds.add(String(item.productId));
+
+                const unitPrice = previewItem.unitPrice;
+
+                if (
+                    !Number.isSafeInteger(unitPrice) ||
+                    unitPrice < 0
+                ) {
+                    throw new Error(
+                        '無法確認商品的最新單價。'
+                    );
+                }
+
+                return {
+                    ...item,
+                    confirmedUnitPrice: unitPrice
+                };
+            });
+
+            const subtotal = items.reduce(
+                (sum, item) =>
+                    sum + item.confirmedUnitPrice * item.quantity,
+                0
+            );
+
+            if (
+                !Number.isSafeInteger(subtotal) ||
+                subtotal !== previewGroup.subtotal ||
+                subtotal + shippingFee !== previewGroup.totalAmount
+            ) {
+                throw new Error(
+                    '後端預覽金額計算不一致，請重新試算。'
+                );
+            }
+
+            return {
+                ...group,
+                items,
+                confirmedShippingFee: shippingFee
+            };
+        }
+    );
+
+    const totalAmount = groups.reduce(
+        (sum, group) =>
+            sum + group.items.reduce(
+                (itemTotal, item) =>
+                    itemTotal +
+                    item.confirmedUnitPrice * item.quantity,
+                0
+            ) + group.confirmedShippingFee,
+        0
+    );
+
+    if (
+        !Number.isSafeInteger(totalAmount) ||
+        totalAmount !== preview.totalAmount
+    ) {
+        throw new Error(
+            '結帳總金額不一致，請重新試算。'
+        );
+    }
+
+    return { groups };
+}
+
+
+/**
+ * 確認舊 UUID 的原始價格，與後端最新預覽一致。
+ * 價格不同時不能使用原請求直接下單。
+ */
+export function assertConfirmedPricesUnchanged(
+    originalRequest,
+    latestPreview
+) {
+    // 重新使用既有的預覽驗證邏輯
+    const latestRequest = buildConfirmedCreateOrderRequest(
+        originalRequest,
+        latestPreview
+    );
+
+    for (let i = 0; i < originalRequest.groups.length; i++) {
+        const originalGroup = originalRequest.groups[i];
+        const latestGroup = latestRequest.groups[i];
+
+        if (
+            !Number.isSafeInteger(
+                originalGroup.confirmedShippingFee
+            ) ||
+            originalGroup.confirmedShippingFee < 0 ||
+            originalGroup.confirmedShippingFee !==
+                latestGroup.confirmedShippingFee
+        ) {
+            throw new Error(
+                '運費已變動，不能直接重試舊訂單，請重新確認結帳。'
+            );
+        }
+
+        for (let j = 0; j < originalGroup.items.length; j++) {
+            const originalItem = originalGroup.items[j];
+            const latestItem = latestGroup.items[j];
+
+            if (
+                !Number.isSafeInteger(
+                    originalItem.confirmedUnitPrice
+                ) ||
+                originalItem.confirmedUnitPrice < 0 ||
+                originalItem.confirmedUnitPrice !==
+                    latestItem.confirmedUnitPrice
+            ) {
+                throw new Error(
+                    '商品單價已變動，不能直接重試舊訂單。'
+                );
+            }
+        }
+    }
+
+    return true;
+}

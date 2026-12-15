@@ -4,6 +4,10 @@ package com.NTOUMarketplace.backend.order;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -86,23 +90,39 @@ public class OrderShippingInfoValidator {
             }
         }
 
-        // 第四步：依配送方式檢查必填欄位
+        
+        // 第四步：依配送方式檢查必填欄位和格式
         switch (shippingCode) {
 
             case "meet":
                 validateRequiredFields(
                         shippingInfo, MEET_FIELDS);
+
+                validateMeetingTime(
+                        shippingInfo.get("meetingTime"));
                 break;
 
             case "seven":
             case "family":
                 validateRequiredFields(
                         shippingInfo, STORE_FIELDS);
+
+                validatePhone(
+                        shippingInfo.get("phone"));
+
+                validateStoreCode(
+                        shippingInfo.get("storeCode"));
                 break;
 
             case "post":
                 validateRequiredFields(
                         shippingInfo, POST_FIELDS);
+
+                validatePhone(
+                        shippingInfo.get("phone"));
+
+                validatePostalCode(
+                        shippingInfo.get("postalCode"));
                 break;
 
             default:
@@ -111,6 +131,7 @@ public class OrderShippingInfoValidator {
                         "不支援的配送方式"
                 );
         }
+
     }
 
     // 檢查必填欄位是否存在，而且不是空白
@@ -130,4 +151,63 @@ public class OrderShippingInfoValidator {
             }
         }
     }
+
+
+    // 驗證台灣手機號碼格式
+    private void validatePhone(String phone) {
+
+        if (!phone.matches("09\\d{8}")) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "手機號碼格式不正確，請輸入09開頭的10位數字"
+            );
+        }
+    }
+
+    // 驗證郵遞區號格式
+    private void validatePostalCode(String postalCode) {
+
+        if (!postalCode.matches("\\d{3}(\\d{2,3})?")) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "郵遞區號格式不正確，請輸入3、5或6位數字"
+            );
+        }
+    }
+
+    // 驗證超商門市店號
+    private void validateStoreCode(String storeCode) {
+
+        if (!storeCode.matches("\\d+")) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "門市店號格式不正確，請輸入數字"
+            );
+        }
+    }
+
+    // 驗證面交時間格式
+    private void validateMeetingTime(String meetingTime) {
+
+        // 接受前端 datetime-local 的 T，
+        // 也接受 checkout.js 轉換後的空格。
+        String normalized = meetingTime.replace('T', ' ');
+
+        DateTimeFormatter formatter =
+                DateTimeFormatter
+                        .ofPattern("uuuu-MM-dd HH:mm")
+                        .withResolverStyle(ResolverStyle.STRICT);
+
+        try {
+            LocalDateTime.parse(normalized, formatter);
+
+        } catch (DateTimeParseException ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "面交時間格式不正確",
+                    ex
+            );
+        }
+    }
+
 }

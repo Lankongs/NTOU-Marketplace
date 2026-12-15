@@ -123,15 +123,26 @@ public class OrderController {
     // 不建立訂單，不扣除庫存。
     // ==========================================
 
+    
+    // 單件商品的預覽資料
+    public record CheckoutPreviewItem(
+            String productId,
+            int unitPrice,
+            int quantity
+    ) {
+    }
+
     // 單一賣家的試算結果
     public record CheckoutPreviewGroup(
             Long sellerId,
             String shippingCode,
             int shippingFee,
             int subtotal,
-            int totalAmount
+            int totalAmount,
+            List<CheckoutPreviewItem> items
     ) {
     }
+
 
     // 整次結帳的試算結果
     public record CheckoutPreviewResponse(
@@ -181,26 +192,41 @@ public class OrderController {
         return buildPreviewResponse(preparedOrders);
     }
 
-    // ==========================================
-    // 共用試算結果轉換
-    // ==========================================
+    
+    // 將後端最新試算結果轉成 API 回應
     private CheckoutPreviewResponse buildPreviewResponse(
             List<OrderCheckoutPreparationService.PreparedOrder> preparedOrders) {
 
         List<CheckoutPreviewGroup> groups = new ArrayList<>();
         long grandTotal = 0;
 
-        for (OrderCheckoutPreparationService.PreparedOrder
-                prepared : preparedOrders) {
+        for (OrderCheckoutPreparationService.PreparedOrder prepared
+                : preparedOrders) {
 
+            // 整理每件商品的最新單價與數量
+            List<CheckoutPreviewItem> items = new ArrayList<>();
+
+            for (OrderCheckoutPreparationService.PreparedItem item
+                    : prepared.items()) {
+
+                items.add(new CheckoutPreviewItem(
+                        item.productId(),
+                        item.unitPrice(),
+                        item.quantity()
+                ));
+            }
+
+            // 建立單一賣家的預覽結果
             groups.add(new CheckoutPreviewGroup(
                     prepared.sellerId(),
                     prepared.shippingCode(),
                     prepared.shippingFee(),
                     prepared.subtotal(),
-                    prepared.totalAmount()
+                    prepared.totalAmount(),
+                    List.copyOf(items)
             ));
 
+            // 累加所有賣家的總金額
             grandTotal = Math.addExact(
                     grandTotal,
                     prepared.totalAmount()
@@ -212,9 +238,6 @@ public class OrderController {
                 grandTotal
         );
     }
-
-
-
 
     // ==========================================
     // 新增功能：正式建立訂單
