@@ -39,8 +39,11 @@ public class OrderCheckoutPreparationService {
             String productId,
             String name,
             int unitPrice,
-            int quantity
+            int quantity, boolean auction
     ) {
+        public PreparedItem(String productId, String name, int unitPrice, int quantity) {
+            this(productId,name,unitPrice,quantity,false);
+        }
     }
 
     // 單一賣家的訂單金額預覽
@@ -113,13 +116,16 @@ public class OrderCheckoutPreparationService {
                                 "結帳商品資料已變更，請重新整理"));
 
                 // 再次檢查目前讀取到的商品資料
+                boolean auction = AuctionCheckout.won(product,buyerId);
+                Integer price = auction ? product.getCurrentPrice() : product.getPrice();
                 if (product.getSellerId() == null
-                        || product.getPrice() == null
+                        || (auction && (item.quantity()!=1 || request.groups().size()!=1 || group.items().size()!=1))
+                        || (!auction && (product.getPrice() == null
                         || product.getPrice() < 0
                         || product.getQuantity() == null
                         || product.getQuantity() < item.quantity()
                         || !"direct".equals(product.getType())
-                        || !"selling".equals(product.getStatus())
+                        || !"selling".equals(product.getStatus())))
                         || !OrderShippingMethods.supports(
                                 product.getShipping(),
                                 group.shippingCode())) {
@@ -151,7 +157,7 @@ public class OrderCheckoutPreparationService {
                 // 計算單項商品金額並累加
                 try {
                     int itemTotal = Math.multiplyExact(
-                            product.getPrice(),
+                            price,
                             item.quantity()
                     );
 
@@ -171,8 +177,8 @@ public class OrderCheckoutPreparationService {
                 preparedItems.add(new PreparedItem(
                         item.productId(),
                         product.getName(),
-                        product.getPrice(),
-                        item.quantity()
+                        price,
+                        item.quantity(), auction
                 ));
             }
 

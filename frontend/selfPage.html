@@ -25,6 +25,8 @@
     <!-- 通知跳轉訂單定位功能 -->
     <script type="module" src="./javascripts/mainArea/orderDeepLink.js"></script>
     <link rel="stylesheet" href="./purchaseOrders.css" />
+    <link rel="stylesheet" href="review.css" />
+    <script type="module" src="./javascripts/review/reviews.js"></script>
   </head>
   <body class="bg-light">
     <!--頂層欄位（由 initTop.js 動態渲染）-->
@@ -103,6 +105,11 @@
                 <i class="bi bi-box-seam me-2"></i>我的銷售訂單
               </button>
               <hr class="mx-3 my-2" />
+              <button type="button" id="self-review-link"
+                class="list-group-item list-group-item-action border-0 rounded-2 mx-2 mb-1 text-start"
+                style="width: calc(100% - 1rem);">
+                <i class="bi bi-star me-2"></i>我的評價
+              </button>
               <!-- 運費設定：不使用 data-filter，避免影響原商品篩選 -->
               <button type="button" id="self-shipping-link"
                 class="list-group-item list-group-item-action border-0 rounded-2 mx-2 mb-1 text-start"
@@ -185,6 +192,12 @@
           </section>
 
           <!-- 新增：賣家統一運費設定（目前僅存於本瀏覽器 sessionStorage） -->
+          <section id="self-review-section" hidden>
+            <div class="card shadow-sm border-0 bg-white p-4">
+              <h3 class="fw-bold mb-3">我的評價</h3>
+              <div id="my-reviews" aria-live="polite"></div>
+            </div>
+          </section>
           <section id="self-shipping-section" hidden>
             <div class="card shadow-sm border-0 bg-white p-4">
               <h3 class="fw-bold mb-2">運費設定</h3>

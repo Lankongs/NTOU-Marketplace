@@ -8,6 +8,9 @@ public class OrderItem {
 
     // 下單當時的商品規格
     private String variant;
+    private boolean auction;
+    public boolean isAuction() { return auction; }
+    void markAuction() { auction = true; }
 
     // 下單當時的商品名稱與圖片
     private String name;

@@ -30,7 +30,8 @@ import {
 const ENABLE_REAL_CHECKOUT = true;
 
 // 同一次結帳的識別碼與請求內容
-const CHECKOUT_ATTEMPT_KEY = 'ntou_checkout_attempt_v1';
+const auctionId = new URLSearchParams(window.location.search).get('auction');
+const CHECKOUT_ATTEMPT_KEY = 'ntou_checkout_attempt_v1' + (auctionId ? ':auction:' + auctionId : '');
 // 真實 MongoDB 並發測試完成前保持 false。
 const ENABLE_UUID_ABANDONMENT = true;
 // 自動取消與後端必須同時啟用；安全驗證完成後才一起開啟。
@@ -159,9 +160,7 @@ const demoMode = new URLSearchParams(
     window.location.search
 ).get('demo');
 
-const isDemo =
-    demoMode === '1' ||
-    demoMode === 'multi';
+const isDemo = !auctionId && (demoMode === '1' || demoMode === 'multi');
 
 let checkout = {
     items: [],
@@ -215,6 +214,16 @@ if (isDemo) {
     checkout = demoMode === 'multi'
         ? multiSellerDemo
         : demo;
+} else if (auctionId) {
+    const back = document.querySelector('#checkout-back');
+    if (back) back.textContent = '返回競標商品';
+    try {
+        checkout = await api('/api/orders/auction/' + encodeURIComponent(auctionId));
+    } catch (error) {
+        checkout.error = error.status === 409
+            ? '此商品尚未得標或已下單，請確認購買訂單。'
+            : '無法載入得標資料，請確認登入狀態後重新整理。';
+    }
 } else {
     try {
         const saved = sessionStorage.getItem(
@@ -350,12 +359,12 @@ notice.textContent = invalidCheckoutItemCount > 0
       '為避免漏掉商品，本次無法結帳。' +
       '請返回購物車重新確認。'
     : sellers.length === 0
-        ? '目前沒有待結帳商品，請先回購物車勾選商品後再進入結帳。'
+        ? checkout.error || '目前沒有待結帳商品，請先回購物車勾選商品後再進入結帳。'
         : '';
 
 document.querySelector('#checkout-back')
     ?.addEventListener('click', () => {
-        window.location.assign('cart.html');
+        window.location.assign(auctionId ? 'cardInfo.html?id=' + encodeURIComponent(auctionId) : 'cart.html');
     });
 
 function showNotice(message, type = 'info') {
@@ -638,7 +647,7 @@ function renderGroup(group, index) {
 
                 ${!isDemo ? `
                     <p class="small text-muted">
-                        上方商品單價為購物車參考資訊，
+                        上方單價僅供參考，
                         正式價格以後端試算結果為準。
                     </p>
                 ` : ''}
@@ -733,7 +742,7 @@ function renderSellers() {
         ? sellers.map(renderGroup).join('')
         : `
             <div class="alert alert-warning">
-                沒有可結帳的商品，請返回購物車重新選取。
+                ${auctionId ? '請確認得標狀態或查看購買訂單。' : '沒有可結帳的商品，請返回購物車重新選取。'}
             </div>
         `;
 
@@ -1428,7 +1437,7 @@ async function submitRealCheckout(drafts, confirmedRequest) {
     // 已收到成功結果，無論購物車清理是否成功，
     // 都不再保留這次的待提交 UUID。
     try {
-        sessionStorage.removeItem('checkoutSelection');
+        if (!CHECKOUT_ATTEMPT_KEY.includes(':auction:')) sessionStorage.removeItem('checkoutSelection');
         sessionStorage.removeItem(CHECKOUT_ATTEMPT_KEY);
     } catch (error) {
         console.warn(
@@ -1505,7 +1514,7 @@ async function checkPreviousSubmission() {
             checkoutCompleted = true;
 
             try {
-                sessionStorage.removeItem('checkoutSelection');
+                if (!CHECKOUT_ATTEMPT_KEY.includes(':auction:')) sessionStorage.removeItem('checkoutSelection');
                 sessionStorage.removeItem(CHECKOUT_ATTEMPT_KEY);
             } catch (error) {
                 console.warn('結帳暫存清除失敗：', error);
@@ -1761,7 +1770,7 @@ recheckButton.addEventListener('click', async () => {
         checkoutCompleted = true;
 
         try {
-            sessionStorage.removeItem('checkoutSelection');
+            if (!CHECKOUT_ATTEMPT_KEY.includes(':auction:')) sessionStorage.removeItem('checkoutSelection');
             sessionStorage.removeItem(CHECKOUT_ATTEMPT_KEY);
         } catch (error) {
             console.warn('訂單成功，但暫存清理失敗：', error);

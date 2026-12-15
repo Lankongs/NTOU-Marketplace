@@ -119,7 +119,11 @@ public class OrderCheckoutValidator {
                             "商品不支援選擇的配送方式");
                 }
 
-                // 目前購物車只能購買直購商品
+                if ("auction".equals(product.getType())) {
+                    if (!AuctionCheckout.won(product,buyerId) || item.quantity()!=1
+                            || request.groups().size()!=1 || group.items().size()!=1)
+                        throw new ResponseStatusException(HttpStatus.CONFLICT,"得標商品僅限得標者單獨下單一次");
+                } else {
                 if (!"direct".equals(product.getType())) {
                     throw new ResponseStatusException(
                             HttpStatus.CONFLICT,
@@ -151,6 +155,7 @@ public class OrderCheckoutValidator {
                             "商品庫存不足");
                 }
 
+                }
                 // 取得真正的賣家 ID
                 Long sellerId = product.getSellerId();
 

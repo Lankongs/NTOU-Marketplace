@@ -162,7 +162,7 @@ public class NotificationService {
                 sellerId,
                 NotificationType.BID_PLACED,
                 "商品有新出價",
-                "你的商品「%s」有新的出價，請查看商品詳情。",
+                "你的商品「%s」有新的出價，請直接前往結帳填寫配送資料。",
                 productId,
                 productName
         );
@@ -178,7 +178,7 @@ public class NotificationService {
                 winnerId,
                 NotificationType.AUCTION_WON,
                 "恭喜得標",
-                "你已得標商品「%s」，請查看商品詳情。",
+                "你已得標商品「%s」，請直接前往結帳填寫配送資料。",
                 productId,
                 productName
         );

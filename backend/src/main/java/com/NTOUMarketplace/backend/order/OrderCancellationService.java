@@ -316,6 +316,7 @@ public class OrderCancellationService {
         // 第六步：只有同意取消才恢復商品庫存
         if (approved) {
             for (OrderItem item : items) {
+                if (item.isAuction()) continue; // 結標後取消不會重新開標
                 Query productQuery = Query.query(
                         Criteria.where("_id")
                                 .is(item.getProductId())
