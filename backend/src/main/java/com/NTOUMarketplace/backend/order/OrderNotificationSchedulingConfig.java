@@ -16,7 +16,7 @@ import org.springframework.data.mongodb.core.MongoTemplate;
         prefix = "order.notifications",
         name = "scheduler-enabled",
         havingValue = "true",
-        matchIfMissing = true
+        matchIfMissing = false
 )
 @EnableScheduling
 public class OrderNotificationSchedulingConfig {
