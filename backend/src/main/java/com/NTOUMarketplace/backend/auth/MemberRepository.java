@@ -43,6 +43,10 @@ public class MemberRepository {
         return mongo.exists(Query.query(Criteria.where("_id").is(id).and("role").is("ADMIN")), Role.class);
     }
 
+    public void requireTrading(Long... ids) {
+        com.NTOUMarketplace.backend.moderation.TradingGuard.requireActive(mongo, ids);
+    }
+
     public boolean isSuspended(long id) {
         return mongo.exists(Query.query(Criteria.where("_id").is(id).and("status").is("SUSPENDED")), "member_trading_status");
     }

@@ -2,6 +2,7 @@ package com.NTOUMarketplace.backend.product;
 
 import jakarta.annotation.PostConstruct;
 import java.time.Duration;
+import com.NTOUMarketplace.backend.moderation.TradingGuard;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -34,6 +35,10 @@ public class AuctionService {
     private final NotificationService notificationService;
     private final AuctionStreamService auctionStreamService;
 
+    private static class ExpiredBid extends ResponseStatusException {
+        ExpiredBid() { super(HttpStatus.CONFLICT, "此商品競標已截止，無法繼續出價。"); }
+    }
+
     private record SettlementResult(Product product, boolean settledNow) {}
 
     public AuctionService(
@@ -62,6 +67,9 @@ public class AuctionService {
      * 競標商品出價（每次出價皆須 >= 目前價格 + 每標最低增額）。
      * 使用 MongoDB 原子條件更新防範多人同毫秒搶價覆蓋，成功後通知賣家。
      */
+    // 截止後出價須回覆 409，但已完成的結標仍應提交。
+    @org.springframework.transaction.annotation.Transactional(transactionManager = "mongoTransactionManager",
+            noRollbackFor = ExpiredBid.class)
     public Product placeBid(String productId, Long bidderId, Integer amount) {
         if (bidderId == null || bidderId <= 0) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "請先登入。");
@@ -96,9 +104,10 @@ public class AuctionService {
             if (existing.getEndTime() != null) {
                 settleIfExpired(existing);
             }
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "此商品競標已截止，無法繼續出價。");
+            throw new ExpiredBid();
         }
 
+        TradingGuard.requireActive(mongoTemplate, bidderId, existing.getSellerId());
         if (bidderId.equals(existing.getHighestBidderId())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "你目前已經是最高出價者。");
         }
@@ -134,7 +143,7 @@ public class AuctionService {
         }
 
         notifySellerBidPlaced(updated);
-        broadcastBidSafely(updated);
+        TradingGuard.afterCommit(() -> broadcastBidSafely(updated));
         return updated;
     }
 
@@ -142,6 +151,7 @@ public class AuctionService {
      * 若競標商品已超過結標時間且尚未結算，以原子更新轉為 sold（有得標者）或 delisted（流標）。
      * 僅搶贏原子更新的第一個執行緒會發送得標與結標通知，其餘併發請求只取得最新狀態。
      */
+    @org.springframework.transaction.annotation.Transactional(transactionManager = "mongoTransactionManager")
     public Product settleIfExpired(Product product) {
         return settleIfExpiredInternal(product).product();
     }
@@ -149,10 +159,12 @@ public class AuctionService {
     /**
      * 供排程定期呼叫：批次掃描已到期但尚未結算的競標商品（預設單批最多 100 筆）。
      */
+    @org.springframework.transaction.annotation.Transactional(transactionManager = "mongoTransactionManager")
     public int settleExpiredAuctions() {
         return settleExpiredAuctions(DEFAULT_SETTLEMENT_BATCH_SIZE);
     }
 
+    @org.springframework.transaction.annotation.Transactional(transactionManager = "mongoTransactionManager")
     public int settleExpiredAuctions(int batchSize) {
         int limit = Math.max(1, batchSize);
         Instant now = Instant.now();
@@ -195,6 +207,8 @@ public class AuctionService {
         }
 
         boolean hasWinner = product.getHighestBidderId() != null;
+        if (hasWinner) TradingGuard.requireActive(mongoTemplate, product.getSellerId(), product.getHighestBidderId());
+        else TradingGuard.requireActive(mongoTemplate, product.getSellerId());
         String targetStatus = hasWinner ? "sold" : "delisted";
 
         List<Criteria> conditions = new ArrayList<>();
@@ -207,7 +221,7 @@ public class AuctionService {
         ));
         conditions.add(Criteria.where("endTime").lte(now));
         if (hasWinner) {
-            conditions.add(Criteria.where("highestBidderId").ne(null));
+            conditions.add(Criteria.where("highestBidderId").is(product.getHighestBidderId()));
         } else {
             conditions.add(new Criteria().orOperator(
                 Criteria.where("highestBidderId").exists(false),
@@ -226,8 +240,9 @@ public class AuctionService {
         );
 
         if (settled != null) {
+            if (hasWinner) mongoTemplate.insert(AuctionAward.from(settled, now));
             notifyAuctionSettled(settled);
-            broadcastEndedSafely(settled);
+            TradingGuard.afterCommit(() -> broadcastEndedSafely(settled));
             return new SettlementResult(settled, true);
         }
 

@@ -49,6 +49,10 @@ public class OrderCreationService {
         this.cartOrderSyncService = cartOrderSyncService;
     }
 
+    public void cancelDeniedAttempt(Long buyerId, String requestKey) {
+        submissionService.cancelSubmission(buyerId, requestKey);
+    }
+
     // 此方法必須由 Controller 在 createOrders 的 Transaction 開始之前呼叫。
     // 斷網時 GET 可以查到 pending，不再依賴 Transaction 提交才看得到 UUID。
     public void registerCheckoutAttempt(Long buyerId, String requestKey) {
@@ -64,6 +68,7 @@ public class OrderCreationService {
             String buyerName,
             String requestKey) {
 
+        memberRepository.requireTrading(buyerId);
         // 第一步：建立防止重複提交的紀錄
         OrderSubmission submission =
                 submissionService.reserve(buyerId, requestKey);
@@ -82,6 +87,8 @@ public class OrderCreationService {
 
         // 建立訂單前，確認價格與買家同意的內容一致
         validateConfirmedPrices(request, preparedOrders);
+        memberRepository.requireTrading(preparedOrders.stream()
+                .map(OrderCheckoutPreparationService.PreparedOrder::sellerId).toArray(Long[]::new));
         List<Order> createdOrders = new ArrayList<>();
         List<String> createdOrderIds = new ArrayList<>();
 

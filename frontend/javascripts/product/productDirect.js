@@ -1,3 +1,4 @@
+import { restrictNew } from '../auth/trading.js';
 import { post } from "../auth/api.js";
 
 // 設計購買數量加減按鈕及其數量區塊
@@ -159,6 +160,7 @@ export function renderDirectSection(product) {
     } else {
       addCartBtn.textContent = "加入購物車";
     }
+    if (available) restrictNew(addCartBtn);
     addCartBtn.onclick = () => handleAddToCart(product, addCartBtn);
   }
 }

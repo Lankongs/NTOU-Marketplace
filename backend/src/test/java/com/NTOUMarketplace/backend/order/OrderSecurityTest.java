@@ -49,6 +49,20 @@ public class OrderSecurityTest {
     @MockitoBean
     private OrderDetailService detailService;
 
+    @MockitoBean
+    private OrderCheckoutPreparationService preparationService;
+
+    @Test
+    void suspendedSessionCannotCreateOrderEvenWithCsrf() throws Exception {
+        when(memberRepository.find("buyer01")).thenReturn(Optional.of(
+                new MemberRepository.Member(100L, "buyer01", "買家", "hash", null, null)));
+        when(memberRepository.isSuspended(100L)).thenReturn(true);
+        mockMvc.perform(post("/api/orders").with(user("buyer01").roles("MEMBER")).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).header("X-Request-Key", REQUEST_KEY)
+                .content(validRequestJson())).andExpect(status().isForbidden());
+        verifyNoInteractions(creationService);
+    }
+
     private static final String REQUEST_KEY =
             "550e8400-e29b-41d4-a716-446655440000";
 

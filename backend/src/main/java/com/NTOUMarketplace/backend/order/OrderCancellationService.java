@@ -1,6 +1,7 @@
 
 package com.NTOUMarketplace.backend.order;
 
+import com.NTOUMarketplace.backend.moderation.TradingGuard;
 import java.time.Instant;
 import java.util.List;
 
@@ -313,8 +314,10 @@ public class OrderCancellationService {
                     "取消申請狀態已改變，請重新整理");
         }
 
-        // 第六步：只有同意取消才恢復商品庫存
-        if (approved) {
+        // 得標訂單取消後保留已使用的資格，不回補直購庫存。
+        if (approved && order.getAuctionAwardId() == null) {
+            TradingGuard.touch(mongoTemplate, order.getSellerId());
+            boolean suspended = TradingGuard.suspended(mongoTemplate, order.getSellerId());
             for (OrderItem item : items) {
                 Query productQuery = Query.query(
                         Criteria.where("_id")
@@ -355,7 +358,7 @@ public class OrderCancellationService {
                 );
                 mongoTemplate.updateFirst(
                         relistIfSoldQuery,
-                        new Update().set("status", "selling"),
+                        new Update().set("status", suspended ? "delisted" : "selling"),
                         Product.class
                 );
             }

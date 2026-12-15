@@ -1,3 +1,4 @@
+import { restrictNew } from './auth/trading.js';
 import { createProduct } from "./product/productApi.js";
 import { getCurrentLocalDateTimeString } from "./product/productFormat.js";
 import { uploadProductImage } from "./product/productImageUpload.js";
@@ -157,6 +158,7 @@ function initProductForm(formArea) {
   if (!form) return;
 
   const submitButton = form.querySelector('button[type="submit"]');
+  restrictNew(submitButton);
   let isSubmitting = false;
 
   form.addEventListener("submit", async function (event) {

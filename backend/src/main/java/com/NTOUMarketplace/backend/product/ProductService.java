@@ -9,6 +9,7 @@ import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
+import com.NTOUMarketplace.backend.moderation.TradingGuard;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
@@ -43,6 +44,7 @@ public class ProductService {
         this.imageService = imageService;
     }
 
+    @org.springframework.transaction.annotation.Transactional(transactionManager = "mongoTransactionManager")
     public Product createProduct(
             Long sellerId,
             String type,
@@ -59,6 +61,7 @@ public class ProductService {
             Integer restrictedMinutes) {
 
         requireAuthenticatedSeller(sellerId);
+        TradingGuard.requireActive(mongoTemplate, sellerId);
 
         String normalizedType = normalize(type);
         if (!"direct".equals(normalizedType) && !"auction".equals(normalizedType)) {
@@ -88,6 +91,7 @@ public class ProductService {
         ));
     }
 
+    @org.springframework.transaction.annotation.Transactional(transactionManager = "mongoTransactionManager")
     public Product updateDirectProduct(
             String productId,
             Long sellerId,
@@ -100,6 +104,7 @@ public class ProductService {
             Integer quantity) {
 
         requireAuthenticatedSeller(sellerId);
+        TradingGuard.requireActive(mongoTemplate, sellerId);
 
         String normalizedId = normalize(productId);
         if (normalizedId == null) {
@@ -143,7 +148,7 @@ public class ProductService {
         );
 
         if (beforeUpdate != null) {
-            cleanupReplacedImage(beforeUpdate.getImage(), normalizedImage);
+            TradingGuard.afterCommit(() -> cleanupReplacedImage(beforeUpdate.getImage(), normalizedImage));
             return productRepository.findById(normalizedId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到商品"));
         }
@@ -210,6 +215,7 @@ public class ProductService {
         return queryRepository.search(keyword, type, tag, sort, status);
     }
 
+    @org.springframework.transaction.annotation.Transactional(transactionManager = "mongoTransactionManager")
     public Product changeStatus(
             String productId,
             Long sellerId,
@@ -227,6 +233,15 @@ public class ProductService {
                 .and("sellerId").is(sellerId)
                 .and("status").is(expectedStatus)
         );
+        if (relist) {
+            TradingGuard.requireActive(mongoTemplate, sellerId);
+            query.addCriteria(Criteria.where("auctionClosed").ne(true));
+            query.addCriteria(new Criteria().orOperator(Criteria.where("type").is("direct"),
+                    Criteria.where("type").is("auction").and("endTime").gt(Instant.now())
+                            .and("highestBidderId").is(null)));
+        } else {
+            query.addCriteria(Criteria.where("highestBidderId").is(null));
+        }
         Update update = new Update().set("status", newStatus);
 
         Product updated = mongoTemplate.findAndModify(

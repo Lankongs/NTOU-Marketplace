@@ -15,6 +15,10 @@ public class Order {
 
     @Id
     private String id;
+    private String auctionAwardId;
+
+    public String getAuctionAwardId() { return auctionAwardId; }
+    void linkAward(String awardId) { this.auctionAwardId = awardId; }
 
     // 買家與賣家資訊
     private Long buyerId;
