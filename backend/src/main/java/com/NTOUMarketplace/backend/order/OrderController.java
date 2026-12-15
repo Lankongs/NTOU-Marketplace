@@ -265,6 +265,9 @@ public class OrderController {
         // 使用會員的顯示名稱，而不是登入帳號
         String buyerName = buyer.displayName();
 
+        // 必須在建立訂單交易「之前」先登記 UUID（可被查詢/取消）。
+        orderCreationService.registerCheckoutAttempt(buyer.id(), requestKey);
+
         // 呼叫下單 Service
         return orderCreationService.createOrders(
                 request,

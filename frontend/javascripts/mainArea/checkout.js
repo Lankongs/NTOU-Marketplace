@@ -32,7 +32,11 @@ const ENABLE_REAL_CHECKOUT = true;
 // 同一次結帳的識別碼與請求內容
 const CHECKOUT_ATTEMPT_KEY = 'ntou_checkout_attempt_v1';
 // 真實 MongoDB 並發測試完成前保持 false。
-const ENABLE_UUID_ABANDONMENT = false;
+const ENABLE_UUID_ABANDONMENT = true;
+// 自動取消與後端必須同時啟用；安全驗證完成後才一起開啟。
+const UUID_AUTO_CANCEL_AFTER_MS = 60_000;
+const UUID_RECHECK_INTERVAL_MS = 10_000;
+let automaticRecoveryInFlight = false;
 
 const METHODS = {
     meet: '校內面交',
@@ -142,18 +146,14 @@ const confirmButton = document.querySelector('#checkout-preview-confirm');
 const recheckButton = document.createElement('button');
 
 recheckButton.type = 'button';
-recheckButton.className = 'btn btn-outline-secondary btn-sm mt-2';
-recheckButton.textContent = '查詢上一筆結帳／安全重試';
+// 有未確認的結帳時，在原本「確認訂單」的位置顯示狀態確認。
+// 沿用原本的 UUID 查詢與安全重試流程，不會產生新的 UUID。
+recheckButton.className = 'btn btn-outline-primary w-100 py-2';
+recheckButton.textContent = '重新確認訂單狀態';
 recheckButton.hidden = true;
 
-notice.insertAdjacentElement('afterend', recheckButton);
+submit.insertAdjacentElement('afterend', recheckButton);
 
-const abandonButton = document.createElement('button');
-abandonButton.type = 'button';
-abandonButton.className = 'btn btn-outline-danger btn-sm mt-2 ms-2';
-abandonButton.textContent = '放棄上一筆未完成結帳';
-abandonButton.hidden = true;
-recheckButton.insertAdjacentElement('afterend', abandonButton);
 
 const demoMode = new URLSearchParams(
     window.location.search
@@ -1002,21 +1002,17 @@ function updateSummary() {
     }
 
 
+    const hasPendingAttempt = !isDemo && hasUnconfirmedCheckout();
+    // 同一個位置只顯示一個主要操作，避免誤按新的結帳。
+    submit.hidden = hasPendingAttempt;
+    recheckButton.hidden = !hasPendingAttempt || checkoutCompleted;
+
     submit.disabled =
         !ready ||
         submitting ||
         checkoutCompleted ||
-        hasUnconfirmedCheckout();
+        hasPendingAttempt;
 
-        // 只有存在未確認結帳紀錄時，才顯示重新查詢按鈕
-        recheckButton.hidden =
-            !hasUnconfirmedCheckout() ||
-            checkoutCompleted;
-
-        abandonButton.hidden =
-            !ENABLE_UUID_ABANDONMENT ||
-            !hasUnconfirmedCheckout() ||
-            checkoutCompleted;
 }
 
 
@@ -1314,7 +1310,8 @@ function getOrCreateCheckoutAttempt(requestBody, buyerId) {
         JSON.stringify({
             requestKey,
             requestJson,
-            buyerId
+            buyerId,
+            startedAt: Date.now()
         })
     );
 
@@ -1453,7 +1450,6 @@ async function submitRealCheckout(drafts, confirmedRequest) {
 
 /**
  * 發生結帳錯誤後，查詢先前的提交結果。
- *
  * 回傳 true：已有結帳 UUID，已處理查詢結果。
  * 回傳 false：沒有可查詢的 UUID。
  */
@@ -1534,10 +1530,15 @@ async function checkPreviousSubmission() {
             return true;
         }
 
-        // processing 或無法辨識的狀態
+        if (result?.status === 'pending' && await tryAutomaticAbandonment(saved)) {
+            return true;
+        }
+
+        // pending 是可查詢、可安全放棄的狀態；processing 不可強制宣稱取消。
         showNotice(
-            '這次結帳尚未確認完成。' +
-            '請先查看購買訂單，不要重新建立結帳。',
+            result?.status === 'pending'
+                ? '上一筆結帳尚未完成，系統會自動確認並在安全時解除等待。'
+                : '上一筆結帳仍在處理或結果未確認，請稍後重新查詢。',
             'warning'
         );
 
@@ -1545,6 +1546,8 @@ async function checkPreviousSubmission() {
 
         if (error.status === 404) {
             lastSubmissionNotFound = true;
+            // 原 POST 尚未抵達伺服器時，後端取消 API 會建立永久註銷紀錄。
+            if (await tryAutomaticAbandonment(saved)) return true;
             showNotice(
                 '目前尚未找到這筆結帳紀錄，' +
                 '不代表一定下單失敗。' +
@@ -1565,6 +1568,42 @@ async function checkPreviousSubmission() {
     return true;
 }
 
+
+/**
+ * 超過等待時間後，由系統向後端申請安全註銷。
+ * 回應遺失、409、503、斷網都不清除 UUID；只有後端已確認 cancelled 才解除阻擋。
+ */
+async function tryAutomaticAbandonment(saved) {
+    if (!ENABLE_UUID_ABANDONMENT || automaticRecoveryInFlight || !saved?.requestKey) {
+        return false;
+    }
+    if (!Number.isFinite(saved.startedAt)) {
+        // 舊版本缺少時間戳，從現在重新計時；避免對舊紀錄立即做取消。
+        saved.startedAt = Date.now();
+        sessionStorage.setItem(CHECKOUT_ATTEMPT_KEY, JSON.stringify(saved));
+        return false;
+    }
+    if (Date.now() - saved.startedAt < UUID_AUTO_CANCEL_AFTER_MS) return false;
+
+    automaticRecoveryInFlight = true;
+    try {
+        const result = await abandonCheckoutSubmission(saved.requestKey);
+        if (result?.status !== 'cancelled') return false;
+        const current = JSON.parse(sessionStorage.getItem(CHECKOUT_ATTEMPT_KEY) || 'null');
+        if (current?.requestKey !== saved.requestKey ||
+            String(current?.buyerId) !== String(saved.buyerId)) return false;
+        sessionStorage.removeItem(CHECKOUT_ATTEMPT_KEY);
+        invalidateOfficialPreview();
+        showNotice('上一筆結帳已確認安全終止，可以重新結帳。', 'success');
+        updateSummary();
+        return true;
+    } catch (error) {
+        // 取消與下單競爭時的 409，以及斷網等情況，皆由下一輪再確認。
+        return false;
+    } finally {
+        automaticRecoveryInFlight = false;
+    }
+}
 
 recheckButton.addEventListener('click', async () => {
 
@@ -2308,59 +2347,18 @@ async function initializeCheckout() {
 void initializeCheckout();
 
 
-// UUID 安全註銷：不因 404、網路錯誤或 409 清除本機紀錄。
-abandonButton.addEventListener('click', async () => {
-    if (!ENABLE_UUID_ABANDONMENT || abandonButton.disabled || checkoutCompleted) {
-        return;
-    }
-
-    const raw = sessionStorage.getItem(CHECKOUT_ATTEMPT_KEY);
-    let saved;
-    try {
-        saved = JSON.parse(raw || 'null');
-    } catch {
-        showNotice('舊結帳紀錄無法讀取，不能安全註銷。', 'danger');
-        return;
-    }
-
-    if (!saved?.requestKey || !saved?.buyerId) {
-        showNotice('缺少舊結帳 UUID 或買家身分，不能安全註銷。', 'danger');
-        return;
-    }
-
-    const member = await api('/api/auth/me', { cache: 'no-store' }).catch(() => null);
-    if (String(member?.user?.id ?? '') !== String(saved.buyerId)) {
-        showNotice('請先使用原本的買家帳號登入。', 'danger');
-        return;
-    }
-
-    if (!window.confirm('確定放棄先前未完成的結帳？已建立的訂單不能被此操作取消。')) {
-        return;
-    }
-
-    abandonButton.disabled = true;
-    recheckButton.disabled = true;
-    try {
-        const result = await abandonCheckoutSubmission(saved.requestKey);
-        if (result?.status !== 'cancelled') {
-            throw new Error('後端未確認 UUID 已註銷，暫時保留舊紀錄。');
+// 頁面保持開啟時也會自動核對，不只依賴使用者按「重新查詢」。
+// 需同時開啟後端 checkout.abandonment.enabled，才能執行安全註銷。
+if (ENABLE_UUID_ABANDONMENT) {
+    setInterval(() => {
+        if (!isDemo && !checkoutCompleted && !submitting && hasUnconfirmedCheckout()) {
+            void checkPreviousSubmission();
         }
-        // 只清除同一次 UUID，避免非同步請求覆蓋之後建立的新結帳。
-        const current = JSON.parse(sessionStorage.getItem(CHECKOUT_ATTEMPT_KEY) || 'null');
-        if (current?.requestKey !== saved.requestKey ||
-                String(current?.buyerId) !== String(saved.buyerId)) {
-            throw new Error('目前結帳紀錄已變動，請重新整理頁面確認。');
+    }, UUID_RECHECK_INTERVAL_MS);
+
+    window.addEventListener('online', () => {
+        if (!isDemo && !checkoutCompleted && hasUnconfirmedCheckout()) {
+            void checkPreviousSubmission();
         }
-        sessionStorage.removeItem(CHECKOUT_ATTEMPT_KEY);
-        invalidateOfficialPreview();
-        showNotice('上一筆未完成結帳已安全註銷，請重新確認價格後下單。', 'success');
-    } catch (error) {
-        // 即使取消請求在後端成功，但回應遺失，也不能猜測結果。
-        showNotice('尚未確認舊結帳已取消：' +
-                (error?.message || '請重新查詢狀態'), 'warning');
-    } finally {
-        abandonButton.disabled = false;
-        recheckButton.disabled = false;
-        updateSummary();
-    }
-});
+    });
+}

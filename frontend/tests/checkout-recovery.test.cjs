@@ -49,13 +49,15 @@ function fixture(options = {}) {
     data.set('ntou_checkout_attempt_v1', JSON.stringify({
         requestKey: UUID,
         buyerId: '100',
-        requestJson: JSON.stringify(savedRequest)
+        requestJson: JSON.stringify(savedRequest),
+        startedAt: options.startedAt ?? Date.now()
     }));
 
     let postCount = 0;
     let queryCount = 0;
     let previewCount = 0;
     let confirmCount = 0;
+    let cancelCount = 0;
 
     const navigations = [];
     const notices = [];
@@ -108,6 +110,13 @@ function fixture(options = {}) {
             };
         },
 
+        abandonCheckoutSubmission: async key => {
+            assert.equal(key, UUID);
+            cancelCount++;
+            if (options.cancelError) throw options.cancelError;
+            return options.cancelResult ?? { status: 'cancelled' };
+        },
+        invalidateOfficialPreview: () => {},
         // 這組測試只驗證 UUID 恢復流程。
         // 真正的價格比對由 order-checkout-price.test.cjs 測試。
         assertConfirmedPricesUnchanged: () => true,
@@ -162,6 +171,9 @@ function fixture(options = {}) {
 
         let lastSubmissionNotFound = false;
         let checkoutCompleted = false;
+        const ENABLE_UUID_ABANDONMENT = ${options.autoMode ? 'true' : 'false'};
+        let automaticRecoveryInFlight = false;
+        const UUID_AUTO_CANCEL_AFTER_MS = 60000;
 
         ${recoveryCode}
     `, context);
@@ -171,6 +183,8 @@ function fixture(options = {}) {
         storage: sessionStorage,
         notices,
         navigations,
+        check: () => vm.runInContext('checkPreviousSubmission()', context),
+        get cancelCount() { return cancelCount; },
         get postCount() { return postCount; },
         get queryCount() { return queryCount; },
         get previewCount() { return previewCount; },
@@ -325,4 +339,56 @@ test('後端回報 cancelled：清除舊 UUID，不送出訂單', async () => {
     await app.click();
     assert.equal(app.postCount, 0);
     assert.equal(app.storage.getItem('ntou_checkout_attempt_v1'), null);
+});
+
+// 自動逾時取消：只有後端明確回傳 cancelled 才清除本機 UUID。
+test('自動恢復：逾時 pending 且取消成功才清除 UUID', async () => {
+    const app = fixture({
+        autoMode: true,
+        startedAt: Date.now() - 120_000,
+        queryResult: { status: 'pending', orderIds: [] }
+    });
+    await app.check();
+    assert.equal(app.cancelCount, 1);
+    assert.equal(app.storage.getItem('ntou_checkout_attempt_v1'), null);
+    assert.equal(app.postCount, 0);
+});
+
+test('自動恢復：取消競態 409 必須保留 UUID', async () => {
+    const conflict = new Error('transaction write conflict');
+    conflict.status = 409;
+    const app = fixture({
+        autoMode: true,
+        startedAt: Date.now() - 120_000,
+        queryResult: { status: 'pending', orderIds: [] },
+        cancelError: conflict
+    });
+    await app.check();
+    assert.equal(app.cancelCount, 1);
+    assert.ok(app.storage.getItem('ntou_checkout_attempt_v1'));
+});
+
+test('自動恢復：未達逾時門檻不可取消', async () => {
+    const app = fixture({
+        autoMode: true,
+        startedAt: Date.now(),
+        queryResult: { status: 'pending', orderIds: [] }
+    });
+    await app.check();
+    assert.equal(app.cancelCount, 0);
+    assert.ok(app.storage.getItem('ntou_checkout_attempt_v1'));
+});
+
+test('自動恢復：逾時 404 由取消端點建立墓碑', async () => {
+    const notFound = new Error('not found');
+    notFound.status = 404;
+    const app = fixture({
+        autoMode: true,
+        startedAt: Date.now() - 120_000,
+        queryError: notFound
+    });
+    await app.check();
+    assert.equal(app.cancelCount, 1);
+    assert.equal(app.storage.getItem('ntou_checkout_attempt_v1'), null);
+    assert.equal(app.postCount, 0);
 });

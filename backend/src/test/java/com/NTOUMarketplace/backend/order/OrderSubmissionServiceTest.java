@@ -293,4 +293,74 @@ public class OrderSubmissionServiceTest {
     }
 
 
+
+    // B 方案：先持久化 pending，讓交易前就能查詢到 UUID。
+    @Test
+    void registerShouldInsertPendingBeforeCheckoutTransaction() {
+        when(repository.insert(any(OrderSubmission.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        OrderSubmission result = service.register(1001L, REQUEST_KEY);
+
+        assertEquals("pending", result.getStatus());
+        assertEquals("1001:" + REQUEST_KEY, result.getId());
+        verify(repository).insert(any(OrderSubmission.class));
+    }
+
+    @Test
+    void registerShouldRejectExistingUuid() {
+        when(repository.insert(any(OrderSubmission.class)))
+                .thenThrow(new DuplicateKeyException("duplicate"));
+
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> service.register(1001L, REQUEST_KEY));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+    }
+
+    // B 方案：交易與取消必須對同一文件進行條件式原子修改。
+    @Test
+    void cancellationMustUseConditionalAtomicWriteForPending() {
+        var mongo = mock(org.springframework.data.mongodb.core.MongoOperations.class);
+        var atomicService = new OrderSubmissionService(repository, mongo);
+        OrderSubmission cancelled = OrderSubmission.createCancelled(1001L, REQUEST_KEY);
+
+        when(mongo.findAndModify(
+                any(org.springframework.data.mongodb.core.query.Query.class),
+                any(org.springframework.data.mongodb.core.query.UpdateDefinition.class),
+                any(org.springframework.data.mongodb.core.FindAndModifyOptions.class),
+                eq(OrderSubmission.class)))
+                .thenReturn(cancelled);
+
+        OrderSubmission result = atomicService.cancelSubmission(1001L, REQUEST_KEY);
+        assertEquals("cancelled", result.getStatus());
+        verify(repository, never()).insert(any(OrderSubmission.class));
+
+        var queryCaptor = org.mockito.ArgumentCaptor.forClass(
+                org.springframework.data.mongodb.core.query.Query.class);
+        verify(mongo).findAndModify(queryCaptor.capture(),
+                any(org.springframework.data.mongodb.core.query.UpdateDefinition.class),
+                any(org.springframework.data.mongodb.core.FindAndModifyOptions.class),
+                eq(OrderSubmission.class));
+        assertEquals("pending", queryCaptor.getValue().getQueryObject().getString("status"));
+    }
+
+    @Test
+    void databaseWriteConflictMustNotBeReportedAsSuccessfulCancellation() {
+        var mongo = mock(org.springframework.data.mongodb.core.MongoOperations.class);
+        var atomicService = new OrderSubmissionService(repository, mongo);
+        when(mongo.findAndModify(
+                any(org.springframework.data.mongodb.core.query.Query.class),
+                any(org.springframework.data.mongodb.core.query.UpdateDefinition.class),
+                any(org.springframework.data.mongodb.core.FindAndModifyOptions.class),
+                eq(OrderSubmission.class)))
+                .thenThrow(new org.springframework.dao.DataIntegrityViolationException("write conflict"));
+
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> atomicService.cancelSubmission(1001L, REQUEST_KEY));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(repository, never()).insert(any(OrderSubmission.class));
+    }
+
 }

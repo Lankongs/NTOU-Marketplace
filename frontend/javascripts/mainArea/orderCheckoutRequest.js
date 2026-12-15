@@ -290,15 +290,26 @@ export function buildConfirmedCreateOrderRequest(
         (group, index) => {
             const previewGroup = preview.groups[index];
 
-            if (
-                !previewGroup ||
-                group.shippingCode !== previewGroup.shippingCode ||
-                !Array.isArray(group.items) ||
-                !Array.isArray(previewGroup.items) ||
-                group.items.length !== previewGroup.items.length
-            ) {
+            // 保留安全比對，但明確指出真正失敗的欄位，方便排查部署版本。
+            if (!previewGroup) {
+                throw new Error(`結帳預覽缺少第 ${index + 1} 位賣家的資料，請重新試算。`);
+            }
+            if (group.shippingCode !== previewGroup.shippingCode) {
                 throw new Error(
-                    '結帳預覽與商品資料不一致，請重新試算。'
+                    `第 ${index + 1} 位賣家的配送方式不一致（請求：${group.shippingCode}；預覽：${previewGroup.shippingCode}），請重新試算。`
+                );
+            }
+            if (!Array.isArray(group.items)) {
+                throw new Error(`第 ${index + 1} 位賣家的結帳請求缺少商品清單。`);
+            }
+            if (!Array.isArray(previewGroup.items)) {
+                throw new Error(
+                    `第 ${index + 1} 位賣家的後端預覽缺少 items 商品明細。請確認 Spring Boot 已載入最新版 orderCheckoutPreviewApi.js。`
+                );
+            }
+            if (group.items.length !== previewGroup.items.length) {
+                throw new Error(
+                    `第 ${index + 1} 位賣家的商品筆數不一致（請求：${group.items.length}；預覽：${previewGroup.items.length}），請重新試算。`
                 );
             }
 

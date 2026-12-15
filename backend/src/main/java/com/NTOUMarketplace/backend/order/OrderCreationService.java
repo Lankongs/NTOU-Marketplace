@@ -49,8 +49,14 @@ public class OrderCreationService {
         this.cartOrderSyncService = cartOrderSyncService;
     }
 
+    // 此方法必須由 Controller 在 createOrders 的 Transaction 開始之前呼叫。
+    // 斷網時 GET 可以查到 pending，不再依賴 Transaction 提交才看得到 UUID。
+    public void registerCheckoutAttempt(Long buyerId, String requestKey) {
+        submissionService.register(buyerId, requestKey);
+    }
+
     // 正式建立訂單
-    // 提交紀錄、庫存、訂單及通知事件必須位於同一個交易
+    // 將已登記 pending 的提交紀錄鎖定，並與庫存、訂單、通知事件一併提交。
     @Transactional(transactionManager = "mongoTransactionManager")
     public List<Order> createOrders(
             CreateOrderRequest request,
