@@ -6,6 +6,10 @@ let serverOffsetMs = 0;
 let auctionCountdownTimer = null;
 let auctionSettlementTimer = null;
 let settlementRetryCount = 0;
+let auctionEventSource = null;
+let subscribedProductId = null;
+let activeAuctionProduct = null;
+let activeAuctionCallbacks = null;
 const MAX_SETTLEMENT_RETRIES = 2;
 
 export function clearAuctionTimers() {
@@ -17,6 +21,21 @@ export function clearAuctionTimers() {
     clearTimeout(auctionSettlementTimer);
     auctionSettlementTimer = null;
   }
+}
+
+export function closeAuctionStream() {
+  if (auctionEventSource !== null) {
+    auctionEventSource.close();
+    auctionEventSource = null;
+  }
+  subscribedProductId = null;
+}
+
+export function cleanupAuction() {
+  clearAuctionTimers();
+  closeAuctionStream();
+  activeAuctionProduct = null;
+  activeAuctionCallbacks = null;
 }
 
 export function syncServerClock(serverTime) {
@@ -41,6 +60,96 @@ function formatRemainingTime(remainingMs) {
   const mm = String(minutes).padStart(2, "0");
   const ss = String(seconds).padStart(2, "0");
   return days > 0 ? `${days} 天 ${hh}:${mm}:${ss}` : `${hh}:${mm}:${ss}`;
+}
+
+function parseStreamPayload(event) {
+  try {
+    return JSON.parse(event.data);
+  } catch {
+    return null;
+  }
+}
+
+function applyStreamPriceUpdate(data) {
+  if (!activeAuctionProduct || !data) return;
+  if (typeof data.currentPrice === "number") {
+    activeAuctionProduct.currentPrice = data.currentPrice;
+    const auctionPriceEl = document.getElementById("auction-price-val");
+    if (auctionPriceEl) auctionPriceEl.textContent = data.currentPrice;
+
+    const bidInput = document.getElementById("input-bid-amount");
+    const bidIncrement = Math.max(1, Number(activeAuctionProduct.bidIncrement || 1));
+    const minValid = data.currentPrice + bidIncrement;
+    if (bidInput) {
+      bidInput.min = minValid;
+      bidInput.step = bidIncrement;
+      bidInput.placeholder = `最低出價 NT$ ${minValid}`;
+    }
+  }
+  if (typeof data.bidCount === "number") {
+    activeAuctionProduct.bidCount = data.bidCount;
+  }
+}
+
+function subscribeAuctionStream(productId) {
+  if (!productId || typeof EventSource === "undefined") return;
+  if (
+    auctionEventSource !== null &&
+    subscribedProductId === productId &&
+    auctionEventSource.readyState !== EventSource.CLOSED
+  ) {
+    return;
+  }
+
+  closeAuctionStream();
+  subscribedProductId = productId;
+  const source = new EventSource(`/api/products/${encodeURIComponent(productId)}/stream`);
+  auctionEventSource = source;
+
+  source.addEventListener("init", (event) => {
+    const data = parseStreamPayload(event);
+    if (!data) return;
+    syncServerClock(data.serverTime);
+    if (data.status === "sold" || data.status === "delisted") {
+      closeAuctionStream();
+      activeAuctionCallbacks?.onRefreshProduct?.(productId);
+      return;
+    }
+    const currentPrice = Number(
+      activeAuctionProduct?.currentPrice ?? activeAuctionProduct?.startPrice ?? 0,
+    );
+    if (typeof data.currentPrice === "number" && data.currentPrice > currentPrice) {
+      applyStreamPriceUpdate(data);
+    }
+  });
+
+  source.addEventListener("bid", (event) => {
+    const data = parseStreamPayload(event);
+    if (!data || !activeAuctionProduct) return;
+    syncServerClock(data.serverTime);
+    const previousBidCount = Number(activeAuctionProduct.bidCount ?? 0);
+    const wasHighestBidder = Boolean(activeAuctionProduct.isHighestBidder);
+    applyStreamPriceUpdate(data);
+
+    // 若自己原本為最高出價者且被他人超價，重新抓取個人詳情以解鎖出價按鈕
+    if (
+      wasHighestBidder &&
+      !isSubmittingBid &&
+      typeof data.bidCount === "number" &&
+      data.bidCount > previousBidCount
+    ) {
+      activeAuctionCallbacks?.onRefreshProduct?.(activeAuctionProduct.id);
+    }
+  });
+
+  source.addEventListener("ended", (event) => {
+    const data = parseStreamPayload(event);
+    if (data) syncServerClock(data.serverTime);
+    closeAuctionStream();
+    if (activeAuctionProduct) {
+      activeAuctionCallbacks?.onRefreshProduct?.(activeAuctionProduct.id);
+    }
+  });
 }
 
 // 驗證並送出競標出價（串接後端 POST /api/products/{id}/bids）
@@ -191,6 +300,9 @@ function startAuctionCountdown(product, auctionTimeEl, submitBidBtn, bidInput, c
 
 // 渲染競標模式區塊
 export function renderAuctionSection(product, callbacks = {}) {
+  activeAuctionProduct = product;
+  activeAuctionCallbacks = callbacks;
+
   const typeBadgeEl = document.getElementById("detail-type-badge");
   const directSection = document.getElementById("direct-trade-section");
   const auctionSection = document.getElementById("auction-trade-section");
@@ -240,6 +352,7 @@ export function renderAuctionSection(product, callbacks = {}) {
   updateBidInputPlaceholder();
 
   if (isAuctionEnded) {
+    closeAuctionStream();
     if (submitBidBtn) {
       submitBidBtn.disabled = true;
       submitBidBtn.textContent = isSold ? "已結標售出" : "競標已結束";
@@ -261,6 +374,7 @@ export function renderAuctionSection(product, callbacks = {}) {
       bidInput.disabled = Boolean(product.isHighestBidder);
     }
     startAuctionCountdown(product, auctionTimeEl, submitBidBtn, bidInput, callbacks);
+    subscribeAuctionStream(product.id);
   }
 
   if (submitBidBtn && bidInput) {

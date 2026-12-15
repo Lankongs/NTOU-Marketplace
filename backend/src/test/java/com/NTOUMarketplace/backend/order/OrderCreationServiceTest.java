@@ -396,4 +396,35 @@ public class OrderCreationServiceTest {
         verify(submissionRepository, never())
                 .save(any(OrderSubmission.class));
     }
+
+    // 測試 8：買完最後一件使商品轉為 sold 且庫存為 0 時，仍可正常建立訂單
+    @Test
+    void shouldCreateOrderWhenLastItemMarksProductSold() {
+
+        mockPreparation();
+        mockOrderSave();
+
+        Product soldOutProduct = mock(Product.class);
+        when(soldOutProduct.getSellerId()).thenReturn(20L);
+        when(soldOutProduct.getName()).thenReturn("二手課本");
+        when(soldOutProduct.getPrice()).thenReturn(300);
+        when(soldOutProduct.getType()).thenReturn("direct");
+        when(soldOutProduct.getStatus()).thenReturn("sold");
+        when(soldOutProduct.getQuantity()).thenReturn(0);
+        when(soldOutProduct.getShipping()).thenReturn(List.of("meet"));
+        when(soldOutProduct.getImage()).thenReturn("");
+
+        when(inventoryService.decreaseStock("book001", 2))
+                .thenReturn(soldOutProduct);
+
+        List<Order> result = creationService.createOrders(
+                createRequest(),
+                10L,
+                "測試買家",
+                REQUEST_KEY
+        );
+
+        assertEquals(1, result.size());
+        assertEquals("order001", result.get(0).getId());
+    }
 }

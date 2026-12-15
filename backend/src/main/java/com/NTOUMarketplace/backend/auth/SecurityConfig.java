@@ -46,7 +46,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/auth/csrf", "/api/auth/login").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/auth/register").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/products/mine").authenticated()
-                .requestMatchers(HttpMethod.GET, "/api/products", "/api/products/*", "/api/products/images/*").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/products", "/api/products/*", "/api/products/images/*", "/api/products/*/stream").permitAll()
                 .requestMatchers("/api/**", "/home").authenticated()
                 .anyRequest().permitAll())
             // 保留預設 Session CSRF 保護。前端先取得 token，再透過回傳的 headerName 傳送。
