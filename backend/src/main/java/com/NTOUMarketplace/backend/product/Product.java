@@ -23,6 +23,9 @@ public class Product {
     private String status = "selling"; // 預設販售中
 
     // 直購商品欄位
+    private boolean auctionClosed;
+    public boolean isAuctionClosed() { return auctionClosed; }
+
     private Integer price;
     private Integer quantity;
 

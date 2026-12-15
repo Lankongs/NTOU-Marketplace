@@ -285,20 +285,25 @@ async function checkAuth() {
   }
 }
 
+
 function init() {
   renderTopNav();
   bindNavEvents();
+
   api('/api/auth/me').then(({ user }) => {
-    const link = document.createElement('a');
-    link.className = 'btn btn-sm btn-outline-dark';
-    link.href = user.role === 'ADMIN' ? './admin.html' : './myReports.html';
-    link.textContent = user.role === 'ADMIN' ? '案件管理' :
-      user.tradingStatus === 'SUSPENDED' ? '交易停權 · 查看紀錄' : '我的舉報';
-    document.getElementById('user-button')?.before(link);
+    if (user.role === 'ADMIN') {
+      const link = document.createElement('a');
+      link.className = 'btn btn-sm btn-outline-dark';
+      link.href = './admin.html';
+      link.textContent = '案件管理';
+      document.getElementById('user-button')?.before(link);
+    }
   }).catch(() => {});
+
   initNotificationMenu();
   checkAuth();
 }
+
 
 // 模組載入時立即執行渲染與綁定（由於 module script 具備 defer 特性，此時 DOM 已可存取）
 if (document.readyState === "loading") {

@@ -227,6 +227,9 @@ public class CartService {
                     "商品缺少賣家資訊");
         }
 
+        if (memberRepository.isSuspended(userId) || memberRepository.isSuspended(product.getSellerId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "目前無法新增此交易");
+        }
         if (Objects.equals(userId, product.getSellerId())) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
@@ -332,6 +335,8 @@ public class CartService {
                 reason = "不能購買自己的商品";
             } else if (product.getSellerId() == null) {
                 reason = "賣家資訊不完整";
+            } else if (memberRepository.isSuspended(userId) || memberRepository.isSuspended(product.getSellerId())) {
+                reason = "交易權限暫停";
             } else if (product.getPrice() == null
                     || product.getPrice() < 0) {
                 reason = "商品價格不正確";

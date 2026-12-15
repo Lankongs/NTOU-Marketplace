@@ -1,3 +1,5 @@
+import { restrictNew } from '../auth/trading.js';
+import { renderAward } from './awardCheckout.js';
 import { placeBid } from "./productApi.js";
 import { formatDateTime, normalizeProduct } from "./productFormat.js";
 
@@ -325,6 +327,7 @@ export function renderAuctionSection(product, callbacks = {}) {
   }
   if (directSection) directSection.hidden = true;
   if (auctionSection) auctionSection.hidden = false;
+  renderAward(auctionSection, product);
 
   const auctionPriceEl = document.getElementById("auction-price-val");
   const auctionTimeEl = document.getElementById("auction-time-val");
@@ -374,6 +377,7 @@ export function renderAuctionSection(product, callbacks = {}) {
       bidInput.disabled = Boolean(product.isHighestBidder);
     }
     startAuctionCountdown(product, auctionTimeEl, submitBidBtn, bidInput, callbacks);
+    restrictNew(submitBidBtn);
     subscribeAuctionStream(product.id);
   }
 

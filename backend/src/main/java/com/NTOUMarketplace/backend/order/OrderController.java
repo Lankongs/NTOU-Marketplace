@@ -157,6 +157,12 @@ public class OrderController {
     // POST /api/orders/preview
     // 必須檢查完整配送資料
     // ==========================================
+    private void requireActive(long member) {
+        if (memberRepository.isSuspended(member)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "交易權限暫停");
+        }
+    }
+
     @PostMapping("/preview")
     public CheckoutPreviewResponse previewOrders(
             Authentication auth,
@@ -164,11 +170,13 @@ public class OrderController {
 
         Long buyerId = getCurrentMemberId(auth);
 
+        requireActive(buyerId);
         var preparedOrders = preparationService.prepare(
                 request,
                 buyerId
         );
 
+        preparedOrders.forEach(group -> requireActive(group.sellerId()));
         return buildPreviewResponse(preparedOrders);
     }
 
@@ -184,11 +192,13 @@ public class OrderController {
 
         Long buyerId = getCurrentMemberId(auth);
 
+        requireActive(buyerId);
         var preparedOrders = preparationService.estimate(
                 request,
                 buyerId
         );
 
+        preparedOrders.forEach(group -> requireActive(group.sellerId()));
         return buildPreviewResponse(preparedOrders);
     }
 
@@ -266,15 +276,18 @@ public class OrderController {
         String buyerName = buyer.displayName();
 
         // 必須在建立訂單交易「之前」先登記 UUID（可被查詢/取消）。
+        requireActive(buyer.id());
         orderCreationService.registerCheckoutAttempt(buyer.id(), requestKey);
 
         // 呼叫下單 Service
-        return orderCreationService.createOrders(
-                request,
-                buyer.id(),
-                buyerName,
-                requestKey
-        );
+        try {
+            return orderCreationService.createOrders(request, buyer.id(), buyerName, requestKey);
+        } catch (ResponseStatusException ex) {
+            if (ex.getStatusCode().value() == 403) {
+                orderCreationService.cancelDeniedAttempt(buyer.id(), requestKey);
+            }
+            throw ex;
+        }
     }
 
 

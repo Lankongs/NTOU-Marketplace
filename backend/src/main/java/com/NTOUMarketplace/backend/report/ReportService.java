@@ -96,7 +96,7 @@ public class ReportService {
         if (r == null) throw new ResponseStatusException(CONFLICT, "案件已處理或不存在");
         if (r.reporterId() == admin || r.reportedMemberId() == admin) throw new ResponseStatusException(FORBIDDEN);
         if (!reject) change(r.reportedMemberId(), admin, r.id(), body.decision().name(), r.reviewReason(), now, null);
-        notifyMember(r.reporterId(), reject ? "REPORT_REJECTED" : "REPORT_CONFIRMED",
+        if (r.reporterId() > 0) notifyMember(r.reporterId(), reject ? "REPORT_REJECTED" : "REPORT_CONFIRMED",
                 reject ? "舉報已駁回" : "舉報成立", reject ? r.reviewReason() : "案件已由管理員處理。", id);
         return r;
     }
@@ -117,6 +117,9 @@ public class ReportService {
         TradingStatus next;
         try { next = old.change(action, admin, report, reason, now); }
         catch (IllegalStateException e) { throw new ResponseStatusException(CONFLICT, e.getMessage()); }
+        if ("SUSPEND".equals(action) || "RESTORE".equals(action)) {
+            com.NTOUMarketplace.backend.moderation.ListingSuspension.freeze(db, member);
+        }
         db.save(next);
         String key = report == null ? "restore-" + member + "-" + next.version() : report;
         db.insert(new DisciplinaryAction(key, member, report == null ? old.sourceReportId() : report,
@@ -150,6 +153,14 @@ public class ReportService {
         if (owner != null) q.addCriteria(where("reporterId").is(owner));
         if (state != null) q.addCriteria(where("status").is(state));
         return db.find(page(q, page, "createdAt"), Report.class);
+    }
+
+    public String fulfilment(String id) {
+        var r = detail(id, null);
+        if (r.productId() == null) return "非競標案件";
+        var award = db.findById(r.productId(), com.NTOUMarketplace.backend.product.AuctionAward.class);
+        if (award == null) return "無正式得標紀錄";
+        return award.orderId() == null ? "尚未下單" : "已下單，訂單編號 " + award.orderId();
     }
 
     public Report detail(String id, Long owner) {

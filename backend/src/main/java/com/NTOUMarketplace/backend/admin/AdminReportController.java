@@ -20,6 +20,12 @@ public class AdminReportController {
         return service.reports(null, status, page);
     }
 
+    @GetMapping("/reports/{id}/fulfilment")
+    public java.util.Map<String,String> fulfilment(Authentication auth, @PathVariable String id) {
+        service.actor(auth, true);
+        return java.util.Map.of("status", service.fulfilment(id));
+    }
+
     @GetMapping("/reports/{id}")
     public Report detail(Authentication auth, @PathVariable String id) {
         service.actor(auth, true);

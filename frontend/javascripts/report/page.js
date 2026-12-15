@@ -161,14 +161,16 @@ function controls(el, item, restore) {
 function detail(id) {
   return async () => {
     const r = await api(base + 'reports/' + encode(id));
+    const current = r.productId ? await api(base + 'reports/' + encode(id) + '/fulfilment') : null;
     return () => {
       const el = card(labels[r.violationType] + ' · ' + labels[r.status]);
       add(el, 'p', r.id + '　' + date(r.createdAt));
-      add(el, 'p', '舉報人 #' + r.reporterId + '　被舉報人 #' + r.reportedMemberId);
+      add(el, 'p', (r.reporterId === 0 ? '系統建案' : '舉報人 #' + r.reporterId) + '　被舉報人 #' + r.reportedMemberId);
       add(el, 'p', '說明　' + r.description);
       add(el, 'p', '證據　' + r.evidenceText, 'bg-light p-3');
       const s = r.transactionSnapshot;
       add(el, 'h3', (r.orderId ? '訂單 ' : '競標 ') + (r.orderId || r.productId) + ' · 舉報時資料', 'h6');
+      if (current) add(el, 'p', '目前履約狀態　' + current.status, 'fw-bold');
       if (r.productId) add(el, 'a', '查看商品', 'mb-2').href = './cardInfo.html?id=' + encode(r.productId);
       add(el, 'p', s.products.join('\n') + '\n狀態 ' + s.status + '　金額 ' + (s.amount ?? '—') +
         (r.orderId ? '　付款 ' + s.payment + '　配送 ' + s.shipment + '　下單時間 ' :
@@ -196,6 +198,27 @@ async function suspended(page) {
   };
 }
 
+async function heldAuctions() {
+  const rows = await api(base + 'auction-holds');
+  return () => {
+    for (const h of rows) {
+      const el = card(h.name + ' · 競標暫停');
+      add(el, 'p', '商品 ' + h.id + '　賣家 #' + h.seller + '　最高出價者 #' + h.bidder +
+        '　金額 ' + h.price + '　原截止時間 ' + date(h.endTime));
+      button(el, '查看出價者處分紀錄', () => show(actions(h.bidder)));
+      const reason = field(el, '人工審核理由', 'textarea', 500);
+      button(el, '確認取消此場競標', async () => {
+        if (!reason.value.trim()) throw new Error('請填寫理由');
+        if (!confirm('取消後不會自動產生得標者，賣家須重新刊登。')) return;
+        await post(base + 'auction-holds/' + encode(h.id) + '/cancel', {reason:reason.value.trim()});
+        info('已取消並通知競標雙方。');
+        await show(heldAuctions);
+      }, 'danger');
+    }
+    return rows.length;
+  };
+}
+
 async function start() {
   const { user } = await api('/api/auth/me');
   if (admin !== (user.role === 'ADMIN')) {
@@ -205,6 +228,7 @@ async function start() {
   if (admin) {
     for (const status of ['PENDING', 'CONFIRMED', 'REJECTED'])
       button(tabs, labels[status], () => show(reports(status)));
+    button(tabs, '暫停競標', () => show(heldAuctions));
     button(tabs, '停權與復權', () => show(suspended));
     button(tabs, '查詢會員紀錄', () => {
       const id = prompt('請輸入會員編號');
