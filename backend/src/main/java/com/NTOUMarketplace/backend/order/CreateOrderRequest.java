@@ -26,14 +26,33 @@ public record CreateOrderRequest(
             @NotEmpty
             List<@NotNull @Valid Item> items,
 
-            // 配送方式，例如 meet、seven、family、post
+            // 配送方式
             @NotBlank
             String shippingCode,
 
-            // 面交地點、門市資訊或收件地址等
-            Map<String, String> shippingInfo
+            // 配送資訊
+            Map<String, String> shippingInfo,
+
+            // 買家最後確認的運費
+            @Min(0)
+            Integer confirmedShippingFee
 
     ) {
+
+        // 保留原本三個參數的建構方式
+        // 讓既有預覽功能與測試不會立即壞掉
+        public Group(
+                List<Item> items,
+                String shippingCode,
+                Map<String, String> shippingInfo
+        ) {
+            this(
+                    items,
+                    shippingCode,
+                    shippingInfo,
+                    null
+            );
+        }
     }
 
     // 每項商品的購買資料
@@ -43,11 +62,27 @@ public record CreateOrderRequest(
             @NotBlank
             String productId,
 
-            // 購買數量必須至少為 1
+            // 購買數量
             @NotNull
             @Min(1)
-            Integer quantity
+            Integer quantity,
+
+            // 買家最後確認的商品單價
+            @Min(0)
+            Integer confirmedUnitPrice
 
     ) {
+
+        // 保留原本兩個參數的建構方式
+        public Item(
+                String productId,
+                Integer quantity
+        ) {
+            this(
+                    productId,
+                    quantity,
+                    null
+            );
+        }
     }
 }

@@ -598,7 +598,10 @@ function details(order) {
                 <dd>${escapeHtml(order.shippingMethod)}</dd>
 
                 <dt>收件／面交資訊</dt>
-                <dd>${escapeHtml(order.destination)}</dd>
+                <dd>${escapeHtml(
+                    String(order.destination ?? '')
+                        .replace(/(\d{4}-\d{2}-\d{2})T(?=\d{2}:\d{2})/, '$1 ')
+                )}</dd>
 
                 ${
                     order.recipient

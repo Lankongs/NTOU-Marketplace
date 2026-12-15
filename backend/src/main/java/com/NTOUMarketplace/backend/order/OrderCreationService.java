@@ -7,6 +7,7 @@ import java.util.Objects;
 
 import com.NTOUMarketplace.backend.product.Product;
 import com.NTOUMarketplace.backend.cart.CartOrderSyncService;
+import com.NTOUMarketplace.backend.auth.MemberRepository;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -19,6 +20,7 @@ public class OrderCreationService {
     private final OrderCheckoutPreparationService preparationService;
     private final OrderInventoryService inventoryService;
     private final OrderRepository orderRepository;
+    private final MemberRepository memberRepository;
     private final OrderSubmissionService submissionService;
     private final OrderSubmissionRepository submissionRepository;
     private final CartOrderSyncService cartOrderSyncService;
@@ -31,6 +33,7 @@ public class OrderCreationService {
             OrderCheckoutPreparationService preparationService,
             OrderInventoryService inventoryService,
             OrderRepository orderRepository,
+            MemberRepository memberRepository,
             OrderSubmissionService submissionService,
             OrderSubmissionRepository submissionRepository,
             OrderNotificationOutboxRepository outboxRepository,
@@ -39,14 +42,21 @@ public class OrderCreationService {
         this.preparationService = preparationService;
         this.inventoryService = inventoryService;
         this.orderRepository = orderRepository;
+        this.memberRepository = memberRepository;
         this.submissionService = submissionService;
         this.submissionRepository = submissionRepository;
         this.outboxRepository = outboxRepository;
         this.cartOrderSyncService = cartOrderSyncService;
     }
 
+    // 此方法必須由 Controller 在 createOrders 的 Transaction 開始之前呼叫。
+    // 斷網時 GET 可以查到 pending，不再依賴 Transaction 提交才看得到 UUID。
+    public void registerCheckoutAttempt(Long buyerId, String requestKey) {
+        submissionService.register(buyerId, requestKey);
+    }
+
     // 正式建立訂單
-    // 提交紀錄、庫存、訂單及通知事件必須位於同一個交易
+    // 將已登記 pending 的提交紀錄鎖定，並與庫存、訂單、通知事件一併提交。
     @Transactional(transactionManager = "mongoTransactionManager")
     public List<Order> createOrders(
             CreateOrderRequest request,
@@ -70,6 +80,8 @@ public class OrderCreationService {
                     "訂單資料不正確");
         }
 
+        // 建立訂單前，確認價格與買家同意的內容一致
+        validateConfirmedPrices(request, preparedOrders);
         List<Order> createdOrders = new ArrayList<>();
         List<String> createdOrderIds = new ArrayList<>();
 
@@ -133,12 +145,19 @@ public class OrderCreationService {
                 orderItems.add(orderItem);
             }
 
-            // 第五步：建立訂單物件
+            
+            // 第五步：取得賣家名稱並建立訂單物件
+            String sellerName = memberRepository
+                    .findById(prepared.sellerId())
+                    .map(MemberRepository.Member::displayName)
+                    .filter(name -> !name.isBlank())
+                    .orElse("賣家 #" + prepared.sellerId());
+
             Order order = Order.createProcessing(
                     buyerId,
                     prepared.sellerId(),
                     buyerName,
-                    null,
+                    sellerName,
                     orderItems,
                     prepared.shippingCode(),
                     group.shippingInfo(),
@@ -146,6 +165,7 @@ public class OrderCreationService {
                     prepared.subtotal(),
                     prepared.totalAmount()
             );
+
 
             // 標記交易內已扣除庫存
             order.markInventoryAdjusted();
@@ -222,4 +242,107 @@ public class OrderCreationService {
         // 目前不呼叫 NotificationService
         return List.copyOf(createdOrders);
     }
+
+    // ========================================
+    // 驗證買家最後確認的商品價格與運費
+    // ========================================
+    private void validateConfirmedPrices(
+            CreateOrderRequest request,
+            List<OrderCheckoutPreparationService.PreparedOrder> preparedOrders) {
+
+        if (request == null
+                || request.groups() == null
+                || request.groups().size() != preparedOrders.size()) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "訂單資料不正確"
+            );
+        }
+
+        // 逐一檢查每個賣家的訂單群組
+        for (int i = 0; i < preparedOrders.size(); i++) {
+
+            CreateOrderRequest.Group group =
+                    request.groups().get(i);
+
+            OrderCheckoutPreparationService.PreparedOrder prepared =
+                    preparedOrders.get(i);
+
+            if (group == null
+                    || group.items() == null
+                    || group.items().size() != prepared.items().size()) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "訂單商品資料不正確"
+                );
+            }
+
+            // 檢查確認運費是否存在
+            if (group.confirmedShippingFee() == null
+                    || group.confirmedShippingFee() < 0) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "缺少買家確認的運費"
+                );
+            }
+
+            // 比較最新運費
+            if (group.confirmedShippingFee().intValue()
+                    != prepared.shippingFee()) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "運費已變動，請重新確認結帳金額"
+                );
+            }
+
+            // 逐一比對商品價格
+            for (int j = 0; j < prepared.items().size(); j++) {
+
+                CreateOrderRequest.Item item =
+                        group.items().get(j);
+
+                OrderCheckoutPreparationService.PreparedItem preparedItem =
+                        prepared.items().get(j);
+
+                if (item == null
+                        || item.confirmedUnitPrice() == null
+                        || item.confirmedUnitPrice() < 0) {
+
+                    throw new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST,
+                            "缺少買家確認的商品價格"
+                    );
+                }
+
+                // 確認商品 ID 與數量仍對應同一筆商品
+                if (!Objects.equals(
+                            item.productId(),
+                            preparedItem.productId())
+                        || !Objects.equals(
+                            item.quantity(),
+                            preparedItem.quantity())) {
+
+                    throw new ResponseStatusException(
+                            HttpStatus.CONFLICT,
+                            "商品資料已變更，請重新結帳"
+                    );
+                }
+
+                // 比較買家確認的價格與後端最新價格
+                if (item.confirmedUnitPrice().intValue()
+                        != preparedItem.unitPrice()) {
+
+                    throw new ResponseStatusException(
+                            HttpStatus.CONFLICT,
+                            "商品價格已變動，請重新確認結帳金額"
+                    );
+                }
+            }
+        }
+    }
+
 }

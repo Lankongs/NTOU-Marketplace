@@ -103,6 +103,36 @@ export async function fetchOrderDetail(orderId) {
     );
 }
 
+/**
+ * 查詢某次正式結帳的提交結果。
+ *
+ * 使用原本的 requestKey（UUID），
+ * 不建立訂單，也不修改庫存。
+ */
+export async function fetchCheckoutSubmissionStatus(requestKey) {
+
+    const validRequestKey = validateRequestKey(requestKey);
+
+    return api(
+        `${ORDERS_PATH}/submissions/${encodeURIComponent(validRequestKey)}`,
+        {
+            cache: "no-store"
+        }
+    );
+}
+
+/**
+ * 請求後端註銷「尚未完成」的結帳 UUID。
+ * 不可與既有的訂單取消 API 混淆。
+ */
+export async function abandonCheckoutSubmission(requestKey) {
+    const validRequestKey = validateRequestKey(requestKey);
+    return post(
+        `${ORDERS_PATH}/submissions/${encodeURIComponent(validRequestKey)}/cancel`,
+        {}
+    );
+}
+
 // ==========================================
 // 3. 建立正式訂單
 // ==========================================

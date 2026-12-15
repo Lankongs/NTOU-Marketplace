@@ -161,4 +161,89 @@ public class OrderShippingInfoValidatorTest {
                 ex.getStatusCode()
         );
     }
+
+
+    // 測試 9：錯誤手機號碼應被拒絕
+    @Test
+    void invalidPhoneShouldFail() {
+
+        Map<String, String> info = Map.of(
+                "recipientName", "測試買家",
+                "phone", "abcdefgh",
+                "postalCode", "202",
+                "address", "基隆市測試地址"
+        );
+
+        assertThrows(
+                ResponseStatusException.class,
+                () -> validator.validate("post", info)
+        );
+    }
+
+    // 測試 10：錯誤郵遞區號應被拒絕
+    @Test
+    void invalidPostalCodeShouldFail() {
+
+        Map<String, String> info = Map.of(
+                "recipientName", "測試買家",
+                "phone", "0912345678",
+                "postalCode", "abc",
+                "address", "基隆市測試地址"
+        );
+
+        assertThrows(
+                ResponseStatusException.class,
+                () -> validator.validate("post", info)
+        );
+    }
+
+    // 測試 11：面交時間格式錯誤應被拒絕
+    @Test
+    void invalidMeetingTimeShouldFail() {
+
+        Map<String, String> info = Map.of(
+                "meetingPlace", "海大圖書館",
+                "meetingTime", "hello"
+        );
+
+        assertThrows(
+                ResponseStatusException.class,
+                () -> validator.validate("meet", info)
+        );
+    }
+
+    // 測試 12：超商店號包含字母應被拒絕
+    @Test
+    void invalidStoreCodeShouldFail() {
+
+        Map<String, String> info = Map.of(
+                "storeName", "海大門市",
+                "storeCode", "abc123",
+                "storeAddress", "基隆市測試地址",
+                "recipientName", "測試買家",
+                "phone", "0912345678"
+        );
+
+        assertThrows(
+                ResponseStatusException.class,
+                () -> validator.validate("seven", info)
+        );
+    }
+
+    // 測試 13：五位郵遞區號應通過
+    @Test
+    void fiveDigitPostalCodeShouldPass() {
+
+        Map<String, String> info = Map.of(
+                "recipientName", "測試買家",
+                "phone", "0912345678",
+                "postalCode", "20241",
+                "address", "基隆市測試地址"
+        );
+
+        assertDoesNotThrow(() ->
+                validator.validate("post", info)
+        );
+    }
+
 }

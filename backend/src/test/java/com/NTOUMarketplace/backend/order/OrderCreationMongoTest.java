@@ -5,8 +5,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.ArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import com.NTOUMarketplace.backend.product.Product;
+import com.NTOUMarketplace.backend.auth.MemberRepository;
 import com.mongodb.ConnectionString;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
@@ -48,6 +54,7 @@ public class OrderCreationMongoTest {
     private TransactionTemplate transactionTemplate;
 
     private OrderRepository orderRepository;
+    private MemberRepository memberRepository;
     private OrderSubmissionRepository submissionRepository;
     private OrderNotificationOutboxRepository outboxRepository;
     private CartRepository cartRepository;
@@ -144,6 +151,9 @@ public class OrderCreationMongoTest {
                 preparationService,
                 inventoryService,
                 orderRepository,
+                org.mockito.Mockito.mock(
+                        com.NTOUMarketplace.backend.auth.MemberRepository.class
+                ),
                 submissionService,
                 submissionRepository,
                 outboxRepository,
@@ -631,6 +641,225 @@ public class OrderCreationMongoTest {
         assertEquals(1, orderRepository.count());
         assertEquals(1, submissionRepository.count());
         assertEquals(1, outboxRepository.count());
+    }
+
+
+    // ========================================
+    // 測試相同 UUID 同時提交不會重複下單
+    // ========================================
+    @Test
+    void concurrentCheckoutWithSameUuidShouldCreateOnlyOnce()
+            throws Exception {
+
+        // 1. 建立測試商品，庫存 5 件
+        insertProduct("concurrent-product", SELLER_A, 5);
+
+        // 2. 建立購物車
+        Cart cart = new Cart(BUYER_ID);
+        cart.setItems(new ArrayList<>(List.of(
+                new CartItem(
+                        "concurrent-product", "default", 5
+                )
+        )));
+        cartRepository.save(cart);
+
+        // 3. 建立下單請求
+        CreateOrderRequest request =
+                new CreateOrderRequest(
+                        List.of(group("concurrent-product"))
+                );
+
+        
+        when(preparationService.prepare(
+                org.mockito.ArgumentMatchers.eq(request),
+                org.mockito.ArgumentMatchers.eq(BUYER_ID)
+        )).thenReturn(List.of(
+                preparedOrder("concurrent-product", SELLER_A)
+        ));
+
+
+        // 兩個執行緒共用同一 UUID
+        String requestKey = UUID.randomUUID().toString();
+
+        // 4. 建立兩個執行緒
+        ExecutorService executor =
+                Executors.newFixedThreadPool(2);
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+
+        try {
+            java.util.concurrent.Callable<Boolean> task = () -> {
+
+                // 通知主執行緒已準備好
+                ready.countDown();
+
+                // 等待一起開始
+                if (!start.await(30, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException(
+                            "等待並行測試開始逾時");
+                }
+
+                try {
+                    transactionTemplate.execute(
+                            status -> creationService.createOrders(
+                                    request,
+                                    BUYER_ID,
+                                    "測試買家",
+                                    requestKey
+                            )
+                    );
+
+                    return true;
+
+                } catch (RuntimeException ex) {
+
+                    // 一個請求可能因重複 UUID
+                    // 或 MongoDB 交易衝突失敗
+                    System.out.println(
+                            "並行請求未成功：" +
+                            ex.getClass().getSimpleName()
+                    );
+
+                    return false;
+                }
+            };
+
+            // 5. 同時送出兩個任務
+            Future<Boolean> first = executor.submit(task);
+            Future<Boolean> second = executor.submit(task);
+
+            assertTrue(
+                    ready.await(30, TimeUnit.SECONDS),
+                    "兩個執行緒未準備完成"
+            );
+
+            start.countDown();
+
+            boolean firstSuccess =
+                    first.get(120, TimeUnit.SECONDS);
+
+            boolean secondSuccess =
+                    second.get(120, TimeUnit.SECONDS);
+
+            // 6. 應該只有一個請求成功
+            int successCount =
+                    (firstSuccess ? 1 : 0)
+                    + (secondSuccess ? 1 : 0);
+
+            assertEquals(
+                    1,
+                    successCount,
+                    "相同 UUID 應只有一次成功下單"
+            );
+
+            // 7. 驗證 MongoDB 實際資料
+            assertEquals(
+                    4,
+                    getStock("concurrent-product")
+            );
+
+            assertEquals(1, orderRepository.count());
+            assertEquals(1, submissionRepository.count());
+            assertEquals(1, outboxRepository.count());
+
+            // 8. 驗證購物車只扣除一次
+            Cart resultCart = cartRepository
+                    .findByUserId(BUYER_ID)
+                    .orElseThrow();
+
+            assertEquals(
+                    4,
+                    resultCart.getItems().get(0).getQuantity()
+            );
+
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    // 測試：UUID 已取消，不能再預留相同 UUID
+    @Test
+    void cancelledUuidShouldBlockFutureCheckout() {
+
+        String requestKey = UUID.randomUUID().toString();
+
+        OrderSubmissionService service =
+                new OrderSubmissionService(submissionRepository);
+
+        // 第一步：真正寫入 MongoDB 的取消紀錄
+        OrderSubmission cancelled =
+                service.cancelSubmission(BUYER_ID, requestKey);
+
+        assertEquals("cancelled", cancelled.getStatus());
+        assertEquals(1, submissionRepository.count());
+
+        // 第二步：嘗試在 MongoDB Transaction 內
+        // 使用同一個 UUID 再次預留下單紀錄
+        ResponseStatusException error = assertThrows(
+                ResponseStatusException.class,
+                () -> transactionTemplate.execute(status ->
+                        service.reserve(BUYER_ID, requestKey)
+                )
+        );
+
+        assertEquals(
+                HttpStatus.CONFLICT,
+                error.getStatusCode()
+        );
+
+        // 第三步：確認原本的取消紀錄仍存在
+        OrderSubmission saved = submissionRepository
+                .findById(BUYER_ID + ":" + requestKey)
+                .orElseThrow();
+
+        assertEquals("cancelled", saved.getStatus());
+        assertTrue(saved.getOrderIds().isEmpty());
+
+        // 取消 UUID 不應產生訂單或通知
+        assertEquals(0, orderRepository.count());
+        assertEquals(0, outboxRepository.count());
+    }
+
+    // 測試：已完成的 UUID 不能被取消
+    @Test
+    void completedUuidShouldRejectCancellation() {
+
+        String requestKey = UUID.randomUUID().toString();
+
+        OrderSubmission submission =
+                OrderSubmission.create(BUYER_ID, requestKey);
+
+        submission.markCompleted(
+                List.of("test-order-001")
+        );
+
+        // 真正保存到 MongoDB
+        submissionRepository.insert(submission);
+
+        OrderSubmissionService service =
+                new OrderSubmissionService(submissionRepository);
+
+        ResponseStatusException error = assertThrows(
+                ResponseStatusException.class,
+                () -> service.cancelSubmission(BUYER_ID, requestKey)
+        );
+
+        assertEquals(
+                HttpStatus.CONFLICT,
+                error.getStatusCode()
+        );
+
+        // 不能把 completed 改成 cancelled
+        OrderSubmission saved = submissionRepository
+                .findById(BUYER_ID + ":" + requestKey)
+                .orElseThrow();
+
+        assertEquals("completed", saved.getStatus());
+        assertEquals(
+                List.of("test-order-001"),
+                saved.getOrderIds()
+        );
     }
 
 

@@ -64,10 +64,49 @@ export function normalizeCheckoutPreview(raw) {
             );
         }
 
+        // 正式下單會逐件比對後端單價與數量。
+        // 不可在整理預覽資料時丟掉 items，否則確認結帳必定失敗。
+        if (!Array.isArray(group.items) || group.items.length === 0) {
+            throw new Error("結帳預覽缺少商品明細");
+        }
+
+        const productIds = new Set();
+        const items = group.items.map(item => {
+            if (
+                !item ||
+                typeof item.productId !== "string" ||
+                !item.productId.trim() ||
+                productIds.has(item.productId)
+            ) {
+                throw new Error("結帳預覽的商品資料不正確");
+            }
+
+            productIds.add(item.productId);
+
+            const unitPrice = validateAmount(item.unitPrice, "商品單價");
+            const quantity = validateAmount(item.quantity, "商品數量");
+            if (quantity < 1) {
+                throw new Error("結帳預覽的商品數量不正確");
+            }
+
+            return {
+                productId: item.productId,
+                unitPrice,
+                quantity
+            };
+        });
+
         const subtotal = validateAmount(
             group.subtotal,
             "商品小計"
         );
+        const itemsSubtotal = items.reduce(
+            (sum, item) => sum + item.unitPrice * item.quantity,
+            0
+        );
+        if (!Number.isSafeInteger(itemsSubtotal) || itemsSubtotal !== subtotal) {
+            throw new Error("結帳預覽的商品小計不一致");
+        }
 
         const shippingFee = validateAmount(
             group.shippingFee,
@@ -92,7 +131,8 @@ export function normalizeCheckoutPreview(raw) {
             shippingCode: group.shippingCode,
             subtotal,
             shippingFee,
-            totalAmount
+            totalAmount,
+            items
         };
     });
 

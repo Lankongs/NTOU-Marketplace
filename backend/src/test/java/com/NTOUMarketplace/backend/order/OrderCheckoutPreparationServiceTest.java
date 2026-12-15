@@ -343,4 +343,108 @@ public class OrderCheckoutPreparationServiceTest {
     }
 
 
+    // 測試 6：商品價格變動後，必須取得最新價格
+    @Test
+    void priceChangedShouldUseLatestPrice() {
+
+        // 原本商品價格 300 元
+        Product oldProduct = createProduct(
+                20L, "二手課本", 300
+        );
+
+        // 賣家修改後價格為 400 元
+        Product newProduct = createProduct(
+                20L, "二手課本", 400
+        );
+
+        // 模擬第一次查詢舊價格，
+        // 第二次查詢新價格
+        when(productRepository.findById("book001"))
+                .thenReturn(Optional.of(oldProduct))
+                .thenReturn(Optional.of(oldProduct))
+                .thenReturn(Optional.of(newProduct))
+                .thenReturn(Optional.of(newProduct));
+
+        when(shippingService.getShippingFee(20L, "seven"))
+                .thenReturn(60);
+
+        CreateOrderRequest request =
+                new CreateOrderRequest(
+                        List.of(group("book001", 1))
+                );
+
+        // 第一次預覽
+        var first = preparationService.prepare(
+                request, 10L
+        );
+
+        assertEquals(300, first.get(0).subtotal());
+        assertEquals(360, first.get(0).totalAmount());
+
+        // 第二次預覽：取得最新價格
+        var second = preparationService.prepare(
+                request, 10L
+        );
+
+        assertEquals(400, second.get(0).subtotal());
+        assertEquals(460, second.get(0).totalAmount());
+
+        assertEquals(
+                400,
+                second.get(0).items().get(0).unitPrice()
+        );
+
+        // 兩次預覽金額應不同
+        assertNotEquals(
+                first.get(0).totalAmount(),
+                second.get(0).totalAmount()
+        );
+    }
+
+    // 測試 7：運費變動後，必須重新計算總金額
+    @Test
+    void shippingFeeChangedShouldUpdateTotal() {
+
+        Product book = createProduct(
+                20L, "二手課本", 300
+        );
+
+        when(productRepository.findById("book001"))
+                .thenReturn(Optional.of(book));
+
+        // 第一次運費 60 元，第二次變成 90 元
+        when(shippingService.getShippingFee(20L, "seven"))
+                .thenReturn(60, 90);
+
+        CreateOrderRequest request =
+                new CreateOrderRequest(
+                        List.of(group("book001", 1))
+                );
+
+        // 第一次試算
+        var first = preparationService.prepare(
+                request, 10L
+        );
+
+        assertEquals(60, first.get(0).shippingFee());
+        assertEquals(360, first.get(0).totalAmount());
+
+        // 第二次試算
+        var second = preparationService.prepare(
+                request, 10L
+        );
+
+        assertEquals(90, second.get(0).shippingFee());
+        assertEquals(390, second.get(0).totalAmount());
+
+        // 確認有重新查詢運費
+        verify(shippingService, times(2))
+                .getShippingFee(20L, "seven");
+
+        assertNotEquals(
+                first.get(0).totalAmount(),
+                second.get(0).totalAmount()
+        );
+    }
+
 }

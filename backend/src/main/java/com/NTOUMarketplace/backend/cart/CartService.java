@@ -9,6 +9,7 @@ import java.util.Map;
 
 import com.NTOUMarketplace.backend.product.Product;
 import com.NTOUMarketplace.backend.product.ProductRepository;
+import com.NTOUMarketplace.backend.auth.MemberRepository;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -19,15 +20,19 @@ public class CartService {
 
     private final CartRepository cartRepository;
     private final ProductRepository productRepository;
+    private final MemberRepository memberRepository;
 
     // 使用建構子取得資料庫操作物件
     public CartService(
             CartRepository cartRepository,
-            ProductRepository productRepository) {
+            ProductRepository productRepository,
+            MemberRepository memberRepository) {
 
         this.cartRepository = cartRepository;
         this.productRepository = productRepository;
+        this.memberRepository = memberRepository;
     }
+
 
     // ========================================
     // 取得會員的購物車
@@ -282,6 +287,8 @@ public class CartService {
         }
 
         List<CartDetailsView.Item> result = new ArrayList<>();
+        // 避免同一個賣家的多件商品重複查詢會員資料
+        Map<Long, String> sellerNameCache = new HashMap<>();
 
         for (CartItem item : cartItems) {
 
@@ -329,13 +336,28 @@ public class CartService {
                     || product.getPrice() < 0) {
                 reason = "商品價格不正確";
             }
-
+         
             Long sellerId = product.getSellerId();
-
-            // 現階段先用賣家 ID 分組，之後再補真實顯示名稱
+            // 從會員資料取得賣家的真正顯示名稱
             String sellerName = sellerId == null
                     ? "賣家資訊待補"
-                    : "賣家 #" + sellerId;
+                    : sellerNameCache.computeIfAbsent(
+                            sellerId,
+                            id -> memberRepository.findById(id)
+                                    .map(member -> {
+                                        String name = member.displayName();
+                                    
+                                        // 沒有顯示名稱時，改用會員帳號
+                                        if (name == null || name.isBlank()) {
+                                            name = member.account();
+                                        }
+                                    
+                                        return name;
+                                    })
+                                    .filter(name -> name != null && !name.isBlank())
+                                    .orElse("賣家資訊待補")
+                    );
+                
 
             result.add(new CartDetailsView.Item(
                     item.getProductId(),

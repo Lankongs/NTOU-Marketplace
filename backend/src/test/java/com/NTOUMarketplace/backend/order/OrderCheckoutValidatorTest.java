@@ -238,4 +238,81 @@ public class OrderCheckoutValidatorTest {
         // 不合法的配送方式不應查詢商品資料庫
         verifyNoInteractions(productRepository);
     }
+
+    // 測試 7：商品已被刪除，不能下單
+    @Test
+    void deletedProductShouldFail() {
+
+        when(productRepository.findById("product001"))
+                .thenReturn(Optional.empty());
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> validator.validateProducts(
+                        createRequest(1),
+                        10L
+                )
+        );
+
+        assertEquals(
+                404,
+                exception.getStatusCode().value()
+        );
+    }
+
+    // 測試 8：商品已下架，不能下單
+    @Test
+    void delistedProductShouldFail() {
+
+        Product product = mock(Product.class);
+
+        when(product.getShipping())
+                .thenReturn(List.of("meet"));
+
+        when(product.getType())
+                .thenReturn("direct");
+
+        when(product.getStatus())
+                .thenReturn("delisted");
+
+        when(productRepository.findById("product001"))
+                .thenReturn(Optional.of(product));
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> validator.validateProducts(
+                        createRequest(1),
+                        10L
+                )
+        );
+
+        assertEquals(
+                409,
+                exception.getStatusCode().value()
+        );
+    }
+
+    // 測試 9：商品庫存為 0，不能下單
+    @Test
+    void soldOutProductShouldFail() {
+
+        Product product = createProduct(20L, 0);
+
+        when(productRepository.findById("product001"))
+                .thenReturn(Optional.of(product));
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> validator.validateProducts(
+                        createRequest(1),
+                        10L
+                )
+        );
+
+        assertEquals(
+                409,
+                exception.getStatusCode().value()
+        );
+    }
+
 }
