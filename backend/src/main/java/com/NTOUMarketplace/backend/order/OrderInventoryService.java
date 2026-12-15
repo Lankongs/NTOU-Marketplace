@@ -23,6 +23,17 @@ public class OrderInventoryService {
         this.mongoTemplate = mongoTemplate;
     }
 
+    // 與建單共用交易，兩筆不同 UUID 也只有一筆能取得得標資格。
+    public Product claimAuction(String id, Long buyer, int price) {
+        Query query = Query.query(Criteria.where("id").is(id).and("type").is("auction")
+                .and("status").is("sold").and("highestBidderId").is(buyer)
+                .and("currentPrice").is(price).and("auctionOrdered").ne(true));
+        Product p = mongoTemplate.findAndModify(query, new Update().set("auctionOrdered",true),
+                FindAndModifyOptions.options().returnNew(true), Product.class);
+        if (p == null) throw new ResponseStatusException(HttpStatus.CONFLICT,"得標商品已下單或狀態變更");
+        return p;
+    }
+
     // 安全扣除指定商品的庫存
     // 檢查庫存和扣除庫存在同一次 MongoDB 更新中完成
     public Product decreaseStock(String productId, int quantity) {

@@ -31,6 +31,8 @@ public class Product {
 
     // 競標商品欄位
     private Integer startPrice;
+    private boolean auctionOrdered;
+    public boolean isAuctionOrdered() { return auctionOrdered; }
     private Integer currentPrice; // 目前最高出價
     private Integer bidIncrement;
     private Instant endTime;

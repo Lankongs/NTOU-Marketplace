@@ -50,6 +50,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/admin/**").hasRole("ADMIN")
                 .requestMatchers("/api/auction-awards/**", "/api/reports/**", "/api/moderation/**").hasRole("MEMBER")
                 .requestMatchers(HttpMethod.POST, "/api/products", "/api/products/*/bids", "/api/orders").hasRole("MEMBER")
+                .requestMatchers(HttpMethod.GET, "/api/reviews/products/*").permitAll()
                 .requestMatchers("/api/**", "/home").authenticated()
                 .anyRequest().permitAll())
             // 保留預設 Session CSRF 保護。前端先取得 token，再透過回傳的 headerName 傳送。

@@ -319,6 +319,7 @@ public class OrderCancellationService {
             TradingGuard.touch(mongoTemplate, order.getSellerId());
             boolean suspended = TradingGuard.suspended(mongoTemplate, order.getSellerId());
             for (OrderItem item : items) {
+                if (item.isAuction()) continue; // 結標後取消不會重新開標
                 Query productQuery = Query.query(
                         Criteria.where("_id")
                                 .is(item.getProductId())

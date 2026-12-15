@@ -146,6 +146,7 @@ function renderProductDetails(product) {
   if (detailEl) detailEl.hidden = false;
 
   renderBasicInfo(product);
+  document.dispatchEvent(new CustomEvent("review-product", { detail: product }));
 
   if (product.type === "direct") {
     renderDirectSection(product);
@@ -156,6 +157,15 @@ function renderProductDetails(product) {
     });
   }
 
+  document.getElementById("winner-checkout")?.remove();
+  if (product.type === "auction" && product.status === "sold" && product.isHighestBidder && !product.auctionOrdered) {
+    const btn = document.createElement("button");
+    btn.id = "winner-checkout";
+    btn.className = "btn btn-primary my-2";
+    btn.textContent = "得標商品直接結帳";
+    btn.onclick = () => window.location.assign("./checkout.html?auction=" + encodeURIComponent(product.id));
+    document.getElementById("review-summary")?.after(btn);
+  }
   void setupTrackButtons(product.id);
 }
 

@@ -803,6 +803,8 @@ function renderOrder(order) {
                     <strong>${money(total)}</strong>
                 </div>
 
+        ${order.source === "backend" && order.status !== "cancelled"
+          ? `<order-review data-id="${escapeHtml(order.id)}"></order-review>` : ""}
                 <button
                     type="button"
                     class="btn btn-outline-secondary btn-sm w-100 mt-3"

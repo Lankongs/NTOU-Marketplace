@@ -195,6 +195,8 @@ function renderOrder(order) {
           <span class="small text-muted">${escapeHtml(order.shippingMethod)} · ${order.paymentStatus === 'paid' ? '已付款' : '尚未付款'} · ${shippedLabel}</span>
           <strong>${money(subtotal + order.shippingFee)}</strong>
         </div>
+        ${order.source === "backend" && order.status !== "cancelled"
+          ? `<order-review data-id="${escapeHtml(order.id)}"></order-review>` : ""}
         <button type="button" class="btn btn-outline-secondary btn-sm w-100 mt-3" data-toggle-order="${escapeHtml(order.id)}"
           aria-expanded="${expanded}" aria-controls="detail-${escapeHtml(order.id)}">
           ${expanded ? '收合訂單詳情' : '展開訂單詳情'} <i class="bi bi-chevron-${expanded ? 'up' : 'down'} ms-1"></i>

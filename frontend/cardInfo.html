@@ -20,6 +20,8 @@
     <script type="module" src="./javascripts/topArea/initTop.js"></script>
     <script type="module" src="./javascripts/auth/member.js"></script>
     <script type="module" src="./javascripts/cardInfo.js"></script>
+    <link rel="stylesheet" href="review.css" />
+    <script type="module" src="./javascripts/review/reviews.js"></script>
   </head>
   <body>
     <!--頂層欄位（由 initTop.js 動態渲染）-->
@@ -138,6 +140,7 @@
               商品名稱：<span id="detail-name">ABC</span>
             </h3>
 
+            <div id="review-summary" class="mb-3"></div>
             <!-- 分類標籤（輔助顯示） -->
             <div class="mb-4" id="detail-tags"></div>
 
@@ -147,6 +150,7 @@
             </div>
           </div>
         </div>
+        <section id="product-reviews" class="mt-4 pt-4 border-top" hidden></section>
       </div>
     </div>
   </body>

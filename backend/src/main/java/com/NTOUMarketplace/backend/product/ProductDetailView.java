@@ -26,6 +26,7 @@ public record ProductDetailView(
         int bidCount,
         boolean hasParticipated,
         boolean isHighestBidder,
+        boolean auctionOrdered,
         Instant serverTime) {
 
     public static ProductDetailView from(Product product, Long requesterId, Instant serverTime) {
@@ -55,6 +56,7 @@ public record ProductDetailView(
             count,
             participated,
             highest,
+            highest && product.isAuctionOrdered(),
             serverTime
         );
     }

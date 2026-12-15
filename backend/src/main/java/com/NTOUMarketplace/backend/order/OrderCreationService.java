@@ -107,7 +107,9 @@ public class OrderCreationService {
             for (OrderCheckoutPreparationService.PreparedItem item
                     : prepared.items()) {
 
-                Product updatedProduct = inventoryService.decreaseStock(
+                Product updatedProduct = item.auction()
+                        ? inventoryService.claimAuction(item.productId(),buyerId,item.unitPrice())
+                        : inventoryService.decreaseStock(
                         item.productId(),
                         item.quantity()
                 );
@@ -121,15 +123,15 @@ public class OrderCreationService {
                                 updatedProduct.getName(),
                                 item.name())
                         || !Objects.equals(
-                                updatedProduct.getPrice(),
+                                item.auction() ? updatedProduct.getCurrentPrice() : updatedProduct.getPrice(),
                                 item.unitPrice())
-                        || !"direct".equals(updatedProduct.getType())
+                        || (!item.auction() && (!"direct".equals(updatedProduct.getType())
                         || !(
                                 "selling".equals(updatedProduct.getStatus())
                                 || ("sold".equals(updatedProduct.getStatus())
                                         && updatedProduct.getQuantity() != null
                                         && updatedProduct.getQuantity() == 0)
-                        )
+                        )))
                         || !OrderShippingMethods.supports(
                                 updatedProduct.getShipping(),
                                 prepared.shippingCode())) {
@@ -149,6 +151,7 @@ public class OrderCreationService {
                         item.quantity()
                 );
 
+                if (item.auction()) orderItem.markAuction();
                 orderItems.add(orderItem);
             }
 
@@ -227,7 +230,7 @@ public class OrderCreationService {
         // ========================================
         // 訂單建立後，同步扣除 MongoDB 購物車
         // ========================================
-        cartOrderSyncService.deductPurchasedItems(
+        if (!preparedOrders.get(0).items().get(0).auction()) cartOrderSyncService.deductPurchasedItems(
                 buyerId,
                 createdOrders
         );
