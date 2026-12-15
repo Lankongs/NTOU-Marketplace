@@ -3,6 +3,7 @@ import { fetchProductById } from "./product/productApi.js";
 import { isSafeImageUrl, normalizeProduct } from "./product/productFormat.js";
 import { renderDirectSection } from "./product/productDirect.js";
 import {
+  cleanupAuction,
   clearAuctionTimers,
   renderAuctionSection,
   syncServerClock,
@@ -117,7 +118,11 @@ async function refreshProductDetails(productId) {
 
 // 渲染商品詳細頁主流程
 function renderProductDetails(product) {
-  clearAuctionTimers();
+  if (!product || product.type !== "auction") {
+    cleanupAuction();
+  } else {
+    clearAuctionTimers();
+  }
   const notFoundEl = document.getElementById("product-not-found");
   const detailEl = document.getElementById("product-detail-area");
 
@@ -175,5 +180,5 @@ async function init() {
   }
 }
 
-window.addEventListener("pagehide", clearAuctionTimers);
+window.addEventListener("pagehide", cleanupAuction);
 window.addEventListener("DOMContentLoaded", init);
