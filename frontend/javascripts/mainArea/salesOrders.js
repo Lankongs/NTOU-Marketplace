@@ -578,6 +578,7 @@ function details(order) {
         <div
             class="purchase-order-detail border-top pt-3 mt-3"
             id="sales-detail-${escapeHtml(order.id)}">
+      ${order.isSharedDemo ? '' : `<a class="btn btn-outline-danger btn-sm mb-3" href="./myReports.html?orderId=${encodeURIComponent(order.id)}">舉報買家</a>`}
 
             <h5 class="h6 fw-bold">
                 商品明細

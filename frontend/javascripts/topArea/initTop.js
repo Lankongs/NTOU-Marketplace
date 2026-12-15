@@ -288,6 +288,14 @@ async function checkAuth() {
 function init() {
   renderTopNav();
   bindNavEvents();
+  api('/api/auth/me').then(({ user }) => {
+    const link = document.createElement('a');
+    link.className = 'btn btn-sm btn-outline-dark';
+    link.href = user.role === 'ADMIN' ? './admin.html' : './myReports.html';
+    link.textContent = user.role === 'ADMIN' ? '案件管理' :
+      user.tradingStatus === 'SUSPENDED' ? '交易停權 · 查看紀錄' : '我的舉報';
+    document.getElementById('user-button')?.before(link);
+  }).catch(() => {});
   initNotificationMenu();
   checkAuth();
 }

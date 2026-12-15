@@ -36,6 +36,17 @@ public class MemberRepository {
             .partial(PartialIndexFilter.of(new Document("schoolEmailKey", new Document("$type", "string")))));
     }
 
+    @org.springframework.data.mongodb.core.mapping.Document("member_roles")
+    public record Role(@Id long id, String role, java.time.Instant createdAt, String grantedBy) {}
+
+    public boolean isAdmin(long id) {
+        return mongo.exists(Query.query(Criteria.where("_id").is(id).and("role").is("ADMIN")), Role.class);
+    }
+
+    public boolean isSuspended(long id) {
+        return mongo.exists(Query.query(Criteria.where("_id").is(id).and("status").is("SUSPENDED")), "member_trading_status");
+    }
+
     public Optional<Member> find(String account) {
         // The supplied account is a literal value, never parsed as a MongoDB query.
         return Optional.ofNullable(mongo.findOne(Query.query(Criteria.where("account").is(account)), Member.class));

@@ -140,6 +140,7 @@ function renderOrder(order) {
     </div>`).join('');
   const detail = expanded ? `
     <div class="purchase-order-detail border-top pt-3 mt-3" id="detail-${order.id}">
+      ${order.isSharedDemo ? '' : `<a class="btn btn-outline-danger btn-sm mb-3" href="./myReports.html?orderId=${encodeURIComponent(order.id)}">舉報賣家</a>`}
       <h5 class="h6 fw-bold">商品明細</h5>
       ${items}
       <h5 class="h6 fw-bold mt-4">運送與付款資訊</h5>
