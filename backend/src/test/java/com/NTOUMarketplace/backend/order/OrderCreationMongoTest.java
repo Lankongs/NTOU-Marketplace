@@ -778,5 +778,89 @@ public class OrderCreationMongoTest {
         }
     }
 
+    // 測試：UUID 已取消，不能再預留相同 UUID
+    @Test
+    void cancelledUuidShouldBlockFutureCheckout() {
+
+        String requestKey = UUID.randomUUID().toString();
+
+        OrderSubmissionService service =
+                new OrderSubmissionService(submissionRepository);
+
+        // 第一步：真正寫入 MongoDB 的取消紀錄
+        OrderSubmission cancelled =
+                service.cancelSubmission(BUYER_ID, requestKey);
+
+        assertEquals("cancelled", cancelled.getStatus());
+        assertEquals(1, submissionRepository.count());
+
+        // 第二步：嘗試在 MongoDB Transaction 內
+        // 使用同一個 UUID 再次預留下單紀錄
+        ResponseStatusException error = assertThrows(
+                ResponseStatusException.class,
+                () -> transactionTemplate.execute(status ->
+                        service.reserve(BUYER_ID, requestKey)
+                )
+        );
+
+        assertEquals(
+                HttpStatus.CONFLICT,
+                error.getStatusCode()
+        );
+
+        // 第三步：確認原本的取消紀錄仍存在
+        OrderSubmission saved = submissionRepository
+                .findById(BUYER_ID + ":" + requestKey)
+                .orElseThrow();
+
+        assertEquals("cancelled", saved.getStatus());
+        assertTrue(saved.getOrderIds().isEmpty());
+
+        // 取消 UUID 不應產生訂單或通知
+        assertEquals(0, orderRepository.count());
+        assertEquals(0, outboxRepository.count());
+    }
+
+    // 測試：已完成的 UUID 不能被取消
+    @Test
+    void completedUuidShouldRejectCancellation() {
+
+        String requestKey = UUID.randomUUID().toString();
+
+        OrderSubmission submission =
+                OrderSubmission.create(BUYER_ID, requestKey);
+
+        submission.markCompleted(
+                List.of("test-order-001")
+        );
+
+        // 真正保存到 MongoDB
+        submissionRepository.insert(submission);
+
+        OrderSubmissionService service =
+                new OrderSubmissionService(submissionRepository);
+
+        ResponseStatusException error = assertThrows(
+                ResponseStatusException.class,
+                () -> service.cancelSubmission(BUYER_ID, requestKey)
+        );
+
+        assertEquals(
+                HttpStatus.CONFLICT,
+                error.getStatusCode()
+        );
+
+        // 不能把 completed 改成 cancelled
+        OrderSubmission saved = submissionRepository
+                .findById(BUYER_ID + ":" + requestKey)
+                .orElseThrow();
+
+        assertEquals("completed", saved.getStatus());
+        assertEquals(
+                List.of("test-order-001"),
+                saved.getOrderIds()
+        );
+    }
+
 
 }

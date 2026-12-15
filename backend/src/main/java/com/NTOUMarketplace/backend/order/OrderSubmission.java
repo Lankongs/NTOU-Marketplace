@@ -69,6 +69,22 @@ public class OrderSubmission {
         this.status = "completed";
     }
 
+
+    // 建立一筆已註銷的 UUID 紀錄。
+    // 保留在資料庫中，阻止同一 UUID 日後重新建立訂單。
+    public static OrderSubmission createCancelled(
+            Long buyerId,
+            String requestKey) {
+
+        OrderSubmission submission =
+                create(buyerId, requestKey);
+
+        submission.status = "cancelled";
+
+        return submission;
+    }
+
+
     public String getId() {
         return id;
     }

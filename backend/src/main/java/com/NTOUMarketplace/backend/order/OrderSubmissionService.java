@@ -104,4 +104,70 @@ public class OrderSubmissionService {
                 );
     }
 
+
+    // 註銷尚未建立訂單的結帳 UUID。
+    // 不刪除紀錄，改以 cancelled 狀態保留。
+    public OrderSubmission cancelSubmission(
+            Long buyerId,
+            String requestKey) {
+
+        if (buyerId == null || buyerId <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "請先登入"
+            );
+        }
+
+        validateRequestKey(requestKey);
+
+        String id = buyerId + ":" + requestKey;
+
+        Optional<OrderSubmission> existing =
+                repository.findById(id);
+
+        if (existing.isPresent()) {
+            OrderSubmission submission = existing.get();
+
+            if (!buyerId.equals(submission.getBuyerId())
+                    || !requestKey.equals(submission.getRequestKey())) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "結帳紀錄與目前買家不符"
+                );
+            }
+
+            if ("cancelled".equals(submission.getStatus())) {
+                return submission;
+            }
+
+            // 已完成或正在處理的紀錄，
+            // 不可以當作尚未建立訂單而直接取消。
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "原結帳已有提交紀錄，不能直接取消，請確認訂單狀態"
+            );
+        }
+
+        // 查不到紀錄時，不代表原 POST 沒有執行。
+        // 插入同一個唯一 ID 的 cancelled 紀錄，
+        // 與原 POST 的 reserve() 競爭同一個鍵。
+        OrderSubmission cancelled =
+                OrderSubmission.createCancelled(
+                        buyerId,
+                        requestKey
+                );
+
+        try {
+            return repository.insert(cancelled);
+
+        } catch (DuplicateKeyException ex) {
+            // 代表有其他請求在同時操作這個 UUID。
+            // 不可以假裝取消成功。
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "結帳狀態同時發生變動，請重新查詢"
+            );
+        }
+    }
+
 }

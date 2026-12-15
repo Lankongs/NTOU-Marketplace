@@ -1511,6 +1511,18 @@ async function checkPreviousSubmission() {
 
             return true;
         }
+        // 後端已確認這筆 UUID 正式註銷
+        if (result?.status === 'cancelled') {
+            // 取消狀態必須由後端明確確認，
+            // 不能因為查詢 404 就自行視為取消。
+            showNotice(
+                '後端已確認這筆舊結帳識別碼註銷。' +
+                '目前仍保留本機紀錄，待安全復原流程完成後即可重新結帳。',
+                'info'
+            );
+        
+            return true;
+        }
 
         // processing 或無法辨識的狀態
         showNotice(
@@ -1631,12 +1643,12 @@ recheckButton.addEventListener('click', async () => {
                 )
             );
 
-if (!hasConfirmedPrices) {
-    throw new Error(
-        '先前的結帳紀錄沒有保存完整的確認價格。' +
-        '目前不能直接重送，請先確認原訂單狀態。'
-    );
-}
+        if (!hasConfirmedPrices) {
+            throw new Error(
+                '先前的結帳紀錄沒有保存完整的確認價格。' +
+                '目前不能直接重送，請先確認原訂單狀態。'
+            );
+        }
 
         // 重新取得最新金額，不能直接沿用舊價格
         const preview = await fetchCheckoutPreview(
@@ -1916,21 +1928,17 @@ submit.addEventListener('click', async () => {
                 位賣家購買商品。
             </p>
 
-            <ul>
-                ${sellers.map((group, index) => `
-                    <li>
-                        ${escapeHTML(group.name)}：
-                        ${METHODS[group.method]}，
-                        運費 ${
-                            isDemo
-                                ? money(group.fees[group.method])
-                                : money(preview.groups[index].shippingFee)
-                        }
-                    </li>
-                `).join('')}
-            </ul>
-
-            ${officialItemDetails}
+            ${isDemo ? `
+                <ul>
+                    ${sellers.map(group => `
+                        <li>
+                            ${escapeHTML(group.name)}：
+                            ${METHODS[group.method]}，
+                            運費 ${money(group.fees[group.method])}
+                        </li>
+                    `).join('')}
+                </ul>
+            ` : officialItemDetails}
             <p class="fw-bold">
                 ${isDemo ? '前端示範' : '後端正式試算'}
                 應付總額：${total}
@@ -2058,27 +2066,34 @@ confirmButton.addEventListener('click', async () => {
             );
         }
 
-        // 未來啟用正式下單時，先重新確認價格與運費
+        // 先鎖定買家在確認視窗看過的商品單價與運費。
+        const confirmedRequest = buildConfirmedCreateOrderRequest(
+            request,
+            officialPreview
+        );
+
+        // 下單前重新試算：比對每件商品的單價、運費、數量與金額。
+        // 不使用整份 JSON 字串比較，以免無關欄位造成誤判。
         const latest = await fetchCheckoutPreview(request);
 
         if (
-            JSON.stringify(latest) !==
-            JSON.stringify(officialPreview)
+            !Array.isArray(latest?.groups) ||
+            latest.groups.length !== sellers.length ||
+            latest.groups.some((group, index) =>
+                String(group.sellerId) !==
+                String(sellers[index].sellerId)
+            )
         ) {
             invalidateOfficialPreview();
-
-            throw new Error(
-                '價格或運費已變更，請重新確認結帳金額。'
-            );
+            throw new Error('後端預覽的賣家資料已變更，請重新確認結帳。');
         }
 
-        // 使用買家已確認的後端預覽價格，
-        // 建立包含價格快照的正式請求。
-        const confirmedRequest =
-            buildConfirmedCreateOrderRequest(
-                request,
-                officialPreview
-            );
+        try {
+            assertConfirmedPricesUnchanged(confirmedRequest, latest);
+        } catch (error) {
+            invalidateOfficialPreview();
+            throw error;
+        }
         
         // 正式建立訂單只呼叫一次
         const result = await submitRealCheckout(

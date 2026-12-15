@@ -170,4 +170,127 @@ public class OrderSubmissionServiceTest {
         assertTrue(result.isEmpty());
     }
 
+    @Test
+    void cancelledSubmissionShouldNotReserveAgain() {
+
+        when(repository.insert(any(OrderSubmission.class)))
+                .thenAnswer(invocation -> {
+                    OrderSubmission submission =
+                            invocation.getArgument(0);
+
+                    if ("processing".equals(submission.getStatus())) {
+                        throw new DuplicateKeyException(
+                                "UUID already cancelled"
+                        );
+                    }
+
+                    return submission;
+                });
+
+        OrderSubmission cancelled =
+                service.cancelSubmission(1001L, REQUEST_KEY);
+
+        assertEquals("cancelled", cancelled.getStatus());
+
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> service.reserve(
+                        1001L,
+                        REQUEST_KEY
+                )
+        );
+
+        assertEquals(
+                HttpStatus.CONFLICT,
+                ex.getStatusCode()
+        );
+    }
+
+    // 測試 8：查無 UUID 時，建立取消紀錄
+    @Test
+    void missingSubmissionShouldCreateCancellationRecord() {
+
+        when(repository.findById("1001:" + REQUEST_KEY))
+                .thenReturn(java.util.Optional.empty());
+
+        when(repository.insert(any(OrderSubmission.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        OrderSubmission result =
+                service.cancelSubmission(1001L, REQUEST_KEY);
+
+        assertEquals("cancelled", result.getStatus());
+        assertEquals("1001:" + REQUEST_KEY, result.getId());
+        assertTrue(result.getOrderIds().isEmpty());
+
+        verify(repository).insert(any(OrderSubmission.class));
+    }
+
+    // 測試 9：已完成訂單不能取消
+    @Test
+    void completedSubmissionShouldNotBeCancelled() {
+
+        OrderSubmission completed =
+                OrderSubmission.create(1001L, REQUEST_KEY);
+
+        completed.markCompleted(
+                java.util.List.of("order001")
+        );
+
+        when(repository.findById("1001:" + REQUEST_KEY))
+                .thenReturn(java.util.Optional.of(completed));
+
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> service.cancelSubmission(1001L, REQUEST_KEY)
+        );
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+
+        verify(repository, never())
+                .insert(any(OrderSubmission.class));
+    }
+
+    // 測試 10：已在處理中的 UUID 不能取消
+    @Test
+    void processingSubmissionShouldNotBeCancelled() {
+
+        OrderSubmission processing =
+                OrderSubmission.create(1001L, REQUEST_KEY);
+
+        when(repository.findById("1001:" + REQUEST_KEY))
+                .thenReturn(java.util.Optional.of(processing));
+
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> service.cancelSubmission(1001L, REQUEST_KEY)
+        );
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+
+        verify(repository, never())
+                .insert(any(OrderSubmission.class));
+    }
+
+    // 測試 11：已取消 UUID 再次取消應維持原狀
+    @Test
+    void alreadyCancelledSubmissionShouldBeIdempotent() {
+
+        OrderSubmission cancelled =
+                OrderSubmission.createCancelled(1001L, REQUEST_KEY);
+
+        when(repository.findById("1001:" + REQUEST_KEY))
+                .thenReturn(java.util.Optional.of(cancelled));
+
+        OrderSubmission result =
+                service.cancelSubmission(1001L, REQUEST_KEY);
+
+        assertEquals("cancelled", result.getStatus());
+
+        // 不需要再次插入，也不能建立新訂單
+        verify(repository, never())
+                .insert(any(OrderSubmission.class));
+    }
+
+
 }
