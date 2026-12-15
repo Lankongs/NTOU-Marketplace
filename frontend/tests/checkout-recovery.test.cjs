@@ -316,3 +316,13 @@ test('舊 UUID 缺少確認價格時，不允許重送', async () => {
         oldRequest
     );
 });
+
+// 後端明確確認 UUID 註銷後，才允許清除本機提交紀錄。
+test('後端回報 cancelled：清除舊 UUID，不送出訂單', async () => {
+    const app = fixture({
+        queryResult: { status: 'cancelled', orderIds: [] }
+    });
+    await app.click();
+    assert.equal(app.postCount, 0);
+    assert.equal(app.storage.getItem('ntou_checkout_attempt_v1'), null);
+});

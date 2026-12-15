@@ -8,7 +8,8 @@ import {
 
 import {
     createOrder,
-    fetchCheckoutSubmissionStatus
+    fetchCheckoutSubmissionStatus,
+    abandonCheckoutSubmission
 } from './orderApi.js';
 import { api } from '../auth/api.js';
 
@@ -30,6 +31,8 @@ const ENABLE_REAL_CHECKOUT = true;
 
 // 同一次結帳的識別碼與請求內容
 const CHECKOUT_ATTEMPT_KEY = 'ntou_checkout_attempt_v1';
+// 真實 MongoDB 並發測試完成前保持 false。
+const ENABLE_UUID_ABANDONMENT = false;
 
 const METHODS = {
     meet: '校內面交',
@@ -144,6 +147,13 @@ recheckButton.textContent = '查詢上一筆結帳／安全重試';
 recheckButton.hidden = true;
 
 notice.insertAdjacentElement('afterend', recheckButton);
+
+const abandonButton = document.createElement('button');
+abandonButton.type = 'button';
+abandonButton.className = 'btn btn-outline-danger btn-sm mt-2 ms-2';
+abandonButton.textContent = '放棄上一筆未完成結帳';
+abandonButton.hidden = true;
+recheckButton.insertAdjacentElement('afterend', abandonButton);
 
 const demoMode = new URLSearchParams(
     window.location.search
@@ -1002,6 +1012,11 @@ function updateSummary() {
         recheckButton.hidden =
             !hasUnconfirmedCheckout() ||
             checkoutCompleted;
+
+        abandonButton.hidden =
+            !ENABLE_UUID_ABANDONMENT ||
+            !hasUnconfirmedCheckout() ||
+            checkoutCompleted;
 }
 
 
@@ -1511,16 +1526,11 @@ async function checkPreviousSubmission() {
 
             return true;
         }
-        // 後端已確認這筆 UUID 正式註銷
+        // 僅當後端明確回報 cancelled 才清除舊 UUID。
         if (result?.status === 'cancelled') {
-            // 取消狀態必須由後端明確確認，
-            // 不能因為查詢 404 就自行視為取消。
-            showNotice(
-                '後端已確認這筆舊結帳識別碼註銷。' +
-                '目前仍保留本機紀錄，待安全復原流程完成後即可重新結帳。',
-                'info'
-            );
-        
+            sessionStorage.removeItem(CHECKOUT_ATTEMPT_KEY);
+            showNotice('舊結帳已由後端確認註銷，可以重新結帳。', 'success');
+            updateSummary();
             return true;
         }
 
@@ -2297,3 +2307,60 @@ async function initializeCheckout() {
 
 void initializeCheckout();
 
+
+// UUID 安全註銷：不因 404、網路錯誤或 409 清除本機紀錄。
+abandonButton.addEventListener('click', async () => {
+    if (!ENABLE_UUID_ABANDONMENT || abandonButton.disabled || checkoutCompleted) {
+        return;
+    }
+
+    const raw = sessionStorage.getItem(CHECKOUT_ATTEMPT_KEY);
+    let saved;
+    try {
+        saved = JSON.parse(raw || 'null');
+    } catch {
+        showNotice('舊結帳紀錄無法讀取，不能安全註銷。', 'danger');
+        return;
+    }
+
+    if (!saved?.requestKey || !saved?.buyerId) {
+        showNotice('缺少舊結帳 UUID 或買家身分，不能安全註銷。', 'danger');
+        return;
+    }
+
+    const member = await api('/api/auth/me', { cache: 'no-store' }).catch(() => null);
+    if (String(member?.user?.id ?? '') !== String(saved.buyerId)) {
+        showNotice('請先使用原本的買家帳號登入。', 'danger');
+        return;
+    }
+
+    if (!window.confirm('確定放棄先前未完成的結帳？已建立的訂單不能被此操作取消。')) {
+        return;
+    }
+
+    abandonButton.disabled = true;
+    recheckButton.disabled = true;
+    try {
+        const result = await abandonCheckoutSubmission(saved.requestKey);
+        if (result?.status !== 'cancelled') {
+            throw new Error('後端未確認 UUID 已註銷，暫時保留舊紀錄。');
+        }
+        // 只清除同一次 UUID，避免非同步請求覆蓋之後建立的新結帳。
+        const current = JSON.parse(sessionStorage.getItem(CHECKOUT_ATTEMPT_KEY) || 'null');
+        if (current?.requestKey !== saved.requestKey ||
+                String(current?.buyerId) !== String(saved.buyerId)) {
+            throw new Error('目前結帳紀錄已變動，請重新整理頁面確認。');
+        }
+        sessionStorage.removeItem(CHECKOUT_ATTEMPT_KEY);
+        invalidateOfficialPreview();
+        showNotice('上一筆未完成結帳已安全註銷，請重新確認價格後下單。', 'success');
+    } catch (error) {
+        // 即使取消請求在後端成功，但回應遺失，也不能猜測結果。
+        showNotice('尚未確認舊結帳已取消：' +
+                (error?.message || '請重新查詢狀態'), 'warning');
+    } finally {
+        abandonButton.disabled = false;
+        recheckButton.disabled = false;
+        updateSummary();
+    }
+});

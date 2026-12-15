@@ -5,6 +5,7 @@ import com.NTOUMarketplace.backend.auth.MemberRepository;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -65,6 +66,45 @@ class OrderSubmissionQueryControllerTest {
 
         when(memberRepository.find("buyer01"))
                 .thenReturn(Optional.of(member));
+    }
+
+    // 取消 API 預設關閉（即使已登入也不能執行）
+    @Test
+    void cancellationIsDisabledByDefault() throws Exception {
+        mockBuyer();
+        mockMvc.perform(
+                post("/api/orders/submissions/{requestKey}/cancel", REQUEST_KEY)
+                        .principal(login())
+        ).andExpect(status().isServiceUnavailable());
+
+        verify(submissionService, never()).cancelSubmission(any(), any());
+    }
+
+    @Test
+    void cancellationReturnsCancelledOnlyAfterServiceConfirms() throws Exception {
+        mockBuyer();
+        var controller = new OrderSubmissionQueryController(submissionService, memberRepository);
+        ReflectionTestUtils.setField(controller, "abandonmentEnabled", true);
+        MockMvc enabledMvc = MockMvcBuilders.standaloneSetup(controller).build();
+        var cancelled = OrderSubmission.createCancelled(100L, REQUEST_KEY);
+        when(submissionService.cancelSubmission(100L, REQUEST_KEY)).thenReturn(cancelled);
+
+        enabledMvc.perform(
+                post("/api/orders/submissions/{requestKey}/cancel", REQUEST_KEY)
+                        .principal(login())
+        ).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("cancelled"))
+                .andExpect(jsonPath("$.orderIds").isEmpty());
+    }
+
+    @Test
+    void cancellationRejectsUnauthenticatedUserWhenEnabled() throws Exception {
+        var controller = new OrderSubmissionQueryController(submissionService, memberRepository);
+        ReflectionTestUtils.setField(controller, "abandonmentEnabled", true);
+        MockMvc enabledMvc = MockMvcBuilders.standaloneSetup(controller).build();
+        enabledMvc.perform(post("/api/orders/submissions/{requestKey}/cancel", REQUEST_KEY))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(submissionService);
     }
 
     // 測試 1：未登入不能查詢
