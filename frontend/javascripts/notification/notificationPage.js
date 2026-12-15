@@ -274,7 +274,7 @@ function initNotificationPage() {
                 const openButton = element(
                     'button',
                     'btn btn-sm btn-outline-primary',
-                    '查看訂單'
+                    ['REPORT', 'ADMIN_REPORT'].includes(notification.targetType) ? '查看紀錄' : '查看訂單'
                 );
 
                 openButton.type = 'button';

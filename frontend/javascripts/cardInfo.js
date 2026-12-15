@@ -41,6 +41,15 @@ async function loadProduct() {
   }
 
   const detail = await fetchProductById(productId);
+  const section = document.getElementById("auction-trade-section");
+  if (section && !section.querySelector("[data-report]")) {
+    const link = document.createElement("a");
+    link.dataset.report = "auction";
+    link.className = "btn btn-sm btn-outline-danger my-2";
+    link.href = "./myReports.html?productId=" + encodeURIComponent(productId);
+    link.textContent = "舉報競標交易";
+    section.append(link);
+  }
   return normalizeProduct(detail);
 }
 

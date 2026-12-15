@@ -44,7 +44,7 @@ public class AuthController {
         @NotBlank @Size(min = 8, max = 72) String password,
         @NotBlank @Email @Size(max = 254) String email
     ) {}
-    public record MemberView(long id, String account, String displayName) {}
+    public record MemberView(long id, String account, String displayName, String role, String tradingStatus) {}
 
     @GetMapping("/csrf")
     public Map<String, String> csrf(CsrfToken csrf) {
@@ -119,6 +119,8 @@ public class AuthController {
     public Map<String, MemberView> me(Authentication auth) { return Map.of("user", view(auth)); }
     private MemberView view(Authentication auth) {
         var user = members.find(auth.getName()).orElseThrow();
-        return new MemberView(user.id(), user.account(), user.displayName());
+        return new MemberView(user.id(), user.account(), user.displayName(),
+            members.isAdmin(user.id()) ? "ADMIN" : "MEMBER",
+            members.isSuspended(user.id()) ? "SUSPENDED" : "ACTIVE");
     }
 }

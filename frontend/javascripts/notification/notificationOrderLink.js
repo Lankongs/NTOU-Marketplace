@@ -73,7 +73,7 @@ export function getNotificationOrderId(notification) {
  */
 export function canOpenNotificationOrder(notification) {
 
-    return getNotificationOrderId(notification) !== null;
+    return Boolean(reportUrl(notification)) || getNotificationOrderId(notification) !== null;
 }
 
 /**
@@ -84,6 +84,8 @@ export function canOpenNotificationOrder(notification) {
  */
 export function getNotificationOrderUrl(notification) {
 
+    const report = reportUrl(notification);
+    if (report) return report;
     const orderId = getNotificationOrderId(
         notification
     );
@@ -129,4 +131,11 @@ export function openNotificationOrder(notification) {
     window.location.assign(url);
 
     return true;
+}
+
+function reportUrl(notification) {
+    if (notification?.targetType === "ADMIN_REPORT" && notification.targetId) {
+        return "./admin.html?case=" + encodeURIComponent(notification.targetId);
+    }
+    return notification?.targetType === "REPORT" ? "./myReports.html" : null;
 }
