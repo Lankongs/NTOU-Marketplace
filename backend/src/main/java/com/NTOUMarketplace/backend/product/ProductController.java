@@ -14,6 +14,7 @@ import org.springframework.security.core.Authentication;
 import com.NTOUMarketplace.backend.auth.MemberRepository;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -21,6 +22,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 @RestController
 @RequestMapping("/api/products")
@@ -28,14 +30,17 @@ public class ProductController {
 
     private final ProductService productService;
     private final AuctionService auctionService;
+    private final AuctionStreamService auctionStreamService;
     private final MemberRepository members;
 
     public ProductController(
         ProductService productService,
         AuctionService auctionService,
+        AuctionStreamService auctionStreamService,
         MemberRepository members) {
         this.productService = productService;
         this.auctionService = auctionService;
+        this.auctionStreamService = auctionStreamService;
         this.members = members;
     }
 
@@ -151,6 +156,17 @@ public class ProductController {
         Product product = productService.getProductById(id, requesterId);
         product = auctionService.settleIfExpired(product);
         return ProductDetailView.from(product, requesterId, Instant.now());
+    }
+
+    @GetMapping(value = "/{id}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter streamAuction(@PathVariable String id, Authentication auth) {
+        Long requesterId = resolveOptionalMemberId(auth);
+        Product product = productService.getProductById(id, requesterId);
+        product = auctionService.settleIfExpired(product);
+        if (!"auction".equals(product.getType())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "只有競標商品支援即時串流。");
+        }
+        return auctionStreamService.subscribe(product);
     }
 
     @PostMapping("/{id}/bids")

@@ -71,6 +71,15 @@ export function setProductFilter(filter) {
   renderSelfCards();
 }
 
+function isSoldProduct(product) {
+  return (
+    product.status === "sold" ||
+    (product.type === "direct" &&
+      product.quantity != null &&
+      Number(product.quantity) <= 0)
+  );
+}
+
 /**
  * 串接後端上下架 API（PATCH /api/products/{id}/delist、/relist），目前前端僅開放直購商品操作。
  */
@@ -81,7 +90,7 @@ async function toggleProductStatus(productId, buttonEl) {
   const target = myProducts.find((c) => String(c.id) === idKey);
   if (!target) return;
 
-  if (target.status === "sold") {
+  if (isSoldProduct(target)) {
     alert("此商品已售出，無法切換上下架狀態！");
     return;
   }
@@ -177,9 +186,11 @@ export function renderSelfCards() {
 
   const filtered = myProducts.filter((product) => {
     if (currentFilter === "全部商品") return true;
-    if (currentFilter === "販售中") return product.status === "selling" || product.status === "active";
-    if (currentFilter === "已下架") return product.status === "delisted";
-    if (currentFilter === "已售出") return product.status === "sold";
+    if (currentFilter === "販售中") {
+      return !isSoldProduct(product) && (product.status === "selling" || product.status === "active");
+    }
+    if (currentFilter === "已下架") return !isSoldProduct(product) && product.status === "delisted";
+    if (currentFilter === "已售出") return isSoldProduct(product);
     if (currentFilter === "直購商品") return product.type === "direct";
     if (currentFilter === "競標商品") return product.type === "auction";
     return true;
@@ -194,8 +205,8 @@ export function renderSelfCards() {
   if (emptyState) emptyState.hidden = true;
 
   filtered.forEach((product) => {
-    const isDelisted = product.status === "delisted";
-    const isSold = product.status === "sold";
+    const isSold = isSoldProduct(product);
+    const isDelisted = !isSold && product.status === "delisted";
     const isStatusBusy = pendingStatusIds.has(String(product.id));
 
     const col = document.createElement("div");

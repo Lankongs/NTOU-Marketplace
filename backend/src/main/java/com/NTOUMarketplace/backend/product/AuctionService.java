@@ -32,16 +32,19 @@ public class AuctionService {
     private final ProductRepository productRepository;
     private final MongoTemplate mongoTemplate;
     private final NotificationService notificationService;
+    private final AuctionStreamService auctionStreamService;
 
     private record SettlementResult(Product product, boolean settledNow) {}
 
     public AuctionService(
             ProductRepository productRepository,
             MongoTemplate mongoTemplate,
-            NotificationService notificationService) {
+            NotificationService notificationService,
+            AuctionStreamService auctionStreamService) {
         this.productRepository = productRepository;
         this.mongoTemplate = mongoTemplate;
         this.notificationService = notificationService;
+        this.auctionStreamService = auctionStreamService;
     }
 
     @PostConstruct
@@ -131,6 +134,7 @@ public class AuctionService {
         }
 
         notifySellerBidPlaced(updated);
+        broadcastBidSafely(updated);
         return updated;
     }
 
@@ -223,6 +227,7 @@ public class AuctionService {
 
         if (settled != null) {
             notifyAuctionSettled(settled);
+            broadcastEndedSafely(settled);
             return new SettlementResult(settled, true);
         }
 
@@ -340,6 +345,22 @@ public class AuctionService {
             } catch (RuntimeException ex) {
                 log.warn("結標成功但建立賣家結標通知失敗: productId={}", settled.getId(), ex);
             }
+        }
+    }
+
+    private void broadcastBidSafely(Product updated) {
+        try {
+            auctionStreamService.broadcastBid(updated);
+        } catch (RuntimeException ex) {
+            log.warn("出價成功但推播即時價格失敗: productId={}", updated.getId(), ex);
+        }
+    }
+
+    private void broadcastEndedSafely(Product settled) {
+        try {
+            auctionStreamService.broadcastEnded(settled);
+        } catch (RuntimeException ex) {
+            log.warn("結標成功但推播即時結標事件失敗: productId={}", settled.getId(), ex);
         }
     }
 

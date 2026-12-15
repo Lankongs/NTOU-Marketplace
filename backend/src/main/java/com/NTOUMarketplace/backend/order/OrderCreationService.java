@@ -105,7 +105,7 @@ public class OrderCreationService {
                         item.quantity()
                 );
 
-                // 再次確認商品資訊沒有發生不允許的變化
+                // 再次確認商品資訊沒有發生不允許的變化（剛買完最後一件時允許已轉為 sold 且庫存為 0）
                 if (updatedProduct == null
                         || !Objects.equals(
                                 updatedProduct.getSellerId(),
@@ -117,7 +117,12 @@ public class OrderCreationService {
                                 updatedProduct.getPrice(),
                                 item.unitPrice())
                         || !"direct".equals(updatedProduct.getType())
-                        || !"selling".equals(updatedProduct.getStatus())
+                        || !(
+                                "selling".equals(updatedProduct.getStatus())
+                                || ("sold".equals(updatedProduct.getStatus())
+                                        && updatedProduct.getQuantity() != null
+                                        && updatedProduct.getQuantity() == 0)
+                        )
                         || !OrderShippingMethods.supports(
                                 updatedProduct.getShipping(),
                                 prepared.shippingCode())) {

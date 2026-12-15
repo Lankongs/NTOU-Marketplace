@@ -168,4 +168,47 @@ public class OrderInventoryServiceTest {
 
         verifyNoInteractions(mongoTemplate);
     }
+
+    // 測試 6：扣減後庫存歸零時，應同步將商品狀態轉為 sold
+    @Test
+    void shouldMarkProductSoldWhenStockReachesZero() {
+
+        Product zeroStockProduct = createProduct(0);
+        Product soldProduct = mock(Product.class);
+        when(soldProduct.getQuantity()).thenReturn(0);
+        when(soldProduct.getStatus()).thenReturn("sold");
+
+        when(mongoTemplate.findAndModify(
+                any(Query.class),
+                any(Update.class),
+                any(FindAndModifyOptions.class),
+                eq(Product.class)
+        )).thenReturn(zeroStockProduct, soldProduct);
+
+        Product result = inventoryService.decreaseStock(
+                "product001",
+                2
+        );
+
+        assertNotNull(result);
+        assertEquals(0, result.getQuantity());
+        assertEquals("sold", result.getStatus());
+
+        var updateCaptor =
+                org.mockito.ArgumentCaptor.forClass(Update.class);
+        verify(mongoTemplate, times(2)).findAndModify(
+                any(Query.class),
+                updateCaptor.capture(),
+                any(FindAndModifyOptions.class),
+                eq(Product.class)
+        );
+
+        var secondSet = (org.bson.Document)
+                updateCaptor.getAllValues()
+                        .get(1)
+                        .getUpdateObject()
+                        .get("$set");
+        assertNotNull(secondSet);
+        assertEquals("sold", secondSet.getString("status"));
+    }
 }

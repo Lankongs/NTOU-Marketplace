@@ -1,5 +1,6 @@
 import { api, post } from '../auth/api.js';
 import { initNotificationMenu } from '../notification/notificationMenu.js';
+import { buildFilterNavigationUrl } from '../product/browseFilters.mjs';
 
 const CURRENT_CATEGORY = "last_page";
 const NAV_HTML = `
@@ -33,10 +34,22 @@ const NAV_HTML = `
             篩選
           </button>
           <ul class="dropdown-menu" aria-labelledby="filterDropdown">
-            <li><a class="dropdown-item" href="#">依日期排序</a></li>
-            <li><a class="dropdown-item" href="#">依熱門度</a></li>
+            <li><h6 class="dropdown-header">交易模式</h6></li>
+            <li><button type="button" class="dropdown-item" data-filter-key="type" data-filter-value="">全部模式</button></li>
+            <li><button type="button" class="dropdown-item" data-filter-key="type" data-filter-value="direct">直購</button></li>
+            <li><button type="button" class="dropdown-item" data-filter-key="type" data-filter-value="auction">競標</button></li>
             <li><hr class="dropdown-divider" /></li>
-            <li><a class="dropdown-item" href="#">進階篩選...</a></li>
+            <li><h6 class="dropdown-header">商品狀態</h6></li>
+            <li><button type="button" class="dropdown-item" data-filter-key="status" data-filter-value="">全部狀態</button></li>
+            <li><button type="button" class="dropdown-item" data-filter-key="status" data-filter-value="selling">販售中</button></li>
+            <li><button type="button" class="dropdown-item" data-filter-key="status" data-filter-value="sold">已售出</button></li>
+            <li><hr class="dropdown-divider" /></li>
+            <li><h6 class="dropdown-header">價格排序</h6></li>
+            <li><button type="button" class="dropdown-item" data-filter-key="sort" data-filter-value="">預設排序</button></li>
+            <li><button type="button" class="dropdown-item" data-filter-key="sort" data-filter-value="price_asc">價格由低到高</button></li>
+            <li><button type="button" class="dropdown-item" data-filter-key="sort" data-filter-value="price_desc">價格由高到低</button></li>
+            <li><hr class="dropdown-divider" /></li>
+            <li><button type="button" class="dropdown-item text-danger" id="clear-product-filters">清除篩選條件</button></li>
           </ul>
         </div>
       </div>
@@ -145,22 +158,52 @@ function bindNavEvents() {
     });
   }
 
-  // 搜尋表單：包含送出按鈕與 Enter 事件（公開）
+  // 共用搜尋欄：把使用者輸入帶到首頁，首頁會用 keyword 呼叫後端。
+  const searchInput = document.getElementById("cart-search");
   const searchButton = document.getElementById("cart-search-button");
-  if (searchButton) {
-    searchButton.addEventListener("click", () => {
-      window.location.assign("./index.html");
-    });
+  if (searchInput) {
+    searchInput.value = new URLSearchParams(window.location.search).get("keyword") || "";
   }
 
-  const searchPlacehold = document.getElementById("cart-search");
-  if (searchPlacehold) {
-    searchPlacehold.addEventListener("keydown", (event) => {
-      if (event.key === 'Enter') {
-        window.location.assign("./index.html");
-      }
-    });
+  function submitSearch() {
+    const keyword = searchInput?.value.trim() || "";
+    // 新搜尋從全站開始，不沿用上一個分類；之後可再切換側邊欄縮小範圍。
+    sessionStorage.setItem(CURRENT_CATEGORY, "推薦");
+    const params = new URLSearchParams();
+    if (keyword) params.set("keyword", keyword);
+    const query = params.toString();
+    window.location.assign(`./index.html${query ? `?${query}` : ""}`);
   }
+
+  searchButton?.addEventListener("click", submitSearch);
+  searchInput?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      submitSearch();
+    }
+  });
+
+  // 只調整被選中的篩選項目，保留其他條件與搜尋關鍵字。
+  document.querySelectorAll("[data-filter-key]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const keyword = searchInput?.value.trim() || "";
+      const url = buildFilterNavigationUrl(window.location.search, {
+        key: button.dataset.filterKey,
+        value: button.dataset.filterValue,
+        keyword,
+      });
+      window.location.assign(url);
+    });
+  });
+
+  // 清除類型、狀態和排序，保留搜尋關鍵字（與既有行為一致）。
+  document.getElementById("clear-product-filters")?.addEventListener("click", () => {
+    const keyword = searchInput?.value.trim() || "";
+    window.location.assign(buildFilterNavigationUrl(window.location.search, {
+      clear: true,
+      keyword,
+    }));
+  });
 
   // 頂層「會員按鈕」：若已登入跳轉至 selfPage.html，非登入跳轉至 login.html
   const userButton = document.getElementById("user-button");
