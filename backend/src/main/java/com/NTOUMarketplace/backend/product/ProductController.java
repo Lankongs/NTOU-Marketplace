@@ -32,6 +32,7 @@ public class ProductController {
     private final AuctionService auctionService;
     private final AuctionStreamService auctionStreamService;
     private final DirectProductStreamService directProductStreamService;
+    private final ProductCatalogStreamService productCatalogStreamService;
     private final MemberRepository members;
 
     public ProductController(
@@ -39,11 +40,13 @@ public class ProductController {
         AuctionService auctionService,
         AuctionStreamService auctionStreamService,
         DirectProductStreamService directProductStreamService,
+        ProductCatalogStreamService productCatalogStreamService,
         MemberRepository members) {
         this.productService = productService;
         this.auctionService = auctionService;
         this.auctionStreamService = auctionStreamService;
         this.directProductStreamService = directProductStreamService;
+        this.productCatalogStreamService = productCatalogStreamService;
         this.members = members;
     }
 
@@ -167,6 +170,11 @@ public class ProductController {
         Product product = productService.getProductById(id, requesterId);
         product = auctionService.settleIfExpired(product);
         return ProductDetailView.from(product, requesterId, Instant.now());
+    }
+
+    @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter streamCatalog() {
+        return productCatalogStreamService.subscribe();
     }
 
     @GetMapping(value = "/{id}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)

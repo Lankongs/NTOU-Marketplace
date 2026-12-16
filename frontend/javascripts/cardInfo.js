@@ -155,11 +155,13 @@ function renderProductDetails(product) {
     renderDirectSection(product, {
       onRenderProduct: renderProductDetails,
       onRefreshProduct: refreshProductDetails,
+      onBasicInfoUpdate: renderBasicInfo,
     });
   } else if (product.type === "auction") {
     renderAuctionSection(product, {
       onRenderProduct: renderProductDetails,
       onRefreshProduct: refreshProductDetails,
+      onBasicInfoUpdate: renderBasicInfo,
     });
   }
 

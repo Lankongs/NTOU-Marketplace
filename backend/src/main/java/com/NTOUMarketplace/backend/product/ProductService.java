@@ -8,6 +8,7 @@ import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import com.NTOUMarketplace.backend.moderation.TradingGuard;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -33,6 +34,8 @@ public class ProductService {
     private final MongoTemplate mongoTemplate;
     private final ProductImageService imageService;
     private final DirectProductStreamService directProductStreamService;
+    private final AuctionStreamService auctionStreamService;
+    private final ProductCatalogStreamService productCatalogStreamService;
 
     public ProductService(
             ProductRepository productRepository,
@@ -40,11 +43,33 @@ public class ProductService {
             MongoTemplate mongoTemplate,
             ProductImageService imageService,
             DirectProductStreamService directProductStreamService) {
+        this(
+            productRepository,
+            queryRepository,
+            mongoTemplate,
+            imageService,
+            directProductStreamService,
+            null,
+            null
+        );
+    }
+
+    @Autowired
+    public ProductService(
+            ProductRepository productRepository,
+            ProductQueryRepository queryRepository,
+            MongoTemplate mongoTemplate,
+            ProductImageService imageService,
+            DirectProductStreamService directProductStreamService,
+            AuctionStreamService auctionStreamService,
+            ProductCatalogStreamService productCatalogStreamService) {
         this.productRepository = productRepository;
         this.queryRepository = queryRepository;
         this.mongoTemplate = mongoTemplate;
         this.imageService = imageService;
         this.directProductStreamService = directProductStreamService;
+        this.auctionStreamService = auctionStreamService;
+        this.productCatalogStreamService = productCatalogStreamService;
     }
 
     @org.springframework.transaction.annotation.Transactional(transactionManager = "mongoTransactionManager")
@@ -79,19 +104,23 @@ public class ProductService {
 
         if ("direct".equals(normalizedType)) {
             validateDirectPricing(price, quantity);
-            return productRepository.insert(Product.createDirect(
+            Product created = productRepository.insert(Product.createDirect(
                 sellerId, normalizedName, normalizedDesc,
                 normalizedShipping, normalizedImage, normalizedTags,
                 price, quantity
             ));
+            TradingGuard.afterCommit(() -> broadcastCatalogUpsertSafely(created));
+            return created;
         }
 
         int normalizedRestricted = validateAuctionFields(startPrice, bidIncrement, endTime, restrictedMinutes);
-        return productRepository.insert(Product.createAuction(
+        Product created = productRepository.insert(Product.createAuction(
             sellerId, normalizedName, normalizedDesc,
             normalizedShipping, normalizedImage, normalizedTags,
             startPrice, bidIncrement, endTime, normalizedRestricted
         ));
+        TradingGuard.afterCommit(() -> broadcastCatalogUpsertSafely(created));
+        return created;
     }
 
     @org.springframework.transaction.annotation.Transactional(transactionManager = "mongoTransactionManager")
@@ -238,7 +267,12 @@ public class ProductService {
             TradingGuard.afterCommit(() -> cleanupReplacedImage(beforeUpdate.getImage(), normalizedImage));
             Product updated = productRepository.findById(normalizedId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到商品"));
-            TradingGuard.afterCommit(() -> broadcastDirectStockSafely(updated));
+            TradingGuard.afterCommit(() -> {
+                broadcastDirectStockSafely(updated);
+                if (!"delisted".equals(updated.getStatus())) {
+                    broadcastCatalogUpsertSafely(updated);
+                }
+            });
             return updated;
         }
 
@@ -319,8 +353,15 @@ public class ProductService {
 
         if (beforeUpdate != null) {
             TradingGuard.afterCommit(() -> cleanupReplacedImage(beforeUpdate.getImage(), normalizedImage));
-            return productRepository.findById(normalizedId)
+            Product updated = productRepository.findById(normalizedId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到商品"));
+            if (!"delisted".equals(updated.getStatus())) {
+                TradingGuard.afterCommit(() -> {
+                    broadcastAuctionUpdatedSafely(updated);
+                    broadcastCatalogUpsertSafely(updated);
+                });
+            }
+            return updated;
         }
 
         throwProductUpdateFailure(normalizedId, sellerId);
@@ -422,8 +463,15 @@ public class ProductService {
             Product.class
         );
         if (updated != null) {
-            if ("direct".equals(updated.getType()) && "delisted".equals(updated.getStatus())) {
-                broadcastDirectEndedSafely(updated);
+            if ("delisted".equals(updated.getStatus())) {
+                TradingGuard.afterCommit(() -> {
+                    if ("direct".equals(updated.getType())) {
+                        broadcastDirectEndedSafely(updated);
+                    }
+                    broadcastCatalogRemoveSafely(updated);
+                });
+            } else if ("selling".equals(updated.getStatus())) {
+                TradingGuard.afterCommit(() -> broadcastCatalogUpsertSafely(updated));
             }
             return updated;
         }
@@ -536,10 +584,46 @@ public class ProductService {
     }
 
     private void broadcastDirectEndedSafely(Product product) {
+        if (directProductStreamService == null) {
+            return;
+        }
         try {
             directProductStreamService.broadcastEnded(product);
         } catch (RuntimeException ex) {
             log.warn("下架直購商品成功但推播結束事件失敗: productId={}", product.getId(), ex);
+        }
+    }
+
+    private void broadcastAuctionUpdatedSafely(Product product) {
+        if (auctionStreamService == null) {
+            return;
+        }
+        try {
+            auctionStreamService.broadcastUpdated(product);
+        } catch (RuntimeException ex) {
+            log.warn("編輯競標商品成功但推播詳情更新失敗: productId={}", product.getId(), ex);
+        }
+    }
+
+    private void broadcastCatalogUpsertSafely(Product product) {
+        if (productCatalogStreamService == null) {
+            return;
+        }
+        try {
+            productCatalogStreamService.broadcastUpsert(product);
+        } catch (RuntimeException ex) {
+            log.warn("異動商品成功但推播公開列表更新失敗: productId={}", product.getId(), ex);
+        }
+    }
+
+    private void broadcastCatalogRemoveSafely(Product product) {
+        if (productCatalogStreamService == null) {
+            return;
+        }
+        try {
+            productCatalogStreamService.broadcastRemove(product);
+        } catch (RuntimeException ex) {
+            log.warn("下架商品成功但推播公開列表移除失敗: productId={}", product.getId(), ex);
         }
     }
 
