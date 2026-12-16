@@ -141,6 +141,21 @@ public class OrderNotificationSchedulerTriggerTest {
         }
     }
 
+    @Test
+    void committedOrdersDispatchWithoutWaitingForScheduler() {
+        contextRunner.withPropertyValues(
+                "order.notifications.scheduler-enabled=true",
+                "order.notifications.initial-delay-ms=60000"
+        ).run(context -> {
+            assertNull(context.getStartupFailure());
+            context.publishEvent(new OrderNotificationFastDispatcher.OrdersCommitted(List.of(ORDER_ID)));
+
+            assertTrue(context.getBean(CountDownLatch.class).await(2, TimeUnit.SECONDS));
+            verify(context.getBean(MongoTemplate.class), never()).find(
+                    any(Query.class), eq(OrderNotificationOutbox.class));
+        });
+    }
+
     // ==========================================
     // 測試：Spring 排程器真的會自動觸發 Worker
     // ==========================================

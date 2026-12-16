@@ -1,3 +1,4 @@
+import { ORDER_NOTIFICATIONS_CHANGED } from '../notification/notificationMenu.js';
 import { getPreviewOrders, applyPreviewAction, hasRequestedCancellation, PREVIEW_EVENT } from './orderPreviewStore.js';
 import {
     fetchPurchaseOrders,
@@ -290,19 +291,24 @@ function render() {
  * 此函式只查詢資料，
  * 不會建立、取消或修改訂單。
  */
-async function loadBackendOrders() {
+let loadRevision = 0;
+async function loadBackendOrders(quiet = false) {
     if (demoMode) {
         return;
     }
 
-    ordersLoading = true;
-    ordersError = "";
-
-    render();
+    const revision = ++loadRevision;
+    const showLoading = !quiet || ordersLoading || Boolean(ordersError);
+    if (showLoading) {
+        ordersLoading = true;
+        ordersError = "";
+        render();
+    }
 
     try {
         // 取得後端原始 Order 陣列
         const response = await fetchPurchaseOrders();
+        if (revision !== loadRevision) return;
 
         // 轉換成前端卡片需要的欄位
         backendOrders = normalizePurchaseOrders(
@@ -315,11 +321,13 @@ async function loadBackendOrders() {
             error
         );
 
+        if (revision !== loadRevision || !showLoading) return;
         backendOrders = [];
 
         ordersError =
             "無法取得購買訂單";
     } finally {
+        if (revision !== loadRevision) return;
         ordersLoading = false;
 
         render();
@@ -553,6 +561,7 @@ function init() {
       render();
 
   } else {
+      window.addEventListener(ORDER_NOTIFICATIONS_CHANGED, () => loadBackendOrders(true));
       // 一般模式：讀取真實購買訂單
       loadBackendOrders();
   }

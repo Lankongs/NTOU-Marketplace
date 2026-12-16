@@ -289,3 +289,12 @@
     margin: 16px;
   }
 }
+
+.ntou-notification-content {
+  overflow-wrap: anywhere;
+}
+
+.ntou-notification-menu-item-content .ntou-notification-time {
+  display: inline-block;
+  margin-right: 12px;
+}

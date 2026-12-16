@@ -20,6 +20,8 @@ import {
     normalizeSalesOrders
 } from './orderSalesAdapter.js';
 
+import { ORDER_NOTIFICATIONS_CHANGED } from '../notification/notificationMenu.js';
+
 /**
  * 我的銷售訂單
  *
@@ -204,6 +206,7 @@ let backendOrders = [];
 
 let backendLoading = !demoMode;
 let backendLoadError = '';
+let backendLoadRevision = 0;
 
 // 原本的卡片展開狀態
 const expanded = new Set();
@@ -236,14 +239,18 @@ function findOrder(id) {
 /**
  * 從後端取得目前登入賣家的訂單。
  */
-async function loadBackendOrders() {
-    backendLoading = true;
-    backendLoadError = '';
-
-    render();
+async function loadBackendOrders(quiet = false) {
+    const revision = ++backendLoadRevision;
+    const showLoading = !quiet || backendLoading || Boolean(backendLoadError);
+    if (showLoading) {
+        backendLoading = true;
+        backendLoadError = '';
+        render();
+    }
 
     try {
         const response = await fetchSalesOrders();
+        if (revision !== backendLoadRevision) return;
 
         // 將後端資料轉換成既有卡片使用的格式
         backendOrders = normalizeSalesOrders(response);
@@ -251,7 +258,7 @@ async function loadBackendOrders() {
         backendLoading = false;
         backendLoadError = '';
 
-        notice('');
+        if (showLoading) notice('');
         render();
 
         // 通知 orderDeepLink.js：
@@ -261,6 +268,7 @@ async function loadBackendOrders() {
         );
 
     } catch (error) {
+        if (revision !== backendLoadRevision || !showLoading) return;
         backendLoading = false;
 
         backendLoadError =
@@ -1451,6 +1459,11 @@ function init() {
     // 只有一般模式呼叫真實後端 API
     if (!demoMode) {
         loadBackendOrders();
+
+        // 即時更新列表，操作中的訂單會在操作完成後重新讀取。
+        window.addEventListener(ORDER_NOTIFICATIONS_CHANGED, () => {
+            if (!backendActionBusy) loadBackendOrders(true);
+        });
     }
 }
 

@@ -6,10 +6,12 @@ import {
 } from './notificationApi.js';
 
 import {
-    syncNotificationMenu
+    syncNotificationMenu,
+    ORDER_NOTIFICATIONS_CHANGED
 } from './notificationMenu.js';
 
 import {
+    orderNoticeText,
     canOpenNotificationOrder,
     openNotificationOrder
 } from './notificationOrderLink.js';
@@ -74,6 +76,7 @@ function initNotificationPage() {
     let notifications = [];
     let available = false;
     let busy = false;
+    let liveReloadQueued = false;
     let noticeTimer = null;
     let pageVisible = true;
 
@@ -191,6 +194,7 @@ function initNotificationPage() {
         }
 
         for (const notification of notifications) {
+            const display = orderNoticeText(notification);
             const unread =
                 notification.readAt == null;
 
@@ -218,7 +222,7 @@ function initNotificationPage() {
             const title = element(
                 'h2',
                 'ntou-notifications-item-title',
-                notification.title || '通知'
+                display.title
             );
 
             const label = element(
@@ -259,7 +263,7 @@ function initNotificationPage() {
                 element(
                     'p',
                     'ntou-notification-content',
-                    notification.content || ''
+                    display.content
                 ),
                 time
             );
@@ -332,15 +336,15 @@ function initNotificationPage() {
     // 6. 從後端讀取通知
     // ======================================
 
-    async function load() {
-        available = false;
+    async function load(quiet) {
+        if (!quiet) available = false;
 
         if (!notifications.length) {
             summary.textContent =
                 '查看你的最新通知與已讀狀態';
         }
 
-        showStatus('通知載入中…');
+        if (!quiet) showStatus('通知載入中…');
         updateButtons();
 
         try {
@@ -357,6 +361,7 @@ function initNotificationPage() {
 
         } catch (error) {
             if (error.status === 401) {
+                available = false;
                 showNotice('');
 
                 showStatus(
@@ -366,7 +371,7 @@ function initNotificationPage() {
 
                 syncNotificationMenu(null);
 
-            } else {
+            } else if (!quiet) {
                 showStatus(
                     '通知載入失敗，請稍後重試',
                     { canRetry: true }
@@ -379,19 +384,28 @@ function initNotificationPage() {
         }
     }
 
-    async function reload() {
+    function finishRequest() {
+        busy = false;
+        updateButtons();
+        if (liveReloadQueued && pageVisible) {
+            liveReloadQueued = false;
+            reload(true);
+        }
+    }
+
+    async function reload(quiet = false) {
         if (busy) {
+            if (quiet) liveReloadQueued = true;
             return;
         }
 
         busy = true;
-        showNotice('');
+        if (!quiet) showNotice('');
 
         try {
-            await load();
+            await load(quiet);
         } finally {
-            busy = false;
-            updateButtons();
+            finishRequest();
         }
     }
 
@@ -513,8 +527,7 @@ function initNotificationPage() {
             }
 
         } finally {
-            busy = false;
-            updateButtons();
+            finishRequest();
         }
     }
 
@@ -529,8 +542,12 @@ function initNotificationPage() {
 
     retry.addEventListener(
         'click',
-        reload
+        () => reload()
     );
+
+    window.addEventListener(ORDER_NOTIFICATIONS_CHANGED, () => {
+        if (pageVisible) reload(true);
+    });
 
     window.addEventListener(
         'pagehide',

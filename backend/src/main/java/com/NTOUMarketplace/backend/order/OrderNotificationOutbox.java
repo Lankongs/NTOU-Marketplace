@@ -18,6 +18,24 @@ public class OrderNotificationOutbox {
 
     private String productId;
     private String productName;
+    private String orderSummary;
+
+    void describeItems(java.util.List<OrderItem> items) {
+        orderSummary = summarize(items);
+    }
+
+    public static String summarize(java.util.List<OrderItem> items) {
+        OrderItem first = items.get(0);
+        String summary = first.getName() + " ×" + first.getQuantity();
+        if (items.size() > 1) {
+            summary += "，另有 " + (items.size() - 1) + " 項商品";
+        }
+        return summary;
+    }
+
+    public String getOrderSummary() {
+        return orderSummary;
+    }
 
     // pending：等待派送或重試
     // processing：正在處理

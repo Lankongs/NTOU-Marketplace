@@ -16,6 +16,8 @@ import com.NTOUMarketplace.backend.auth.MemberRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.ApplicationEventPublisherAware;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,7 +26,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
-public class OrderCreationService {
+public class OrderCreationService implements ApplicationEventPublisherAware {
 
     private static final Logger log = LoggerFactory.getLogger(OrderCreationService.class);
 
@@ -37,6 +39,8 @@ public class OrderCreationService {
     private final CartOrderSyncService cartOrderSyncService;
     private final DirectProductStreamService directProductStreamService;
     private final ProductCatalogStreamService productCatalogStreamService;
+
+    private ApplicationEventPublisher events;
 
     // 新增：訂單通知待處理紀錄的 Repository
     private final OrderNotificationOutboxRepository outboxRepository;
@@ -112,6 +116,11 @@ public class OrderCreationService {
         this.cartOrderSyncService = cartOrderSyncService;
         this.directProductStreamService = directProductStreamService;
         this.productCatalogStreamService = productCatalogStreamService;
+    }
+
+    @Override
+    public void setApplicationEventPublisher(ApplicationEventPublisher events) {
+        this.events = events;
     }
 
     public void cancelDeniedAttempt(Long buyerId, String requestKey) {
@@ -282,6 +291,8 @@ public class OrderCreationService {
                             firstItem.getName()
                     );
 
+            event.describeItems(orderItems);
+
             // 使用 insert，避免覆蓋已有的通知事件
             // 這裡只儲存待通知紀錄，不會立即通知賣家
             OrderNotificationOutbox savedEvent =
@@ -318,11 +329,24 @@ public class OrderCreationService {
                     "結帳提交紀錄更新失敗");
         }
 
+        if (events != null && TransactionSynchronizationManager.isSynchronizationActive()) {
+            var dispatch = new OrderNotificationFastDispatcher.OrdersCommitted(
+                    List.copyOf(createdOrderIds));
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    try {
+                        events.publishEvent(dispatch);
+                    } catch (RuntimeException ex) {
+                        log.warn("訂單已成立，即時派送交由通知排程處理", ex);
+                    }
+                }
+            });
+        }
+
         // 交易提交後推播直購商品最新庫存（避免交易回滾時誤推播）
         scheduleStockBroadcastAfterCommit(List.copyOf(updatedProductsById.values()));
 
-        // 方法結束後，Spring 交易管理器才會提交 Transaction
-        // 目前不呼叫 NotificationService
         return List.copyOf(createdOrders);
     }
 

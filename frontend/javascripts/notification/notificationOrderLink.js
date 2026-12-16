@@ -22,15 +22,14 @@ const ORDER_ID_PREFIX = "order-placed:";
 /**
  * 取得通知對應的訂單 ID。
  *
- * 僅處理「收到新訂單」通知，
- * 這類通知的收件者為賣家。
+ * 支援新訂單及買賣雙方的狀態通知。
  */
 export function getNotificationOrderId(notification) {
 
     if (
         !notification ||
         typeof notification !== "object" ||
-        notification.type !== ORDER_NOTIFICATION_TYPE
+        ![ORDER_NOTIFICATION_TYPE, "PURCHASE_UPDATED", "SALE_UPDATED"].includes(notification.type)
     ) {
         return null;
     }
@@ -106,7 +105,7 @@ export function getNotificationOrderUrl(notification) {
 
     url.searchParams.set(
         "view",
-        "sales"
+        notification.type === "PURCHASE_UPDATED" ? "purchase" : "sales"
     );
 
     url.searchParams.set(
@@ -149,4 +148,23 @@ function winnerUrl(notification) {
     return notification?.type === "AUCTION_WON" && notification.targetType === "PRODUCT" && notification.targetId
         ? "./checkout.html?auction=" + encodeURIComponent(notification.targetId)
         : null;
+}
+
+// 編號只在鈴鐺選單縮短，導覽仍讀取原始通知。
+export function orderNoticeText(notification, compact = false) {
+    const id = getNotificationOrderId(notification);
+    const content = notification.content || '';
+    const title = notification.title || '通知';
+    if (!id) return { title, content };
+
+    const actor = notification.type === 'PURCHASE_UPDATED' ? '賣家' : '買家';
+    const number = compact ? '#' + id.slice(-8).toUpperCase() : id;
+    // 舊版通知將商品寫在句子中，有些只保存商品名稱。
+    const legacy = content.match(/^(?:你的商品)?「([\s\S]+)」(?:已有人下單|對方.*|賣家.*|買家.*)，請查看訂單詳情。$/u);
+    const summary = legacy ? '商品：' + legacy[1] : content;
+    return {
+        title: title.replace(/^對方/u, actor),
+        content: ['訂單編號：' + number, summary.replace(/ ×(\d+)(?=，另有|$)/u, ' × $1')]
+            .filter(Boolean).join('\n')
+    };
 }
