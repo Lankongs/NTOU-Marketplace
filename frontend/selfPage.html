@@ -334,7 +334,7 @@
                 <div id="edit-tags-error" class="text-danger small mt-1" hidden>請至少選擇一個商品標籤。</div>
               </div>
 
-              <div class="mb-3">
+              <div class="mb-3" id="edit-prod-price-container">
                 <label
                   for="edit-prod-price"
                   class="form-label fw-semibold"
@@ -365,6 +365,43 @@
                   min="1"
                   value="1"
                 />
+              </div>
+
+              <!-- 競標中唯讀規則資訊 -->
+              <div class="alert alert-secondary py-2 px-3 small mb-3" id="edit-auction-readonly-container" hidden>
+                <div class="fw-semibold mb-1">競標規則與時間（競標中不可編輯）</div>
+                <div>起標價：NT$ <span id="edit-auction-ro-start-price">0</span></div>
+                <div>每標最低增額：NT$ <span id="edit-auction-ro-increment">1</span></div>
+                <div>壓哨限制分鐘數：<span id="edit-auction-ro-restricted">0</span> 分鐘</div>
+                <div>競標截止時間：<span id="edit-auction-ro-endtime">未指定</span></div>
+              </div>
+
+              <!-- 流標競標可編輯欄位 -->
+              <div id="edit-auction-fields-container" hidden>
+                <div class="mb-3">
+                  <label for="edit-auction-start-price" class="form-label fw-semibold">
+                    起標價 (NT$) <span class="text-danger">*</span>
+                  </label>
+                  <input type="number" class="form-control" id="edit-auction-start-price" min="0" step="1" />
+                </div>
+                <div class="mb-3">
+                  <label for="edit-auction-bid-increment" class="form-label fw-semibold">
+                    每標最低增額 (NT$) <span class="text-danger">*</span>
+                  </label>
+                  <input type="number" class="form-control" id="edit-auction-bid-increment" min="1" step="1" />
+                </div>
+                <div class="mb-3">
+                  <label for="edit-auction-end-time" class="form-label fw-semibold">
+                    競標截止時間 <span class="text-danger">*</span>
+                  </label>
+                  <input type="datetime-local" class="form-control" id="edit-auction-end-time" />
+                </div>
+                <div class="mb-3">
+                  <label for="edit-auction-restricted-minutes" class="form-label fw-semibold">
+                    壓哨限制分鐘數（最後僅曾出價者可出價，0 表示不限制）
+                  </label>
+                  <input type="number" class="form-control" id="edit-auction-restricted-minutes" min="0" step="1" value="0" />
+                </div>
               </div>
 
               <div class="mb-3">

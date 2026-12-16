@@ -9,6 +9,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -123,6 +124,31 @@ class ProductEditHttpTests extends MongoIntegrationTest {
         return json.writeValueAsString(body);
     }
 
+    private String auctionPayload(
+            String name,
+            String desc,
+            List<String> shipping,
+            String image,
+            List<String> tags,
+            Integer startPrice,
+            Integer bidIncrement,
+            Instant endTime,
+            Integer restrictedMinutes) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("name", name);
+        body.put("desc", desc);
+        body.put("shipping", shipping);
+        if (image != null) {
+            body.put("image", image);
+        }
+        body.put("tags", tags);
+        if (startPrice != null) body.put("startPrice", startPrice);
+        if (bidIncrement != null) body.put("bidIncrement", bidIncrement);
+        if (endTime != null) body.put("endTime", endTime.toString());
+        if (restrictedMinutes != null) body.put("restrictedMinutes", restrictedMinutes);
+        return json.writeValueAsString(body);
+    }
+
     @Test
     void verifiesDirectProductEditHttpFlowAndSecurity() throws Exception {
         long sellerId = members.find("demo").orElseThrow().id();
@@ -166,12 +192,59 @@ class ProductEditHttpTests extends MongoIntegrationTest {
                 .append("sellerId", sellerId)
                 .append("type", "auction")
                 .append("name", "競標單車")
+                .append("desc", "原競標描述")
                 .append("shipping", List.of("校內面交"))
+                .append("image", "/api/products/images/auction-orig-1")
                 .append("tags", List.of("運動"))
                 .append("status", "selling")
                 .append("startPrice", 1000)
-                .append("currentPrice", 1000)
-                .append("bidIncrement", 50),
+                .append("currentPrice", 1200)
+                .append("bidIncrement", 50)
+                .append("restrictedMinutes", 5)
+                .append("endTime", Instant.now().plusSeconds(3600))
+                .append("bidCount", 2)
+                .append("highestBidderId", sellerId + 9),
+
+            new Document("_id", "edit-auction-delisted")
+                .append("sellerId", sellerId)
+                .append("type", "auction")
+                .append("name", "流標相機")
+                .append("desc", "流標前描述")
+                .append("shipping", List.of("校內面交"))
+                .append("image", "/api/products/images/auction-delisted-orig")
+                .append("tags", List.of("電子"))
+                .append("status", "delisted")
+                .append("startPrice", 2000)
+                .append("currentPrice", 2000)
+                .append("bidIncrement", 100)
+                .append("restrictedMinutes", 0)
+                .append("endTime", Instant.now().minusSeconds(600))
+                .append("bidCount", 0)
+                .append("auctionClosed", true),
+
+            new Document("_id", "edit-auction-sold")
+                .append("sellerId", sellerId)
+                .append("type", "auction")
+                .append("name", "已結標電腦")
+                .append("shipping", List.of("校內面交"))
+                .append("tags", List.of("電子"))
+                .append("status", "sold")
+                .append("startPrice", 5000)
+                .append("currentPrice", 5500)
+                .append("bidIncrement", 100)
+                .append("endTime", Instant.now().minusSeconds(300)),
+
+            new Document("_id", "edit-auction-expired")
+                .append("sellerId", sellerId)
+                .append("type", "auction")
+                .append("name", "已到期競標")
+                .append("shipping", List.of("校內面交"))
+                .append("tags", List.of("運動"))
+                .append("status", "selling")
+                .append("startPrice", 500)
+                .append("currentPrice", 500)
+                .append("bidIncrement", 50)
+                .append("endTime", Instant.now().minusSeconds(60)),
 
             new Document("_id", "edit-other-seller")
                 .append("sellerId", sellerId + 1)
@@ -257,17 +330,80 @@ class ProductEditHttpTests extends MongoIntegrationTest {
             put("/api/products/edit-other-seller", validBody, token).statusCode()
         );
 
-        // 7. 已售出商品與競標商品回傳 409
+        // 7. 已售出商品與已結束競標商品回傳 409
         assertEquals(
             409,
             put("/api/products/edit-direct-sold", validBody, token).statusCode()
         );
         assertEquals(
             409,
-            put("/api/products/edit-auction", validBody, token).statusCode()
+            put("/api/products/edit-auction-sold", validBody, token).statusCode()
+        );
+        assertEquals(
+            409,
+            put("/api/products/edit-auction-expired", validBody, token).statusCode()
         );
 
-        // 8. 不存在商品回傳 404
+        // 8. 競標中商品僅可更新基本資訊，價格/增額/時間/倒數限制皆不可被修改
+        Instant attemptedEndTime = Instant.now().plusSeconds(7200);
+        String activeAuctionEditBody = auctionPayload(
+            "更新後競標單車",
+            "九五成新",
+            List.of("校內面交", "郵寄包裹"),
+            "/api/products/images/auction-new-1",
+            List.of("運動", "娛樂"),
+            9999,
+            500,
+            attemptedEndTime,
+            30
+        );
+        var activeAuctionResp = put("/api/products/edit-auction", activeAuctionEditBody, token);
+        assertEquals(200, activeAuctionResp.statusCode(), activeAuctionResp.body());
+        JsonNode activeAuctionUpdated = json.readTree(activeAuctionResp.body());
+        assertEquals("更新後競標單車", activeAuctionUpdated.get("name").asText());
+        assertEquals("九五成新", activeAuctionUpdated.get("desc").asText());
+        assertEquals("/api/products/images/auction-new-1", activeAuctionUpdated.get("image").asText());
+        assertEquals(1000, activeAuctionUpdated.get("startPrice").asInt());
+        assertEquals(1200, activeAuctionUpdated.get("currentPrice").asInt());
+        assertEquals(50, activeAuctionUpdated.get("bidIncrement").asInt());
+        assertEquals(5, activeAuctionUpdated.get("restrictedMinutes").asInt());
+        assertEquals(2, activeAuctionUpdated.get("bidCount").asInt());
+
+        // 9. 流標 (delisted) 競標商品可編輯全部欄位並重置競標狀態
+        Instant newAuctionEndTime = Instant.now().plusSeconds(5400);
+        String delistedAuctionEditBody = auctionPayload(
+            "重新設定流標相機",
+            "降價重開準備中",
+            List.of("校內面交", "超商取貨 (7-11 / 全家)"),
+            null,
+            List.of("電子"),
+            1500,
+            100,
+            newAuctionEndTime,
+            10
+        );
+        var delistedAuctionResp = put("/api/products/edit-auction-delisted", delistedAuctionEditBody, token);
+        assertEquals(200, delistedAuctionResp.statusCode(), delistedAuctionResp.body());
+        JsonNode delistedAuctionUpdated = json.readTree(delistedAuctionResp.body());
+        assertEquals("重新設定流標相機", delistedAuctionUpdated.get("name").asText());
+        assertEquals("/api/products/images/auction-delisted-orig", delistedAuctionUpdated.get("image").asText());
+        assertEquals("delisted", delistedAuctionUpdated.get("status").asText());
+        assertEquals(1500, delistedAuctionUpdated.get("startPrice").asInt());
+        assertEquals(1500, delistedAuctionUpdated.get("currentPrice").asInt());
+        assertEquals(100, delistedAuctionUpdated.get("bidIncrement").asInt());
+        assertEquals(10, delistedAuctionUpdated.get("restrictedMinutes").asInt());
+        assertEquals(0, delistedAuctionUpdated.get("bidCount").asInt());
+        assertFalse(delistedAuctionUpdated.get("auctionClosed").asBoolean());
+
+        // 10. 流標競標商品傳入無效競標參數回傳 400
+        assertEquals(400, put("/api/products/edit-auction-delisted",
+            auctionPayload("流標相機", "", List.of("校內面交"), null, List.of("電子"),
+                1500, 100, Instant.now().minusSeconds(60), 0), token).statusCode());
+        assertEquals(400, put("/api/products/edit-auction-delisted",
+            auctionPayload("流標相機", "", List.of("校內面交"), null, List.of("電子"),
+                1500, 0, Instant.now().plusSeconds(3600), 0), token).statusCode());
+
+        // 11. 不存在商品回傳 404
         assertEquals(
             404,
             put("/api/products/not-existing-id", validBody, token).statusCode()

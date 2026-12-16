@@ -96,12 +96,12 @@ async function toggleProductStatus(productId, buttonEl) {
     return;
   }
 
-  if (target.type !== "direct") {
-    alert("目前僅支援下架／重新上架直購商品！");
+  const willDelist = target.status !== "delisted";
+  if (willDelist && target.type !== "direct") {
+    alert("競標中商品不可下架！");
     return;
   }
 
-  const willDelist = target.status !== "delisted";
   const actionText = willDelist ? "下架" : "重新上架";
 
   if (!confirm(`確定要將「${target.name || "此商品"}」${actionText}嗎？`)) return;
@@ -208,8 +208,37 @@ export function renderSelfCards() {
   filtered.forEach((product) => {
     const isSold = isSoldProduct(product);
     const isDelisted = !isSold && product.status === "delisted";
-    const closed = isDelisted && product.type === "auction" && (product.auctionClosed || product.highestBidderId || Date.parse(product.endTime) <= Date.now());
+    const isAuctionSelling = product.type === "auction" && !isSold && !isDelisted;
+    const isAuctionExpiredSelling =
+      isAuctionSelling && Boolean(product.endTime) && Date.parse(product.endTime) <= Date.now();
+    const isAuctionHold = product.type === "auction" && Boolean(product.auctionHold);
+    const closed =
+      isDelisted &&
+      product.type === "auction" &&
+      (product.auctionClosed || product.highestBidderId || Date.parse(product.endTime) <= Date.now());
     const isStatusBusy = pendingStatusIds.has(String(product.id));
+    const canEdit = !isSold && !isAuctionExpiredSelling && !isAuctionHold;
+    const disableToggle = isSold || closed || isStatusBusy || isAuctionSelling;
+
+    let editDisabledTitle = "";
+    if (isSold) editDisabledTitle = "已售出商品無法編輯";
+    else if (isAuctionHold) editDisabledTitle = "此競標商品目前遭停權暫停，無法編輯";
+    else if (isAuctionExpiredSelling) editDisabledTitle = "競標已截止，無法編輯";
+
+    let toggleLabel = `<i class="bi ${isDelisted ? "bi-arrow-up-circle" : isSold ? "bi-check-circle" : "bi-arrow-down-circle"} me-1"></i>${isDelisted ? "重新上架" : isSold ? "已售出" : "下架"}`;
+    let toggleTitle = "";
+    if (isStatusBusy) {
+      toggleLabel = "處理中…";
+      toggleTitle = "處理中";
+    } else if (isSold) {
+      toggleTitle = "已售出商品無法切換上下架";
+    } else if (isAuctionSelling) {
+      toggleLabel = "競標中不可下架";
+      toggleTitle = "競標中商品不可下架";
+    } else if (closed) {
+      toggleLabel = "已流標，請先編輯";
+      toggleTitle = "請先編輯並設定新的競標時間後再重新上架";
+    }
 
     const col = document.createElement("div");
     col.className = "col";
@@ -258,11 +287,11 @@ export function renderSelfCards() {
           <p class="card-text text-secondary small mb-3">運送方式：${safeShipping}</p>
 
           <div class="mt-auto pt-2 border-top d-flex gap-2 justify-content-between">
-            <button type="button" class="btn btn-outline-primary btn-sm flex-fill btn-edit" data-id="${safeId}" ${isSold ? 'disabled title="已售出商品無法編輯"' : ""}>
+            <button type="button" class="btn btn-outline-primary btn-sm flex-fill btn-edit" data-id="${safeId}" ${!canEdit ? `disabled title="${escapeHTML(editDisabledTitle)}"` : ""}>
               <i class="bi bi-pencil-square me-1"></i>編輯
             </button>
-            <button type="button" class="btn ${isDelisted ? "btn-outline-success" : isSold ? "btn-outline-secondary" : "btn-outline-warning"} btn-sm flex-fill btn-toggle-status" data-id="${safeId}" data-delisted="${isDelisted}" ${isSold || closed || isStatusBusy ? `disabled title="${isSold ? "已售出商品無法切換上下架" : "處理中"}"` : ""}>
-              ${closed ? "已結束，請重新刊登" : isStatusBusy ? "處理中…" : `<i class="bi ${isDelisted ? "bi-arrow-up-circle" : isSold ? "bi-check-circle" : "bi-arrow-down-circle"} me-1"></i>${isDelisted ? "重新上架" : isSold ? "已售出" : "下架"}`}
+            <button type="button" class="btn ${isDelisted ? "btn-outline-success" : isSold || isAuctionSelling ? "btn-outline-secondary" : "btn-outline-warning"} btn-sm flex-fill btn-toggle-status" data-id="${safeId}" data-delisted="${isDelisted}" ${disableToggle ? `disabled title="${escapeHTML(toggleTitle)}"` : ""}>
+              ${toggleLabel}
             </button>
             <button type="button" class="btn btn-outline-danger btn-sm btn-delete" data-id="${safeId}" title="刪除商品">
               <i class="bi bi-trash"></i>

@@ -70,7 +70,11 @@ public class ProductController {
         String image,
         List<String> tags,
         Integer price,
-        Integer quantity
+        Integer quantity,
+        Integer startPrice,
+        Integer bidIncrement,
+        Instant endTime,
+        Integer restrictedMinutes
     ) {}
 
     public record PlaceBidRequest(Integer amount) {}
@@ -114,7 +118,7 @@ public class ProductController {
         var member = members.find(auth.getName()).orElseThrow(() ->
             new ResponseStatusException(HttpStatus.UNAUTHORIZED, "會員已不存在，請重新登入。"));
 
-        Product updated = productService.updateDirectProduct(
+        Product updated = productService.updateProduct(
             id,
             member.id(),
             body.name(),
@@ -123,7 +127,11 @@ public class ProductController {
             body.image(),
             body.tags(),
             body.price(),
-            body.quantity()
+            body.quantity(),
+            body.startPrice(),
+            body.bidIncrement(),
+            body.endTime(),
+            body.restrictedMinutes()
         );
         return ResponseEntity.ok(updated);
     }

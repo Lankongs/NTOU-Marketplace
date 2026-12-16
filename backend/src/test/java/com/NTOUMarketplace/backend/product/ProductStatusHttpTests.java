@@ -134,6 +134,15 @@ class ProductStatusHttpTests extends MongoIntegrationTest {
                     .append("name", "其他賣家的商品")
                     .append("type", "direct")
                     .append("price", 800)
+                    .append("status", "selling"),
+
+                new Document("_id", "http-own-auction")
+                    .append("sellerId", sellerId)
+                    .append("name", "我的競標商品")
+                    .append("type", "auction")
+                    .append("startPrice", 500)
+                    .append("currentPrice", 500)
+                    .append("bidIncrement", 50)
                     .append("status", "selling")
             )
         );
@@ -257,5 +266,19 @@ class ProductStatusHttpTests extends MongoIntegrationTest {
                 token
             ).statusCode()
         );
+
+        // 12. 競標中商品不可手動下架（回傳 409）
+        assertEquals(
+            409,
+            patch(
+                "/api/products/http-own-auction/delist",
+                token
+            ).statusCode()
+        );
+        Document auctionDoc = mongo.getCollection("products")
+            .find(new Document("_id", "http-own-auction"))
+            .first();
+        assertNotNull(auctionDoc);
+        assertEquals("selling", auctionDoc.getString("status"));
     }
 }

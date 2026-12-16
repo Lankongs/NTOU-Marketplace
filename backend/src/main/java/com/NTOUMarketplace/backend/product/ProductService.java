@@ -105,6 +105,38 @@ public class ProductService {
             List<String> tags,
             Integer price,
             Integer quantity) {
+        return updateProduct(
+            productId,
+            sellerId,
+            name,
+            desc,
+            shipping,
+            image,
+            tags,
+            price,
+            quantity,
+            null,
+            null,
+            null,
+            null
+        );
+    }
+
+    @org.springframework.transaction.annotation.Transactional(transactionManager = "mongoTransactionManager")
+    public Product updateProduct(
+            String productId,
+            Long sellerId,
+            String name,
+            String desc,
+            List<String> shipping,
+            String image,
+            List<String> tags,
+            Integer price,
+            Integer quantity,
+            Integer startPrice,
+            Integer bidIncrement,
+            Instant endTime,
+            Integer restrictedMinutes) {
 
         requireAuthenticatedSeller(sellerId);
         TradingGuard.requireActive(mongoTemplate, sellerId);
@@ -120,6 +152,58 @@ public class ProductService {
         List<String> normalizedTags = requireTags(tags);
         // image 為 null 代表本次未更換照片，保留原圖
         String normalizedImage = image != null ? validateImagePath(image) : null;
+
+        Product existing = productRepository.findById(normalizedId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到商品"));
+
+        if (existing.getSellerId() == null || !existing.getSellerId().equals(sellerId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "你沒有權限修改這項商品");
+        }
+
+        if ("direct".equals(existing.getType())) {
+            return updateDirectProductInternal(
+                normalizedId,
+                sellerId,
+                normalizedName,
+                normalizedDesc,
+                normalizedShipping,
+                normalizedImage,
+                normalizedTags,
+                price,
+                quantity
+            );
+        }
+
+        if ("auction".equals(existing.getType())) {
+            return updateAuctionProductInternal(
+                existing,
+                normalizedId,
+                sellerId,
+                normalizedName,
+                normalizedDesc,
+                normalizedShipping,
+                normalizedImage,
+                normalizedTags,
+                startPrice,
+                bidIncrement,
+                endTime,
+                restrictedMinutes
+            );
+        }
+
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "商品目前的狀態不允許此操作");
+    }
+
+    private Product updateDirectProductInternal(
+            String normalizedId,
+            Long sellerId,
+            String normalizedName,
+            String normalizedDesc,
+            List<String> normalizedShipping,
+            String normalizedImage,
+            List<String> normalizedTags,
+            Integer price,
+            Integer quantity) {
         validateDirectPricing(price, quantity);
 
         // 原子比對商品 ID、賣家 ID、直購類型且非已售出（販售中、已下架與舊資料皆可編輯）
@@ -154,11 +238,92 @@ public class ProductService {
             TradingGuard.afterCommit(() -> cleanupReplacedImage(beforeUpdate.getImage(), normalizedImage));
             Product updated = productRepository.findById(normalizedId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到商品"));
-            broadcastDirectStockSafely(updated);
+            TradingGuard.afterCommit(() -> broadcastDirectStockSafely(updated));
             return updated;
         }
 
-        throwDirectUpdateFailure(normalizedId, sellerId);
+        throwProductUpdateFailure(normalizedId, sellerId);
+        return null; // unreachable
+    }
+
+    private Product updateAuctionProductInternal(
+            Product existing,
+            String normalizedId,
+            Long sellerId,
+            String normalizedName,
+            String normalizedDesc,
+            List<String> normalizedShipping,
+            String normalizedImage,
+            List<String> normalizedTags,
+            Integer startPrice,
+            Integer bidIncrement,
+            Instant endTime,
+            Integer restrictedMinutes) {
+
+        boolean isDelisted = "delisted".equals(existing.getStatus());
+        Update update = new Update()
+            .set("name", normalizedName)
+            .set("desc", normalizedDesc)
+            .set("shipping", normalizedShipping)
+            .set("tags", normalizedTags);
+
+        if (normalizedImage != null) {
+            update.set("image", normalizedImage);
+        }
+
+        Query query;
+        if (isDelisted) {
+            int normalizedRestricted = validateAuctionFields(startPrice, bidIncrement, endTime, restrictedMinutes);
+            query = Query.query(
+                Criteria.where("_id").is(normalizedId)
+                    .and("sellerId").is(sellerId)
+                    .and("type").is("auction")
+                    .and("status").is("delisted")
+                    .and("auctionHold").ne(true)
+            );
+            update
+                .set("startPrice", startPrice)
+                .set("currentPrice", startPrice)
+                .set("bidIncrement", bidIncrement)
+                .set("endTime", endTime)
+                .set("restrictedMinutes", normalizedRestricted)
+                .set("bidCount", 0)
+                .set("highestBidderId", null)
+                .set("participantIds", List.of())
+                .set("auctionClosed", false)
+                .set("auctionOrdered", false);
+        } else {
+            Instant now = Instant.now();
+            query = Query.query(
+                new Criteria().andOperator(
+                    Criteria.where("_id").is(normalizedId),
+                    Criteria.where("sellerId").is(sellerId),
+                    Criteria.where("type").is("auction"),
+                    new Criteria().orOperator(
+                        Criteria.where("status").is("selling"),
+                        Criteria.where("status").exists(false),
+                        Criteria.where("status").is(null)
+                    ),
+                    Criteria.where("auctionClosed").ne(true),
+                    Criteria.where("endTime").gt(now)
+                )
+            );
+        }
+
+        Product beforeUpdate = mongoTemplate.findAndModify(
+            query,
+            update,
+            FindAndModifyOptions.options().returnNew(false),
+            Product.class
+        );
+
+        if (beforeUpdate != null) {
+            TradingGuard.afterCommit(() -> cleanupReplacedImage(beforeUpdate.getImage(), normalizedImage));
+            return productRepository.findById(normalizedId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到商品"));
+        }
+
+        throwProductUpdateFailure(normalizedId, sellerId);
         return null; // unreachable
     }
 
@@ -245,6 +410,7 @@ public class ProductService {
                     Criteria.where("type").is("auction").and("endTime").gt(Instant.now())
                             .and("highestBidderId").is(null)));
         } else {
+            query.addCriteria(Criteria.where("type").is("direct"));
             query.addCriteria(Criteria.where("highestBidderId").is(null));
         }
         Update update = new Update().set("status", newStatus);
@@ -267,6 +433,9 @@ public class ProductService {
 
         if (product.getSellerId() == null || !product.getSellerId().equals(sellerId)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "你沒有權限修改這項商品");
+        }
+        if (delist && "auction".equals(product.getType())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "競標中商品不可下架");
         }
         throw new ResponseStatusException(HttpStatus.CONFLICT, "商品目前的狀態不允許此操作");
     }
@@ -386,18 +555,24 @@ public class ProductService {
         }
     }
 
-    private void throwDirectUpdateFailure(String productId, Long sellerId) {
+    private void throwProductUpdateFailure(String productId, Long sellerId) {
         Product product = productRepository.findById(productId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到商品"));
 
         if (product.getSellerId() == null || !product.getSellerId().equals(sellerId)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "你沒有權限修改這項商品");
         }
-        if (!"direct".equals(product.getType())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "目前僅支援編輯直購商品");
-        }
         if ("sold".equals(product.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "已售出商品無法編輯");
+        }
+        if ("auction".equals(product.getType())) {
+            if ("delisted".equals(product.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "此競標商品目前遭停權暫停，無法編輯");
+            }
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "競標已結束或目前狀態不允許編輯");
+        }
+        if (!"direct".equals(product.getType())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "不支援編輯此商品類型");
         }
         throw new ResponseStatusException(HttpStatus.CONFLICT, "商品目前的狀態不允許此操作");
     }
