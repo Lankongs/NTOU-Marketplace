@@ -23,7 +23,7 @@ public class SecurityConfig {
     @Bean UserDetailsService members(MemberRepository repository) {
         return account -> {
             var member = repository.find(account).orElseThrow(() -> new UsernameNotFoundException("帳號或密碼錯誤"));
-            return User.withUsername(member.account()).password(member.passwordHash()).roles("MEMBER").build();
+            return User.withUsername(member.account()).password(member.passwordHash()).roles(repository.isAdmin(member.id()) ? "ADMIN" : "MEMBER").build();
         };
     }
     @Bean AuthenticationManager authenticationManager(UserDetailsService users, PasswordEncoder encoder) {
@@ -46,7 +46,11 @@ public class SecurityConfig {
                 .requestMatchers("/api/auth/csrf", "/api/auth/login").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/auth/register").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/products/mine").authenticated()
-                .requestMatchers(HttpMethod.GET, "/api/products", "/api/products/*", "/api/products/images/*").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/products", "/api/products/*", "/api/products/images/*", "/api/products/*/stream").permitAll()
+                .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                .requestMatchers("/api/auction-awards/**", "/api/reports/**", "/api/moderation/**").hasRole("MEMBER")
+                .requestMatchers(HttpMethod.POST, "/api/products", "/api/products/*/bids", "/api/orders").hasRole("MEMBER")
+                .requestMatchers(HttpMethod.GET, "/api/reviews/products/*").permitAll()
                 .requestMatchers("/api/**", "/home").authenticated()
                 .anyRequest().permitAll())
             // 保留預設 Session CSRF 保護。前端先取得 token，再透過回傳的 headerName 傳送。

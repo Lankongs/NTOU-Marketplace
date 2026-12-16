@@ -23,11 +23,16 @@ public class Product {
     private String status = "selling"; // 預設販售中
 
     // 直購商品欄位
+    private boolean auctionClosed;
+    public boolean isAuctionClosed() { return auctionClosed; }
+
     private Integer price;
     private Integer quantity;
 
     // 競標商品欄位
     private Integer startPrice;
+    private boolean auctionOrdered;
+    public boolean isAuctionOrdered() { return auctionOrdered; }
     private Integer currentPrice; // 目前最高出價
     private Integer bidIncrement;
     private Instant endTime;

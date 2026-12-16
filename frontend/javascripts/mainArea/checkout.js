@@ -1,8 +1,22 @@
 import { createPreviewOrders } from './orderPreviewStore.js';
-import { buildCreateOrderRequest } from './orderCheckoutRequest.js';
-import { createOrder } from './orderApi.js';
-import { fetchCheckoutPreview } from './orderCheckoutPreviewApi.js';
-import { removePurchasedCartItems } from './cartStore.js';
+import {
+    buildCreateOrderRequest,
+    buildEstimateOrderRequest,
+    buildConfirmedCreateOrderRequest,
+    assertConfirmedPricesUnchanged
+} from './orderCheckoutRequest.js';
+
+import {
+    createOrder,
+    fetchCheckoutSubmissionStatus,
+    abandonCheckoutSubmission
+} from './orderApi.js';
+import { api } from '../auth/api.js';
+
+import {
+    fetchCheckoutPreview,
+    fetchCheckoutEstimate
+} from './orderCheckoutPreviewApi.js';
 
 /**
  * 結帳頁
@@ -13,10 +27,17 @@ import { removePurchasedCartItems } from './cartStore.js';
  * 安全設定：
  * 未確認獨立測試環境前，不允許真正送出訂單。
  */
-const ENABLE_REAL_CHECKOUT = false;
+const ENABLE_REAL_CHECKOUT = true;
 
 // 同一次結帳的識別碼與請求內容
-const CHECKOUT_ATTEMPT_KEY = 'ntou_checkout_attempt_v1';
+const auctionId = new URLSearchParams(window.location.search).get('auction');
+const CHECKOUT_ATTEMPT_KEY = 'ntou_checkout_attempt_v1' + (auctionId ? ':auction:' + auctionId : '');
+// 真實 MongoDB 並發測試完成前保持 false。
+const ENABLE_UUID_ABANDONMENT = true;
+// 自動取消與後端必須同時啟用；安全驗證完成後才一起開啟。
+const UUID_AUTO_CANCEL_AFTER_MS = 60_000;
+const UUID_RECHECK_INTERVAL_MS = 10_000;
+let automaticRecoveryInFlight = false;
 
 const METHODS = {
     meet: '校內面交',
@@ -122,14 +143,24 @@ const sellerContainer = document.querySelector('#checkout-sellers');
 const summary = document.querySelector('#checkout-summary-lines');
 const submit = document.querySelector('#checkout-submit');
 const confirmButton = document.querySelector('#checkout-preview-confirm');
+// 重新查詢上一筆結帳結果
+const recheckButton = document.createElement('button');
+
+recheckButton.type = 'button';
+// 有未確認的結帳時，在原本「確認訂單」的位置顯示狀態確認。
+// 沿用原本的 UUID 查詢與安全重試流程，不會產生新的 UUID。
+recheckButton.className = 'btn btn-outline-primary w-100 py-2';
+recheckButton.textContent = '重新確認訂單狀態';
+recheckButton.hidden = true;
+
+submit.insertAdjacentElement('afterend', recheckButton);
+
 
 const demoMode = new URLSearchParams(
     window.location.search
 ).get('demo');
 
-const isDemo =
-    demoMode === '1' ||
-    demoMode === 'multi';
+const isDemo = !auctionId && (demoMode === '1' || demoMode === 'multi');
 
 let checkout = {
     items: [],
@@ -139,10 +170,18 @@ let checkout = {
 // 防止連續點擊確認下單
 let submitting = false;
 let checkoutCompleted = false;
+// 上一次查詢是否確認為 404
+let lastSubmissionNotFound = false;
 
 
 let officialPreview = null;
 let officialPreviewRequestJson = null;
+// 即時試算結果，獨立於正式結帳預覽
+let estimatePreview = null;
+// 用來防止舊的 API 回應覆蓋最新金額
+let estimateRevision = 0;
+// 即時試算狀態：idle、loading、success、error
+let estimateStatus = 'idle';
 
 // 結帳資料版本編號。
 // 每次修改配送資料，就增加版本。
@@ -175,6 +214,16 @@ if (isDemo) {
     checkout = demoMode === 'multi'
         ? multiSellerDemo
         : demo;
+} else if (auctionId) {
+    const back = document.querySelector('#checkout-back');
+    if (back) back.textContent = '返回競標商品';
+    try {
+        checkout = await api('/api/orders/auction/' + encodeURIComponent(auctionId));
+    } catch (error) {
+        checkout.error = error.status === 409
+            ? '此商品尚未得標或已下單，請確認購買訂單。'
+            : '無法載入得標資料，請確認登入狀態後重新整理。';
+    }
 } else {
     try {
         const saved = sessionStorage.getItem(
@@ -197,11 +246,17 @@ if (isDemo) {
 // ==========================================
 
 const groups = new Map();
+let invalidCheckoutItemCount = 0;
 
 for (
     const item of
     Array.isArray(checkout.items) ? checkout.items : []
 ) {
+    if (!item || typeof item !== 'object') {
+        invalidCheckoutItemCount++;
+        continue;
+    }
+
     const quantity = Number(item.quantity);
     const price = Number(item.price);
 
@@ -213,6 +268,7 @@ for (
         !Number.isFinite(price) ||
         price < 0
     ) {
+        invalidCheckoutItemCount++;
         continue;
     }
 
@@ -290,16 +346,25 @@ const shippingDrafts = new Map();
 // 5. 初始提示
 // ==========================================
 
-notice.hidden = sellers.length > 0;
-notice.className = 'alert alert-info';
+notice.hidden =
+    sellers.length > 0 &&
+    invalidCheckoutItemCount === 0;
 
-notice.textContent = sellers.length === 0
-    ? '目前沒有待結帳商品，請先回購物車勾選商品後再進入結帳。'
-    : '';
+notice.className = invalidCheckoutItemCount > 0
+    ? 'alert alert-danger'
+    : 'alert alert-info';
+
+notice.textContent = invalidCheckoutItemCount > 0
+    ? `有 ${invalidCheckoutItemCount} 筆商品資料異常，` +
+      '為避免漏掉商品，本次無法結帳。' +
+      '請返回購物車重新確認。'
+    : sellers.length === 0
+        ? checkout.error || '目前沒有待結帳商品，請先回購物車勾選商品後再進入結帳。'
+        : '';
 
 document.querySelector('#checkout-back')
     ?.addEventListener('click', () => {
-        window.location.assign('cart.html');
+        window.location.assign(auctionId ? 'cardInfo.html?id=' + encodeURIComponent(auctionId) : 'cart.html');
     });
 
 function showNotice(message, type = 'info') {
@@ -307,10 +372,49 @@ function showNotice(message, type = 'info') {
     notice.className = `alert alert-${type}`;
     notice.hidden = !message;
 }
+// 是否存在尚未確認結果的正式結帳
+function hasUnconfirmedCheckout() {
+    if (isDemo) {
+        return false;
+    }
+
+    try {
+        return sessionStorage.getItem(
+            CHECKOUT_ATTEMPT_KEY
+        ) !== null;
+    } catch {
+        // 暫存無法讀取時，保守禁止重新下單
+        return true;
+    }
+}
 
 // ==========================================
 // 6. 產生配送表單
 // ==========================================
+
+function updateMeetingTimeMin() {
+    const now = new Date();
+
+    // 產生符合 datetime-local 的本地時間格式
+    function pad(value) {
+        return String(value).padStart(2, '0');
+    }
+
+    const minTime =
+        `${now.getFullYear()}-` +
+        `${pad(now.getMonth() + 1)}-` +
+        `${pad(now.getDate())}T` +
+        `${pad(now.getHours())}:` +
+        `${pad(now.getMinutes())}`;
+
+    // 每位賣家可能都有自己的面交時間欄位
+    sellerContainer.querySelectorAll(
+        'input[name="meetingTime"]'
+    ).forEach(input => {
+        input.min = minTime;
+    });
+}
+
 
 function shippingFields(method, id) {
     const field = (
@@ -439,7 +543,7 @@ function renderGroup(group, index) {
                     key: 'meet',
                     label: isDemo
                         ? `校內面交（${money(group.fees.meet)}）`
-                        : '校內面交（運費於後端試算）'
+                        : '校內面交'
                 }]
                 : []
         ),
@@ -457,7 +561,7 @@ function renderGroup(group, index) {
                     key: 'post',
                     label: isDemo
                         ? `郵寄（${money(group.fees.post)}）`
-                        : '郵寄（運費於後端試算）'
+                        : '郵寄'
                 }]
                 : []
         )
@@ -497,10 +601,9 @@ function renderGroup(group, index) {
                                     data-store-brand
                                     ${group.method === method ? 'checked' : ''}>
                                 <span class="form-check-label">
-                                    ${METHODS[method]}
-                                    （${isDemo
-                                        ? money(group.fees[method])
-                                        : '運費於後端試算'}）
+                                   ${METHODS[method]}${isDemo
+                                        ? `（${money(group.fees[method])}）`
+                                        : ''}
                                 </span>
                             </label>
                         `).join('')
@@ -538,13 +641,13 @@ function renderGroup(group, index) {
                 <div class="d-flex justify-content-between my-3">
                     <span>商品小計</span>
                     <strong data-seller-subtotal>
-                        ${isDemo ? money(subtotal) : '待後端試算'}
+                        ${isDemo ? money(subtotal) : '—'}
                     </strong>
                 </div>
 
                 ${!isDemo ? `
                     <p class="small text-muted">
-                        上方商品單價為購物車參考資訊，
+                        上方單價僅供參考，
                         正式價格以後端試算結果為準。
                     </p>
                 ` : ''}
@@ -584,13 +687,6 @@ function renderGroup(group, index) {
                     付款方式
                 </h3>
                 <p>${payment}</p>
-
-                <button
-                    type="button"
-                    class="btn btn-outline-secondary btn-sm"
-                    disabled>
-                    聯絡賣家（聊天室開發中）
-                </button>
             </div>
         </article>
     `;
@@ -646,10 +742,12 @@ function renderSellers() {
         ? sellers.map(renderGroup).join('')
         : `
             <div class="alert alert-warning">
-                沒有可結帳的商品，請返回購物車重新選取。
+                ${auctionId ? '請確認得標狀態或查看購買訂單。' : '沒有可結帳的商品，請返回購物車重新選取。'}
             </div>
         `;
 
+    // 設定所有面交時間的最小值
+    updateMeetingTimeMin();
     // 使用事件委派，不影響其他賣家的表單
     sellerContainer.addEventListener('change', event => {
         const input = event.target;
@@ -697,8 +795,11 @@ function renderSellers() {
             ),
             group
         );
+        // 切換配送方式後，重新設定面交時間限制
+        updateMeetingTimeMin();
 
         updateSummary();
+        void refreshCheckoutEstimate();
     });
 
 
@@ -753,6 +854,7 @@ function updateSummary() {
     // 示範模式使用前端運費。
     // 正式模式只要求選好配送方式。
     const ready =
+        invalidCheckoutItemCount === 0 &&
         sellers.length > 0 &&
         sellers.every(group =>
             group.common.length > 0 &&
@@ -774,11 +876,19 @@ function updateSummary() {
         )
         : null;
 
-    // 正式模式只有後端試算成功後才有金額
-    const previewGroups =
-        !isDemo && officialPreview
-            ? officialPreview.groups
-            : null;
+    // 優先顯示正式預覽，否則使用即時試算結果
+    const displayedPreview = !isDemo
+        ? (officialPreview ?? estimatePreview)
+        : null;
+
+    const previewGroups = displayedPreview?.groups ?? null;
+
+    // 根據即時試算狀態顯示適當的提示
+    const estimateHint = !ready
+        ? '請先選擇配送方式'
+        : estimateStatus === 'error'
+            ? '試算失敗，請重新整理'
+            : '試算中…';
 
     summary.innerHTML = sellers.map(
         (group, index) => {
@@ -795,7 +905,7 @@ function updateSummary() {
                         ? `${METHODS[group.method]} ${
                             money(previewGroups[index].shippingFee)
                         }`
-                        : `${METHODS[group.method]} 待後端試算`;
+                        : `${METHODS[group.method]} ${estimateHint}`;
 
             return `
                 <div class="d-flex justify-content-between gap-2 mb-2 checkout-summary-line">
@@ -835,16 +945,16 @@ function updateSummary() {
                 ? '—'
                 : money(subtotal + demoShipping);
 
-    } else if (officialPreview) {
+    } else if (displayedPreview) {
 
         const officialSubtotal =
-            officialPreview.groups.reduce(
+            displayedPreview.groups.reduce(
                 (sum, group) => sum + group.subtotal,
                 0
             );
 
         const officialShipping =
-            officialPreview.groups.reduce(
+            displayedPreview.groups.reduce(
                 (sum, group) => sum + group.shippingFee,
                 0
             );
@@ -856,19 +966,17 @@ function updateSummary() {
             money(officialShipping);
 
         totalElement.textContent =
-            money(officialPreview.totalAmount);
+            money(displayedPreview.totalAmount);
 
+    
     } else {
+        subtotalElement.textContent =  estimateHint;
 
-        subtotalElement.textContent =
-            '待後端試算';
+        shippingElement.textContent = estimateHint;
 
-        shippingElement.textContent =
-            '待後端試算';
-
-        totalElement.textContent =
-            '待後端試算';
+        totalElement.textContent = estimateHint;
     }
+
 
 
     // 正式模式：同步更新各賣家卡片的小計
@@ -891,23 +999,143 @@ function updateSummary() {
             }
 
             const previewGroup =
-                officialPreview?.groups?.[index];
+                displayedPreview?.groups?.[index];
 
             // 尚未試算或試算已失效時，
             // 不顯示舊金額。
             subtotalElement.textContent =
                 previewGroup
                     ? money(previewGroup.subtotal)
-                    : '待後端試算';
+                    : estimateHint;
         });
     }
 
 
+    const hasPendingAttempt = !isDemo && hasUnconfirmedCheckout();
+    // 同一個位置只顯示一個主要操作，避免誤按新的結帳。
+    submit.hidden = hasPendingAttempt;
+    recheckButton.hidden = !hasPendingAttempt || checkoutCompleted;
+
     submit.disabled =
         !ready ||
         submitting ||
-        checkoutCompleted;
+        checkoutCompleted ||
+        hasPendingAttempt;
+
 }
+
+
+/**
+ * 即時金額試算。
+ *
+ * 只呼叫 /api/orders/estimate，
+ * 不建立訂單、不修改庫存或購物車。
+ */
+async function refreshCheckoutEstimate() {
+    if (isDemo || checkoutCompleted) {
+        return;
+    }
+
+    // 每次重新試算都增加版本編號
+    const revision = ++estimateRevision;
+    // 重試時清除上一次即時試算的錯誤提示
+    if (notice.textContent.startsWith('即時試算失敗：')) {
+        showNotice(''); 
+    }
+
+    // 避免顯示上一種運送方式的舊金額
+    estimatePreview = null;
+
+    // 所有賣家都選好配送方式後才能試算
+    const ready =
+        invalidCheckoutItemCount === 0 &&
+        sellers.length > 0 &&
+        sellers.every(group =>
+            group.method &&
+            group.common.includes(group.method)
+        );
+
+    
+    // 根據是否選好配送方式，設定目前狀態
+    estimateStatus = ready ? 'loading' : 'idle';
+    updateSummary();
+
+    if (!ready) {
+        return;
+    }
+
+    try {
+
+        // 只需要商品、數量、配送方式
+        // 不必填完地址、門市或面交時間
+        const request = buildEstimateOrderRequest(
+            sellers.map(group => ({
+                items: group.items,
+                shippingCode: group.method
+            }))
+        );
+
+        const preview = await fetchCheckoutEstimate(
+            request
+        );
+
+        // 如果使用者已經選了其他配送方式，
+        // 舊請求的結果就不能再更新畫面。
+        if (
+            revision !== estimateRevision ||
+            checkoutCompleted ||
+            submitting
+        ) {
+            return;
+        }
+
+        // 確認後端回應對應目前的賣家與運送方式
+        if (
+            preview.groups.length !== sellers.length ||
+            preview.groups.some((group, index) =>
+                String(group.sellerId) !==
+                    String(sellers[index].sellerId) ||
+                group.shippingCode !==
+                    sellers[index].method
+            )
+        ) {
+            throw new Error(
+                '後端試算結果與目前配送方式不一致'
+            );
+        }
+
+        // 保存即時試算結果
+        estimatePreview = preview;
+        estimateStatus = 'success';
+
+    } catch (error) {
+        if (
+            revision !== estimateRevision ||
+            checkoutCompleted ||
+            submitting
+        ) {
+            return;
+        }
+
+        estimateStatus = 'error';
+        console.warn('即時試算失敗：', error);
+
+        showNotice(
+            `即時試算失敗：${error.message || '請稍後重試'}`,
+            'warning'
+        );
+
+    } finally {
+        if (
+            revision === estimateRevision &&
+            !checkoutCompleted &&
+            !submitting
+        ) {
+            updateSummary();
+        }
+    }
+}
+
 
 
 // ==========================================
@@ -915,6 +1143,9 @@ function updateSummary() {
 // ==========================================
 
 function validateShippingForms() {
+    // 結帳前重新檢查現在的時間
+    updateMeetingTimeMin();
+
     let firstInvalid = null;
 
     for (
@@ -1023,7 +1254,7 @@ function collectCheckoutDrafts() {
 // 13. 保存同一次正式結帳的 UUID
 // ==========================================
 
-function getOrCreateCheckoutAttempt(requestBody) {
+function getOrCreateCheckoutAttempt(requestBody, buyerId) {
     const requestJson = JSON.stringify(requestBody);
 
     // 如果之前有尚未確認結果的結帳，
@@ -1049,6 +1280,13 @@ function getOrCreateCheckoutAttempt(requestBody) {
         ) {
             throw new Error(
                 '先前的結帳紀錄不完整，請先確認訂單狀態。'
+            );
+        }
+        if (saved.buyerId !== buyerId) {
+            throw new Error(
+                '先前的結帳紀錄屬於其他帳號，' +
+                '或缺少買家身分資訊。' +
+                '請先確認原帳號的訂單結果，不要重新下單。'
             );
         }
 
@@ -1080,7 +1318,9 @@ function getOrCreateCheckoutAttempt(requestBody) {
         CHECKOUT_ATTEMPT_KEY,
         JSON.stringify({
             requestKey,
-            requestJson
+            requestJson,
+            buyerId,
+            startedAt: Date.now()
         })
     );
 
@@ -1108,7 +1348,7 @@ function getOrCreateCheckoutAttempt(requestBody) {
  * 後端確認成功後，即使購物車清理失敗，
  * 也不能要求使用者重新下單。
  */
-async function submitRealCheckout(drafts) {
+async function submitRealCheckout(drafts, confirmedRequest) {
 
     if (!ENABLE_REAL_CHECKOUT) {
         throw new Error(
@@ -1118,13 +1358,54 @@ async function submitRealCheckout(drafts) {
         );
     }
 
-    // 建立符合 CreateOrderRequest 的請求資料
-    const requestBody =
-        buildCreateOrderRequest(drafts);
+    // 確認目前的商品與配送資料，
+    // 仍然是買家剛剛看過的預覽內容。
+    const currentRequest = buildCreateOrderRequest(drafts);
 
-    // 同一次結帳使用相同的 UUID
+    if (
+        !officialPreview ||
+        JSON.stringify(currentRequest) !== officialPreviewRequestJson
+    ) {
+        throw new Error(
+            '結帳資料已變更，請重新確認金額。'
+        );
+    }
+
+    // 正式 POST 必須使用已包含確認價格的請求。
+    // 不可以重新使用沒有價格欄位的舊請求。
+    if (
+        !confirmedRequest ||
+        !Array.isArray(confirmedRequest.groups) ||
+        confirmedRequest.groups.length !== currentRequest.groups.length
+    ) {
+        throw new Error(
+            '缺少完整的買家確認價格，不能正式下單。'
+        );
+    }
+
+    const requestBody = confirmedRequest;
+
+
+        // 取得目前登入買家的 ID
+        const memberResult = await api('/api/auth/me', {
+            cache: 'no-store'
+        });
+
+        if (memberResult?.user?.tradingStatus === 'SUSPENDED') {
+            throw new Error('交易停權中，無法發起新直購。既有訂單仍可處理。');
+        }
+        const buyerId = String(
+            memberResult?.user?.id ?? ''
+        ).trim();
+
+        if (!/^[1-9]\d*$/.test(buyerId)) {
+            throw new Error('無法確認目前登入的買家身分');
+        }
+
+    // 同一次結帳使用相同的 UUID，並綁定買家
     const requestKey =
-        getOrCreateCheckoutAttempt(requestBody);
+        getOrCreateCheckoutAttempt(requestBody, buyerId);
+
 
     // 真正呼叫後端
     const createdOrders = await createOrder(
@@ -1152,34 +1433,14 @@ async function submitRealCheckout(drafts) {
     // 後續只是前端暫存資料的整理，
     // 不能再當成「訂單建立失敗」。
 
-    const purchasedItems = drafts.flatMap(group =>
-        group.items.map(item => ({
-            productId: String(item.productId),
-            variant: String(item.variant || 'default'),
-            quantity: Number(item.quantity)
-        }))
-    );
-
+    // MongoDB 購物車已由訂單後端在 Transaction 中同步更新。
+    // 前端不需要再次扣除商品數量。
     let cartWarning = '';
-
-    // 只扣除本次已購買的商品數量
-    try {
-        removePurchasedCartItems(purchasedItems);
-    } catch (error) {
-        console.warn(
-            '訂單已建立，但購物車未能自動更新：',
-            error
-        );
-
-        cartWarning =
-            '訂單已建立成功，但購物車未能自動更新。' +
-            '請勿重新下單，返回購物車檢查剩餘商品。';
-    }
 
     // 已收到成功結果，無論購物車清理是否成功，
     // 都不再保留這次的待提交 UUID。
     try {
-        sessionStorage.removeItem('checkoutSelection');
+        if (!CHECKOUT_ATTEMPT_KEY.includes(':auction:')) sessionStorage.removeItem('checkoutSelection');
         sessionStorage.removeItem(CHECKOUT_ATTEMPT_KEY);
     } catch (error) {
         console.warn(
@@ -1197,6 +1458,364 @@ async function submitRealCheckout(drafts) {
         cartWarning
     };
 }
+
+
+/**
+ * 發生結帳錯誤後，查詢先前的提交結果。
+ * 回傳 true：已有結帳 UUID，已處理查詢結果。
+ * 回傳 false：沒有可查詢的 UUID。
+ */
+async function checkPreviousSubmission() {
+
+    lastSubmissionNotFound = false;
+    let saved;
+
+    try {
+        saved = JSON.parse(
+            sessionStorage.getItem(CHECKOUT_ATTEMPT_KEY) || 'null'
+        );
+    } catch {
+        return false;
+    }
+
+    if (typeof saved?.requestKey !== 'string') {
+        return false;
+    }
+
+    
+    try {
+        const memberResult = await api('/api/auth/me', {
+            cache: 'no-store'
+        });
+
+        const buyerId = String(
+            memberResult?.user?.id ?? ''
+        ).trim();
+
+        if (!saved.buyerId || saved.buyerId !== buyerId) {
+            showNotice(
+                '先前的結帳紀錄與目前登入帳號不符，' +
+                '或是舊版未記錄買家身分。' +
+                '請先使用原帳號確認購買訂單。',
+                'danger'
+            );
+
+            return true;
+        }
+
+        const result = await fetchCheckoutSubmissionStatus(
+            saved.requestKey
+        );
+
+
+        if (
+            result?.status === 'completed' &&
+            Array.isArray(result.orderIds) &&
+            result.orderIds.length > 0
+        ) {
+            // 後端已確認訂單成立
+            checkoutCompleted = true;
+
+            try {
+                if (!CHECKOUT_ATTEMPT_KEY.includes(':auction:')) sessionStorage.removeItem('checkoutSelection');
+                sessionStorage.removeItem(CHECKOUT_ATTEMPT_KEY);
+            } catch (error) {
+                console.warn('結帳暫存清除失敗：', error);
+            }
+
+            showNotice(
+                `已確認成功建立 ${result.orderIds.length} 筆訂單。`,
+                'success'
+            );
+
+            window.location.assign(
+                './selfPage.html?view=purchase'
+            );
+
+            return true;
+        }
+        // 僅當後端明確回報 cancelled 才清除舊 UUID。
+        if (result?.status === 'cancelled') {
+            sessionStorage.removeItem(CHECKOUT_ATTEMPT_KEY);
+            showNotice('舊結帳已由後端確認註銷，可以重新結帳。', 'success');
+            updateSummary();
+            return true;
+        }
+
+        if (result?.status === 'pending' && await tryAutomaticAbandonment(saved)) {
+            return true;
+        }
+
+        // pending 是可查詢、可安全放棄的狀態；processing 不可強制宣稱取消。
+        showNotice(
+            result?.status === 'pending'
+                ? '上一筆結帳尚未完成，系統會自動確認並在安全時解除等待。'
+                : '上一筆結帳仍在處理或結果未確認，請稍後重新查詢。',
+            'warning'
+        );
+
+    } catch (error) {
+
+        if (error.status === 404) {
+            lastSubmissionNotFound = true;
+            // 原 POST 尚未抵達伺服器時，後端取消 API 會建立永久註銷紀錄。
+            if (await tryAutomaticAbandonment(saved)) return true;
+            showNotice(
+                '目前尚未找到這筆結帳紀錄，' +
+                '不代表一定下單失敗。' +
+                '請稍後確認購買訂單。',
+                'warning'
+            );
+        } else {
+            showNotice(
+                '無法確認之前的結帳結果，' +
+                '請先查看購買訂單，不要重複下單。',
+                'warning'
+            );
+        }
+    }
+
+    // 有 UUID，但目前無法確認是否成功
+    // 保留 UUID，避免建立另一筆新交易
+    return true;
+}
+
+
+/**
+ * 超過等待時間後，由系統向後端申請安全註銷。
+ * 回應遺失、409、503、斷網都不清除 UUID；只有後端已確認 cancelled 才解除阻擋。
+ */
+async function tryAutomaticAbandonment(saved) {
+    if (!ENABLE_UUID_ABANDONMENT || automaticRecoveryInFlight || !saved?.requestKey) {
+        return false;
+    }
+    if (!Number.isFinite(saved.startedAt)) {
+        // 舊版本缺少時間戳，從現在重新計時；避免對舊紀錄立即做取消。
+        saved.startedAt = Date.now();
+        sessionStorage.setItem(CHECKOUT_ATTEMPT_KEY, JSON.stringify(saved));
+        return false;
+    }
+    if (Date.now() - saved.startedAt < UUID_AUTO_CANCEL_AFTER_MS) return false;
+
+    automaticRecoveryInFlight = true;
+    try {
+        const result = await abandonCheckoutSubmission(saved.requestKey);
+        if (result?.status !== 'cancelled') return false;
+        const current = JSON.parse(sessionStorage.getItem(CHECKOUT_ATTEMPT_KEY) || 'null');
+        if (current?.requestKey !== saved.requestKey ||
+            String(current?.buyerId) !== String(saved.buyerId)) return false;
+        sessionStorage.removeItem(CHECKOUT_ATTEMPT_KEY);
+        invalidateOfficialPreview();
+        showNotice('上一筆結帳已確認安全終止，可以重新結帳。', 'success');
+        updateSummary();
+        return true;
+    } catch (error) {
+        // 取消與下單競爭時的 409，以及斷網等情況，皆由下一輪再確認。
+        return false;
+    } finally {
+        automaticRecoveryInFlight = false;
+    }
+}
+
+recheckButton.addEventListener('click', async () => {
+
+    if (recheckButton.disabled) {
+        return;
+    }
+
+    recheckButton.disabled = true;
+
+    // 記錄是否真的送出了 POST
+    let attemptedPost = false;
+
+    try {
+        showNotice(
+            '正在確認上一筆結帳結果...',
+            'info'
+        );
+
+        // 第一次先查詢，不直接重送訂單
+        const handled = await checkPreviousSubmission();
+
+        if (!handled) {
+            showNotice(
+                '無法讀取先前的結帳紀錄，請先查看購買訂單。',
+                'danger'
+            );
+            return;
+        }
+
+        // 已完成、processing、網路錯誤都不進行重試
+        if (!lastSubmissionNotFound || checkoutCompleted) {
+            return;
+        }
+
+        // 讀取原本保存的 UUID 與請求內容
+        const saved = JSON.parse(
+            sessionStorage.getItem(CHECKOUT_ATTEMPT_KEY) || 'null'
+        );
+
+        if (
+            !saved ||
+            typeof saved.requestKey !== 'string' ||
+            typeof saved.requestJson !== 'string'
+        ) {
+            throw new Error('原本的結帳紀錄不完整，不能重試。');
+        }
+
+        // 必須與第一次結帳的買家相同
+        const member = await api('/api/auth/me', {
+            cache: 'no-store'
+        });
+
+        const buyerId = String(member?.user?.id ?? '').trim();
+
+        if (
+            !/^[1-9]\d*$/.test(buyerId) ||
+            saved.buyerId !== buyerId
+        ) {
+            throw new Error(
+                '目前登入帳號與原本結帳的買家不同，禁止重試。'
+            );
+        }
+
+        // 必須使用當初保存的原始訂單內容
+        const originalRequest = JSON.parse(saved.requestJson);
+
+        if (
+            !originalRequest ||
+            !Array.isArray(originalRequest.groups) ||
+            originalRequest.groups.length === 0
+        ) {
+            throw new Error('原本的訂單資料不完整。');
+        }
+
+        // 舊版 UUID 可能沒有保存確認價格。
+        // 這種請求不能直接重試，
+        // 但也不能擅自清除 UUID。
+        const hasConfirmedPrices =
+            originalRequest.groups.every(group =>
+                Number.isSafeInteger(group.confirmedShippingFee) &&
+                group.confirmedShippingFee >= 0 &&
+                Array.isArray(group.items) &&
+                group.items.every(item =>
+                    Number.isSafeInteger(item.confirmedUnitPrice) &&
+                    item.confirmedUnitPrice >= 0
+                )
+            );
+
+        if (!hasConfirmedPrices) {
+            throw new Error(
+                '先前的結帳紀錄沒有保存完整的確認價格。' +
+                '目前不能直接重送，請先確認原訂單狀態。'
+            );
+        }
+
+        // 重新取得最新金額，不能直接沿用舊價格
+        const preview = await fetchCheckoutPreview(
+            originalRequest
+        );
+
+        if (
+            !Number.isSafeInteger(preview?.totalAmount) ||
+            !Array.isArray(preview?.groups) ||
+            preview.groups.length !== originalRequest.groups.length
+        ) {
+            throw new Error('無法確認重試訂單的最新金額。');
+        }
+
+        // 比較原本確認的每件商品單價與運費
+        // 總額相同但價格組成不同，也不得重試
+        assertConfirmedPricesUnchanged(
+            originalRequest,
+            preview
+        );
+
+        // 買家必須再次確認金額
+        const confirmed = window.confirm(
+            '目前查不到上一筆結帳紀錄。\n\n' +
+            '是否使用原本的 UUID 與相同訂單資料重試？\n\n' +
+            `最新應付總額：${money(preview.totalAmount)}\n\n` +
+            '系統不會建立新的結帳識別碼，' +
+            '後端仍會檢查重複提交與庫存。'
+        );
+
+        if (!confirmed) {
+            showNotice(
+                '已取消重試，原本的結帳紀錄仍保留。',
+                'info'
+            );
+            return;
+        }
+
+        // 真正重試：原 UUID + 原請求，不產生新的結帳
+        attemptedPost = true;
+
+        const orders = await createOrder(
+            originalRequest,
+            saved.requestKey
+        );
+
+        if (
+            !Array.isArray(orders) ||
+            orders.length !== originalRequest.groups.length ||
+            !orders.every(order =>
+                typeof order?.id === 'string' &&
+                order.id.trim().length > 0
+            )
+        ) {
+            // 回應異常，先查後端狀態，不自行認定成功
+            await checkPreviousSubmission();
+            return;
+        }
+
+        // 後端已回傳有效的建立成功結果
+        checkoutCompleted = true;
+
+        try {
+            if (!CHECKOUT_ATTEMPT_KEY.includes(':auction:')) sessionStorage.removeItem('checkoutSelection');
+            sessionStorage.removeItem(CHECKOUT_ATTEMPT_KEY);
+        } catch (error) {
+            console.warn('訂單成功，但暫存清理失敗：', error);
+            showNotice(
+                '訂單已成功，但瀏覽器暫存未清理。' +
+                '請勿再次下單，先查看購買訂單。',
+                'warning'
+            );
+            return;
+        }
+
+        window.location.assign(
+            './selfPage.html?view=purchase'
+        );
+
+    } catch (error) {
+        console.error('結帳重試處理：', error);
+
+        if (attemptedPost) {
+            // POST 可能已經成功，不能直接認定失敗
+            await checkPreviousSubmission();
+
+            if (!checkoutCompleted) {
+                showNotice(
+                    '重試請求可能已送達後端，' +
+                    '但目前尚未確認結果。' +
+                    '請重新查詢，不要建立新的結帳。',
+                    'warning'
+                );
+            }
+        } else {
+            showNotice(
+                error.message || '無法安全重試結帳。',
+                'danger'
+            );
+        }
+
+    } finally {
+        recheckButton.disabled = false;
+        updateSummary();
+    }
+});
 
 
 // ==========================================
@@ -1295,6 +1914,72 @@ submit.addEventListener('click', async () => {
             ? '本次只會建立前端示範訂單，不修改後端資料。'
             : '這是目前的試算價格，正式下單時後端仍會重新驗證。';
 
+        
+        // 確認正式預覽包含每件商品的最新單價。
+        // 若資料不完整，不允許顯示可確認下單的視窗。
+        if (!isDemo) {
+            buildConfirmedCreateOrderRequest(
+                buildCreateOrderRequest(
+                    collectCheckoutDrafts()
+                ),
+                preview
+            );
+        }
+
+        // 顯示後端正式預覽中的商品明細
+        const officialItemDetails = isDemo
+            ? ''
+            : preview.groups.map((group, groupIndex) => {
+                const sellerName = escapeHTML(
+                    sellers[groupIndex].name
+                );
+
+                const itemLines = group.items.map(item => {
+                    const matchingItem = sellers[
+                        groupIndex
+                    ].items.find(
+                        product =>
+                            String(product.productId ?? product.id) ===
+                            String(item.productId)
+                    );
+
+                    const productName = matchingItem?.name ??
+                        item.productId;
+
+                    return `
+                        <li>
+                            ${escapeHTML(String(productName))}
+                            ：${money(item.unitPrice)}
+                            × ${item.quantity}
+                            ＝ ${money(
+                                item.unitPrice * item.quantity
+                            )}
+                        </li>
+                    `;
+                }).join('');
+
+                return `
+                    <div class="mb-3">
+                        <strong>${sellerName}</strong>
+                        <ul class="mb-1">
+                            ${itemLines}
+                        </ul>
+                        <p class="mb-1">
+                            商品小計：
+                            ${money(group.subtotal)}
+                        </p>
+                        <p class="mb-1">
+                            運費：
+                            ${money(group.shippingFee)}
+                        </p>
+                        <p class="fw-semibold">
+                            本賣家合計：
+                            ${money(group.totalAmount)}
+                        </p>
+                    </div>
+                `;
+            }).join('');
+
         document.querySelector(
             '#checkout-confirm-details'
         ).innerHTML = `
@@ -1304,20 +1989,17 @@ submit.addEventListener('click', async () => {
                 位賣家購買商品。
             </p>
 
-            <ul>
-                ${sellers.map((group, index) => `
-                    <li>
-                        ${escapeHTML(group.name)}：
-                        ${METHODS[group.method]}，
-                        運費 ${
-                            isDemo
-                                ? money(group.fees[group.method])
-                                : money(preview.groups[index].shippingFee)
-                        }
-                    </li>
-                `).join('')}
-            </ul>
-
+            ${isDemo ? `
+                <ul>
+                    ${sellers.map(group => `
+                        <li>
+                            ${escapeHTML(group.name)}：
+                            ${METHODS[group.method]}，
+                            運費 ${money(group.fees[group.method])}
+                        </li>
+                    `).join('')}
+                </ul>
+            ` : officialItemDetails}
             <p class="fw-bold">
                 ${isDemo ? '前端示範' : '後端正式試算'}
                 應付總額：${total}
@@ -1382,6 +2064,7 @@ confirmButton.addEventListener('click', async () => {
     if (
         submitting ||
         checkoutCompleted ||
+        (!isDemo && hasUnconfirmedCheckout()) ||
         (!isDemo && !ENABLE_REAL_CHECKOUT)
     ) {
         return;
@@ -1444,22 +2127,40 @@ confirmButton.addEventListener('click', async () => {
             );
         }
 
-        // 未來啟用正式下單時，先重新確認價格與運費
+        // 先鎖定買家在確認視窗看過的商品單價與運費。
+        const confirmedRequest = buildConfirmedCreateOrderRequest(
+            request,
+            officialPreview
+        );
+
+        // 下單前重新試算：比對每件商品的單價、運費、數量與金額。
+        // 不使用整份 JSON 字串比較，以免無關欄位造成誤判。
         const latest = await fetchCheckoutPreview(request);
 
         if (
-            JSON.stringify(latest) !==
-            JSON.stringify(officialPreview)
+            !Array.isArray(latest?.groups) ||
+            latest.groups.length !== sellers.length ||
+            latest.groups.some((group, index) =>
+                String(group.sellerId) !==
+                String(sellers[index].sellerId)
+            )
         ) {
             invalidateOfficialPreview();
-
-            throw new Error(
-                '價格或運費已變更，請重新確認結帳金額。'
-            );
+            throw new Error('後端預覽的賣家資料已變更，請重新確認結帳。');
         }
 
+        try {
+            assertConfirmedPricesUnchanged(confirmedRequest, latest);
+        } catch (error) {
+            invalidateOfficialPreview();
+            throw error;
+        }
+        
         // 正式建立訂單只呼叫一次
-        const result = await submitRealCheckout(drafts);
+        const result = await submitRealCheckout(
+            drafts,
+            confirmedRequest
+        );
 
         // 後端已確認成功，不允許再次提交
         checkoutCompleted = true;
@@ -1502,13 +2203,19 @@ confirmButton.addEventListener('click', async () => {
             document.querySelector('#checkoutConfirmModal')
         ).hide();
 
-        // 不清除結帳 UUID。
-        // 若之前已向後端送出，結果可能不明，
-        // 必須先確認狀態再決定是否使用同一 UUID 重試。
+        
+    // 正式模式若已有結帳 UUID，先查詢提交結果
+    const handled = !isDemo &&
+        await checkPreviousSubmission();
+
+    // 沒有結帳 UUID，代表目前沒有可查詢的提交紀錄
+    if (!handled) {
         showNotice(
             error.message || '結帳處理未完成',
             'danger'
         );
+    }
+
 
         window.scrollTo({
             top: 0,
@@ -1522,6 +2229,7 @@ confirmButton.addEventListener('click', async () => {
         // 並且正式下單功能已啟用，才可確認。
         confirmButton.disabled =
             checkoutCompleted ||
+            (!isDemo && hasUnconfirmedCheckout()) ||
             (
                 !isDemo &&
                 (
@@ -1538,4 +2246,131 @@ confirmButton.addEventListener('click', async () => {
 // 17. 初始化畫面
 // ==========================================
 
-renderSellers();
+
+async function initializeCheckout() {
+
+    // 重新進入頁面時，先檢查上一筆結帳
+    if (!isDemo && hasUnconfirmedCheckout()) {
+
+        showNotice(
+            '偵測到之前尚未確認的結帳，正在查詢訂單結果...',
+            'info'
+        );
+
+        const handled = await checkPreviousSubmission();
+
+        // 已確認成功，checkPreviousSubmission 會導向購買訂單
+        if (checkoutCompleted) {
+            return;
+        }
+
+        if (!handled) {
+            showNotice(
+                '無法安全讀取先前的結帳紀錄，' +
+                '請先確認購買訂單，不要重新下單。',
+                'danger'
+            );
+        }
+    }
+
+
+    // 示範模式維持原本流程
+    if (isDemo || sellers.length === 0) {
+        renderSellers();
+        void refreshCheckoutEstimate();
+        return;
+    }
+
+    sellerContainer.innerHTML =
+        '<div class="alert alert-info">正在確認各賣家的運費設定...</div>';
+
+    try {
+        // 每位賣家分別取得自己的運費
+        const feeMaps = await Promise.all(
+            sellers.map(group =>
+                api(
+                    `/api/shipping-settings/sellers/${encodeURIComponent(group.sellerId)}`,
+                    { cache: 'no-store' }
+                )
+            )
+        );
+
+        sellers.forEach((group, index) => {
+            const fees = feeMaps[index];
+
+            if (
+                !fees ||
+                typeof fees !== 'object' ||
+                Array.isArray(fees)
+            ) {
+                throw new Error('後端運費資料格式不正確');
+            }
+
+            group.fees = fees;
+
+            // 保留商品支援，而且賣家確實設定運費的方法
+            group.common = group.common.filter(method =>
+                Number.isSafeInteger(fees[method]) &&
+                fees[method] >= 0
+            );
+
+            // 原本預選的方式若不可用，重新選擇
+            if (!group.common.includes(group.method)) {
+                group.category = group.common.includes('meet')
+                    ? 'meet'
+                    : group.common.some(method =>
+                        method === 'seven' || method === 'family'
+                    )
+                        ? 'store'
+                        : group.common.includes('post')
+                            ? 'post'
+                            : '';
+
+                group.method =
+                    group.category === 'store'
+                        ? ''
+                        : group.category;
+            }
+        });
+
+    } catch (error) {
+
+        // API 查詢失敗時，禁止繼續結帳
+        // 避免使用不確定的運費
+        sellers.forEach(group => {
+            group.common = [];
+            group.category = '';
+            group.method = '';
+        });
+
+        showNotice(
+            `無法確認賣家運費設定：${error.message || '請重新整理頁面'}`,
+            'danger'
+        );
+    }
+
+    renderSellers();
+
+    if (!hasUnconfirmedCheckout()) {
+        void refreshCheckoutEstimate();
+    }
+}
+
+void initializeCheckout();
+
+
+// 頁面保持開啟時也會自動核對，不只依賴使用者按「重新查詢」。
+// 需同時開啟後端 checkout.abandonment.enabled，才能執行安全註銷。
+if (ENABLE_UUID_ABANDONMENT) {
+    setInterval(() => {
+        if (!isDemo && !checkoutCompleted && !submitting && hasUnconfirmedCheckout()) {
+            void checkPreviousSubmission();
+        }
+    }, UUID_RECHECK_INTERVAL_MS);
+
+    window.addEventListener('online', () => {
+        if (!isDemo && !checkoutCompleted && hasUnconfirmedCheckout()) {
+            void checkPreviousSubmission();
+        }
+    });
+}

@@ -167,78 +167,119 @@ public class OrderCancellationMongoTest {
                 .insertOne(order);
     }
 
-    // ==========================================
-    // 輔助方法：在真正的 Transaction 中取消訂單
-    // ==========================================
-
-    private Order cancelInTransaction(
+    
+    // 第一階段：提出取消申請
+    private Order requestInTransaction(
             String orderId,
-            Long buyerId,
+            Long memberId,
             String reason) {
 
         return transactionTemplate.execute(
                 status -> cancellationService.cancelOrder(
                         orderId,
-                        buyerId,
+                        memberId,
                         reason
                 )
         );
     }
 
-    // ==========================================
-    // 輔助方法：直接確認資料庫中的庫存
-    // ==========================================
+    // 第二階段：另一方同意或拒絕
+    private Order respondInTransaction(
+            String orderId,
+            Long memberId,
+            String decision) {
 
+        return transactionTemplate.execute(
+                status -> cancellationService.respondCancellation(
+                        orderId,
+                        memberId,
+                        decision
+                )
+        );
+    }
+
+
+    // 取得測試商品目前的庫存數量
     private int getProductQuantity() {
 
-        Document product =
-                mongoTemplate.getCollection("products")
-                        .find(new Document("_id", PRODUCT_ID))
-                        .first();
+        Document product = mongoTemplate
+                .getCollection("products")
+                .find(new Document("_id", PRODUCT_ID))
+                .first();
 
-        assertNotNull(product);
+        assertNotNull(product, "找不到測試商品");
 
         return product.getInteger("quantity");
     }
 
-    // ==========================================
-    // 輔助方法：取得資料庫中的訂單
-    // ==========================================
-
+    // 取得測試訂單在 MongoDB 中的原始資料
     private Document getOrderDocument() {
 
-        Document order =
-                mongoTemplate.getCollection("orders")
-                        .find(new Document("_id", ORDER_ID))
-                        .first();
+        Document order = mongoTemplate
+                .getCollection("orders")
+                .find(new Document("_id", ORDER_ID))
+                .first();
 
-        assertNotNull(order);
+        assertNotNull(order, "找不到測試訂單");
 
         return order;
     }
 
-    // ==========================================
-    // 測試 1：成功取消並恢復庫存
-    // ==========================================
 
+
+    
+    // 測試 1：買家申請，賣家同意，庫存恢復一次
     @Test
     void successfulCancellationShouldRestoreInventory() {
 
+        // 一開始商品剩餘 3 件
         assertEquals(3, getProductQuantity());
 
-        Order result = cancelInTransaction(
+        // 第一階段：買家提出申請
+        Order request = requestInTransaction(
                 ORDER_ID,
                 BUYER_ID,
                 "不需要了"
+        );
+
+        assertNotNull(request);
+
+        Document pendingOrder = getOrderDocument();
+
+        // 申請時不能直接取消
+        assertEquals(
+                "processing",
+                pendingOrder.getString("status")
+        );
+
+        assertEquals(
+                "pending",
+                pendingOrder.getString("cancelStatus")
+        );
+
+        // 申請時不能恢復庫存
+        assertEquals(3, getProductQuantity());
+
+        // 第二階段：賣家同意取消
+        Order result = respondInTransaction(
+                ORDER_ID,
+                SELLER_ID,
+                "approve"
         );
 
         assertNotNull(result);
 
         Document savedOrder = getOrderDocument();
 
+        // 訂單正式取消
         assertEquals(
                 "cancelled",
                 savedOrder.getString("status")
+        );
+
+        assertEquals(
+                "approved",
+                savedOrder.getString("cancelStatus")
         );
 
         assertEquals(
@@ -246,37 +287,43 @@ public class OrderCancellationMongoTest {
                 savedOrder.getBoolean("inventoryRestored")
         );
 
-        assertEquals(
-                "不需要了",
-                savedOrder.getString("cancelReason")
-        );
-
-        // 原本 3 件，恢復 2 件
+        // 原本 3 件，恢復買家購買的 2 件
         assertEquals(5, getProductQuantity());
     }
+
 
     // ==========================================
     // 測試 2：重複取消不能重複恢復庫存
     // ==========================================
 
+    
     @Test
     void repeatedCancellationShouldNotRestoreTwice() {
 
-        cancelInTransaction(
+        // 買家提出取消申請
+        requestInTransaction(
                 ORDER_ID,
                 BUYER_ID,
                 "第一次取消"
         );
 
+        // 賣家同意，商品庫存從 3 恢復為 5
+        respondInTransaction(
+                ORDER_ID,
+                SELLER_ID,
+                "approve"
+        );
+
         assertEquals(5, getProductQuantity());
 
+        // 再次同意同一張訂單，應該失敗
         ResponseStatusException exception =
                 assertThrows(
                         ResponseStatusException.class,
-                        () -> cancelInTransaction(
+                        () -> respondInTransaction(
                                 ORDER_ID,
-                                BUYER_ID,
-                                "第二次取消"
+                                SELLER_ID,
+                                "approve"
                         )
                 );
 
@@ -285,7 +332,7 @@ public class OrderCancellationMongoTest {
                 exception.getStatusCode()
         );
 
-        // 第二次取消失敗，不可以增加成 7
+        // 確保庫存沒有從 5 變成 7
         assertEquals(5, getProductQuantity());
 
         assertEquals(
@@ -294,17 +341,19 @@ public class OrderCancellationMongoTest {
         );
     }
 
+
     // ==========================================
     // 測試 3：非買家不能取消
     // ==========================================
 
+    
     @Test
     void unrelatedMemberShouldNotCancelOrder() {
 
         ResponseStatusException exception =
                 assertThrows(
                         ResponseStatusException.class,
-                        () -> cancelInTransaction(
+                        () -> requestInTransaction(
                                 ORDER_ID,
                                 OTHER_MEMBER_ID,
                                 "想取消別人的訂單"
@@ -316,13 +365,17 @@ public class OrderCancellationMongoTest {
                 exception.getStatusCode()
         );
 
-        // 訂單沒有被取消
+        // 訂單不能被更動
+        Document savedOrder = getOrderDocument();
+
         assertEquals(
                 "processing",
-                getOrderDocument().getString("status")
+                savedOrder.getString("status")
         );
 
-        // 庫存沒有改變
+        assertNull(savedOrder.get("cancelStatus"));
+
+        // 庫存不能被更動
         assertEquals(3, getProductQuantity());
     }
 
@@ -330,24 +383,32 @@ public class OrderCancellationMongoTest {
     // 測試 4：商品恢復失敗時，整筆交易回滾
     // ==========================================
 
+    
     @Test
     void failedInventoryRestoreShouldRollback() {
 
-        // 模擬商品在取消前已被刪除
-        // 只刪除這次測試自己建立的商品
-        mongoTemplate.getCollection("products")
-                .deleteOne(new Document(
-                        "_id",
-                        PRODUCT_ID
-                ));
+        // 第一階段：買家提出取消申請
+        requestInTransaction(
+                ORDER_ID,
+                BUYER_ID,
+                "不需要了"
+        );
 
+        // 模擬商品遺失，只影響獨立測試資料庫
+        mongoTemplate.getCollection("products")
+                .deleteOne(
+                        new Document("_id", PRODUCT_ID)
+                );
+
+        // 第二階段：賣家同意取消
+        // 但因為商品不存在，庫存恢復應該失敗
         ResponseStatusException exception =
                 assertThrows(
                         ResponseStatusException.class,
-                        () -> cancelInTransaction(
+                        () -> respondInTransaction(
                                 ORDER_ID,
-                                BUYER_ID,
-                                "取消訂單"
+                                SELLER_ID,
+                                "approve"
                         )
                 );
 
@@ -356,23 +417,28 @@ public class OrderCancellationMongoTest {
                 exception.getStatusCode()
         );
 
-        // 重點：即使先更新了訂單，
-        // 因為庫存恢復失敗，訂單更新也必須回滾
         Document savedOrder = getOrderDocument();
 
+        // Transaction 回滾後，訂單不能被取消
         assertEquals(
                 "processing",
                 savedOrder.getString("status")
         );
 
+        // 應維持等待取消回覆，而不是 approved
+        assertEquals(
+                "pending",
+                savedOrder.getString("cancelStatus")
+        );
+
+        // 不能標記庫存已恢復
         assertEquals(
                 false,
                 savedOrder.getBoolean("inventoryRestored")
         );
 
-        assertNull(
-                savedOrder.get("cancelledAt")
-        );
+        // 不能記錄取消成功的時間
+        assertNull(savedOrder.get("cancelledAt"));
     }
 
     // ==========================================

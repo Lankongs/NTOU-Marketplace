@@ -1,4 +1,5 @@
 import { fetchProducts } from "./product/productApi.js";
+import { buildProductFilters, getActiveFilterLabels } from "./product/browseFilters.mjs";
 import {
   escapeHTML,
   formatDateTime,
@@ -45,7 +46,11 @@ function renderCardToDOM(productData) {
       ? `<span class="badge bg-success">直購</span>`
       : `<span class="badge bg-danger">競標</span>`;
 
-  const isSold = productData.status === "sold";
+  const isSold =
+    productData.status === "sold" ||
+    (productData.type === "direct" &&
+      productData.quantity != null &&
+      Number(productData.quantity) <= 0);
   const statusBadge = isSold ? `<span class="badge bg-dark ms-1">已售出</span>` : "";
 
   // 相容舊資料：若商品仍帶有「推薦」標籤則不重複顯示於卡片上
@@ -99,9 +104,31 @@ function renderCardToDOM(productData) {
  */
 async function renderCardsByCategory() {
   const categoryName = sessionStorage.getItem(CURRENT_CATEGORY) || DEFAULT_CATEGORY;
+  const filters = buildProductFilters(window.location.search, categoryName);
+  const keyword = filters.keyword || "";
+  const activeFiltersEl = document.getElementById("active-product-filters");
+  if (activeFiltersEl) {
+    const labels = getActiveFilterLabels(filters);
+    activeFiltersEl.replaceChildren();
+    activeFiltersEl.hidden = labels.length === 0;
+    if (labels.length > 0) {
+      const labelEl = document.createElement("span");
+      labelEl.className = "text-muted small me-1";
+      labelEl.textContent = "目前條件：";
+      activeFiltersEl.appendChild(labelEl);
+      for (const label of labels) {
+        const chip = document.createElement("span");
+        chip.className = "badge rounded-pill bg-light text-dark border";
+        chip.textContent = label;
+        activeFiltersEl.appendChild(chip);
+      }
+    }
+  }
   const titleEl = document.getElementById("category-title");
   if (titleEl) {
-    titleEl.textContent = categoryName;
+    titleEl.textContent = keyword
+      ? `「${keyword}」的搜尋結果${categoryName !== DEFAULT_CATEGORY ? ` · ${categoryName}` : ""}`
+      : categoryName;
   }
 
   const cardsArea = document.getElementById("cards-lists-area");
@@ -111,14 +138,15 @@ async function renderCardsByCategory() {
   renderStatusMessage(cardsArea, "商品載入中…");
 
   try {
-    const products = await fetchProducts(
-      categoryName && categoryName !== DEFAULT_CATEGORY ? { tag: categoryName } : {},
-    );
+    const products = await fetchProducts(filters);
     if (currentVersion !== requestVersion) return;
 
     cardsArea.replaceChildren();
     if (products.length === 0) {
-      renderStatusMessage(cardsArea, `目前「${categoryName}」尚無商品。`);
+      renderStatusMessage(
+        cardsArea,
+        keyword ? "找不到符合搜尋條件的商品。" : `目前「${categoryName}」尚無商品。`,
+      );
       return;
     }
 

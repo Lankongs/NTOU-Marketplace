@@ -2,6 +2,7 @@
 package com.NTOUMarketplace.backend.order;
 
 import java.time.Instant;
+import com.NTOUMarketplace.backend.notification.Notification;
 
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -41,6 +42,7 @@ public class OrderStatusService {
                 Criteria.where("_id").is(orderId)
                         .and("sellerId").is(sellerId)
                         .and("status").is("processing")
+                        .and("cancelStatus").in(null, "none", "rejected")
                         .and("paymentStatus").is("pending")
                         .and("shipmentStatus").is("pending")
                         .and("inventoryAdjusted").is(true)
@@ -98,6 +100,7 @@ public class OrderStatusService {
                 Criteria.where("_id").is(orderId)
                         .and("sellerId").is(sellerId)
                         .and("status").is("processing")
+                        .and("cancelStatus").in(null, "none", "rejected")
                         .and("paymentStatus").is("paid")
                         .and("shipmentStatus").is("pending")
                         .and("inventoryAdjusted").is(true)
@@ -135,6 +138,7 @@ public class OrderStatusService {
                 Criteria.where("_id").is(orderId)
                         .and("buyerId").is(buyerId)
                         .and("status").is("processing")
+                        .and("cancelStatus").in(null, "none", "rejected")
                         .and("paymentStatus").is("paid")
                         .and("shipmentStatus").is("shipped")
                         .and("inventoryAdjusted").is(true)
@@ -145,7 +149,19 @@ public class OrderStatusService {
                 .set("status", "completed")
                 .set("completedAt", Instant.now());
 
-        return updateOrder(query, update);
+        Order completed = updateOrder(query, update);
+        // 只在狀態成功轉換後通知，個別通知失敗不影響已完成的訂單。
+        for (Long member : new Long[]{completed.getBuyerId(), completed.getSellerId()}) {
+            if (member == null) continue;
+            try {
+                mongoTemplate.insert(new Notification("review-open:" + orderId + ":" + member,
+                        member, "REVIEW_OPEN", "交易已完成", "歡迎在訂單完成後 30 天內留下評價。",
+                        Instant.now(), "REVIEW", "pending"));
+            } catch (RuntimeException ex) {
+                org.slf4j.LoggerFactory.getLogger(OrderStatusService.class).warn("評價提醒發送失敗", ex);
+            }
+        }
+        return completed;
     }
 
     // ==========================================

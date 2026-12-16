@@ -1,0 +1,246 @@
+import { api, post } from '../auth/api.js';
+import { labels, submission, decision } from './model.mjs';
+
+const admin = document.body.dataset.mode === 'admin';
+const root = document.querySelector('#content');
+const tabs = document.querySelector('#tabs');
+const notice = document.querySelector('#notice');
+const params = new URLSearchParams(location.search);
+const base = '/api/admin/';
+const date = value => value ? new Date(value).toLocaleString('zh-TW') : '—';
+const encode = encodeURIComponent;
+let generation = 0;
+
+function add(parent, tag, value, style = '') {
+  const el = document.createElement(tag);
+  el.className = style;
+  el.textContent = value;
+  parent.append(el);
+  return el;
+}
+
+function card(title) {
+  const el = add(root, 'article', '', 'card p-4 mb-3 shadow-sm border-0');
+  add(el, 'h2', title, 'h5 mb-3');
+  return el;
+}
+
+function info(value, danger = false) {
+  notice.className = 'alert ' + (danger ? 'alert-danger' : 'alert-success');
+  notice.textContent = value;
+  notice.scrollIntoView({ block: 'nearest' });
+}
+
+function failure(error) {
+  info(error.status === 409 ? '案件重複或狀態已改變，請重新查詢。' :
+    error.status === 403 ? '無操作權限或無法驗證交易關聯。' : error.message, true);
+}
+
+function button(el, label, fn, style = 'outline-primary') {
+  const b = add(el, 'button', label, 'btn btn-sm me-2 mb-2 btn-' + style);
+  b.type = 'button';
+  b.onclick = async () => {
+    b.disabled = true;
+    try { await fn(); } catch (e) { failure(e); }
+    finally { b.disabled = false; }
+  };
+  return b;
+}
+
+function field(el, title, tag, max) {
+  const label = add(el, 'label', title, 'd-block mb-3');
+  const input = add(label, tag, '', 'form-control mt-1');
+  if (max) input.maxLength = max;
+  return input;
+}
+
+function option(select, text, value) {
+  add(select, 'option', text).value = value;
+}
+
+async function show(load, page = 0) {
+  const token = ++generation;
+  root.textContent = '載入中…';
+  let render;
+  try { render = await load(page); }
+  catch (e) {
+    if (token === generation) { root.textContent = '無法載入資料'; failure(e); }
+    return;
+  }
+  if (token !== generation) return;
+  root.replaceChildren();
+  const count = render();
+  if (count === 0) add(root, 'p', '本頁沒有紀錄。');
+  if (page) button(root, '上一頁', () => show(load, page - 1));
+  if (count === 20) button(root, '下一頁', () => show(load, page + 1));
+}
+
+function newReport() {
+  ++generation;
+  root.replaceChildren();
+  const el = card('選擇關聯交易');
+  const key = field(el, '交易類別', 'select');
+  option(key, '訂單', 'orderId');
+  option(key, '競標商品（含已下架商品）', 'productId');
+  if (params.has('productId')) key.value = 'productId';
+  const id = field(el, '交易編號', 'input', 100);
+  id.value = params.get(key.value) || '';
+  const verify = button(el, '驗證交易', async () => {
+    const source = key.value;
+    const ref = id.value.trim();
+    if (!ref) throw new Error('請填寫交易編號。');
+    const types = await api('/api/reports/eligibility?' + new URLSearchParams({ [source]: ref }));
+    if (source !== key.value || ref !== id.value.trim()) return;
+    verify.hidden = key.disabled = id.disabled = true;
+    const type = field(el, '違規類型', 'select');
+    types.forEach(t => option(type, labels[t], t));
+    const desc = field(el, '說明（最多 2,000 字）', 'textarea', 2000);
+    const evidence = field(el, '文字證據（最多 3,000 字，請勿附上密碼或完整金融資訊）', 'textarea', 3000);
+    button(el, '送出舉報', async () => {
+      await post('/api/reports', submission(source, ref, type.value, desc.value, evidence.value));
+      info('已送出，等待管理員審核。');
+      await show(reports());
+    }, 'primary');
+    button(el, '重新選擇', newReport);
+  });
+  if (id.value) verify.click();
+}
+
+function reports(status) {
+  return async page => {
+    const url = admin ? base + 'reports?status=' + status + '&' : '/api/reports/mine?';
+    const rows = await api(url + 'page=' + page);
+    return () => {
+      for (const r of rows) {
+        const el = card(labels[r.violationType] + ' · ' + labels[r.status]);
+        add(el, 'p', date(r.createdAt) + ' · 案號 ' + r.id, 'text-secondary small');
+        add(el, 'p', '關聯交易 ' + (r.orderId || r.productId));
+        add(el, 'p', r.description);
+        if (r.result) add(el, 'p', '駁回理由　' + r.result);
+        if (admin) button(el, '審核詳情', () => show(detail(r.id)));
+      }
+      return rows.length;
+    };
+  };
+}
+
+function actions(member) {
+  return async page => {
+    const data = await api((admin ? base + 'members/' + encode(member) + '/history' : '/api/moderation/me') + '?page=' + page);
+    return () => {
+      const el = card(admin ? '會員 #' + member + ' 的處分紀錄' :
+        '交易狀態 · ' + labels[data.status] + '　累積警告 ' + data.warningCount + ' 次');
+      const rows = admin ? data : data.actions;
+      for (const a of rows) {
+        add(el, 'p', date(a.at || a.createdAt) + '　' + labels[a.action || a.actionType] + '　' + a.reason +
+          (admin ? '　管理員 #' + a.adminId + '　案件 ' + a.reportId : ''));
+      }
+      return rows.length;
+    };
+  };
+}
+
+function controls(el, item, restore) {
+  const reason = field(el, '必填理由（會通知當事人，請勿填入私密資料）', 'textarea', 500);
+  const group = add(el, 'div', '');
+  for (const action of restore ? ['RESTORE'] : ['REJECT', 'WARN', 'SUSPEND']) {
+    button(group, labels[action], async () => {
+      const body = decision(action, reason.value, item.version);
+      if (!confirm('確定執行「' + labels[action] + '」？紀錄將永久保留。')) return;
+      const path = restore ? 'members/' + item.id + '/restore' : 'reports/' + encode(item.id) + '/review';
+      group.inert = true;
+      try {
+        await post(base + path, body);
+        info('已完成' + labels[action] + '。');
+        await show(restore ? suspended : reports('PENDING'));
+      } finally { group.inert = false; }
+    }, action === 'SUSPEND' ? 'danger' : 'outline-primary');
+  }
+}
+
+function detail(id) {
+  return async () => {
+    const r = await api(base + 'reports/' + encode(id));
+    const current = r.productId ? await api(base + 'reports/' + encode(id) + '/fulfilment') : null;
+    return () => {
+      const el = card(labels[r.violationType] + ' · ' + labels[r.status]);
+      add(el, 'p', r.id + '　' + date(r.createdAt));
+      add(el, 'p', (r.reporterId === 0 ? '系統建案' : '舉報人 #' + r.reporterId) + '　被舉報人 #' + r.reportedMemberId);
+      add(el, 'p', '說明　' + r.description);
+      add(el, 'p', '證據　' + r.evidenceText, 'bg-light p-3');
+      const s = r.transactionSnapshot;
+      add(el, 'h3', (r.orderId ? '訂單 ' : '競標 ') + (r.orderId || r.productId) + ' · 舉報時資料', 'h6');
+      if (current) add(el, 'p', '目前履約狀態　' + current.status, 'fw-bold');
+      if (r.productId) add(el, 'a', '查看商品', 'mb-2').href = './cardInfo.html?id=' + encode(r.productId);
+      add(el, 'p', s.products.join('\n') + '\n狀態 ' + s.status + '　金額 ' + (s.amount ?? '—') +
+        (r.orderId ? '　付款 ' + s.payment + '　配送 ' + s.shipment + '　下單時間 ' :
+          '　出價次數 ' + s.bidCount + '　最高出價者 #' + s.highestBidderId + '　截止時間 ') + date(s.transactionTime));
+      button(el, '查看被舉報人處分紀錄', async () => {
+        await show(actions(r.reportedMemberId));
+        button(root, '返回案件', () => show(detail(id)));
+      });
+      if (r.status === 'PENDING') controls(el, r, false);
+      else add(el, 'p', date(r.reviewedAt) + '　管理員 #' + r.reviewedBy + '　' + labels[r.decision] + '　' + r.reviewReason);
+    };
+  };
+}
+
+async function suspended(page) {
+  const rows = await api(base + 'suspensions?page=' + page);
+  return () => {
+    for (const s of rows) {
+      const el = card('會員 #' + s.id + ' · 已停權');
+      add(el, 'p', date(s.suspendedAt) + '　' + s.reason);
+      button(el, '處分紀錄', () => show(actions(s.id)));
+      controls(el, s, true);
+    }
+    return rows.length;
+  };
+}
+
+async function heldAuctions() {
+  const rows = await api(base + 'auction-holds');
+  return () => {
+    for (const h of rows) {
+      const el = card(h.name + ' · 競標暫停');
+      add(el, 'p', '商品 ' + h.id + '　賣家 #' + h.seller + '　最高出價者 #' + h.bidder +
+        '　金額 ' + h.price + '　原截止時間 ' + date(h.endTime));
+      button(el, '查看出價者處分紀錄', () => show(actions(h.bidder)));
+      const reason = field(el, '人工審核理由', 'textarea', 500);
+      button(el, '確認取消此場競標', async () => {
+        if (!reason.value.trim()) throw new Error('請填寫理由');
+        if (!confirm('取消後不會自動產生得標者，賣家須重新刊登。')) return;
+        await post(base + 'auction-holds/' + encode(h.id) + '/cancel', {reason:reason.value.trim()});
+        info('已取消並通知競標雙方。');
+        await show(heldAuctions);
+      }, 'danger');
+    }
+    return rows.length;
+  };
+}
+
+async function start() {
+  const { user } = await api('/api/auth/me');
+  if (admin !== (user.role === 'ADMIN')) {
+    root.textContent = '此帳號無法使用本頁。';
+    return;
+  }
+  if (admin) {
+    for (const status of ['PENDING', 'CONFIRMED', 'REJECTED'])
+      button(tabs, labels[status], () => show(reports(status)));
+    button(tabs, '暫停競標', () => show(heldAuctions));
+    button(tabs, '停權與復權', () => show(suspended));
+    button(tabs, '查詢會員紀錄', () => {
+      const id = prompt('請輸入會員編號');
+      if (id && /^\d+$/.test(id)) return show(actions(id));
+    });
+    await show(params.has('case') ? detail(params.get('case')) : reports('PENDING'));
+  } else {
+    button(tabs, '我的舉報', () => show(reports()));
+    button(tabs, '交易與處分紀錄', () => show(actions()));
+    button(tabs, '新增舉報', newReport, 'primary');
+    if (params.has('productId') || params.has('orderId')) newReport();
+    else await show(actions());
+  }
+}
+start().catch(e => { root.textContent = ''; failure(e); });

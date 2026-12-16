@@ -73,7 +73,7 @@ export function getNotificationOrderId(notification) {
  */
 export function canOpenNotificationOrder(notification) {
 
-    return getNotificationOrderId(notification) !== null;
+    return Boolean(winnerUrl(notification)) || notification?.targetType === "REVIEW" || Boolean(reportUrl(notification)) || getNotificationOrderId(notification) !== null;
 }
 
 /**
@@ -84,6 +84,13 @@ export function canOpenNotificationOrder(notification) {
  */
 export function getNotificationOrderUrl(notification) {
 
+    if (winnerUrl(notification)) return winnerUrl(notification);
+    const report = reportUrl(notification);
+    if (report) return report;
+    if (notification?.targetType === "REVIEW") {
+        const tab = notification.targetId === "pending" ? "pending" : "received";
+        return new URL("./selfPage.html?view=reviews&tab=" + tab, window.location.href).href;
+    }
     const orderId = getNotificationOrderId(
         notification
     );
@@ -129,4 +136,17 @@ export function openNotificationOrder(notification) {
     window.location.assign(url);
 
     return true;
+}
+
+function reportUrl(notification) {
+    if (notification?.targetType === "ADMIN_REPORT" && notification.targetId) {
+        return "./admin.html?case=" + encodeURIComponent(notification.targetId);
+    }
+    return notification?.targetType === "REPORT" ? "./myReports.html" : null;
+}
+
+function winnerUrl(notification) {
+    return notification?.type === "AUCTION_WON" && notification.targetType === "PRODUCT" && notification.targetId
+        ? "./checkout.html?auction=" + encodeURIComponent(notification.targetId)
+        : null;
 }

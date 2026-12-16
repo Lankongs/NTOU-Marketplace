@@ -3,8 +3,10 @@ package com.NTOUMarketplace.backend.order;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import com.NTOUMarketplace.backend.product.Product;
+import com.NTOUMarketplace.backend.auth.MemberRepository;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,6 +23,7 @@ public class OrderCreationServiceTest {
     private OrderCheckoutPreparationService preparationService;
     private OrderInventoryService inventoryService;
     private OrderRepository orderRepository;
+    private MemberRepository memberRepository;
     private OrderSubmissionService submissionService;
     private OrderSubmissionRepository submissionRepository;
     private OrderNotificationOutboxRepository outboxRepository;
@@ -41,6 +44,7 @@ public class OrderCreationServiceTest {
                 mock(OrderInventoryService.class);
 
         orderRepository = mock(OrderRepository.class);
+        memberRepository = mock(MemberRepository.class);
 
         submissionService = mock(OrderSubmissionService.class);
 
@@ -50,14 +54,20 @@ public class OrderCreationServiceTest {
         outboxRepository =
                 mock(OrderNotificationOutboxRepository.class);
 
+        
         creationService = new OrderCreationService(
                 preparationService,
                 inventoryService,
                 orderRepository,
+                memberRepository,
                 submissionService,
                 submissionRepository,
-                outboxRepository
+                outboxRepository,
+                org.mockito.Mockito.mock(
+                        com.NTOUMarketplace.backend.cart.CartOrderSyncService.class
+                )
         );
+
 
         // 模擬提交紀錄建立成功
         when(submissionService.reserve(10L, REQUEST_KEY))
@@ -73,24 +83,54 @@ public class OrderCreationServiceTest {
                 .thenAnswer(invocation -> invocation.getArgument(0));
     }
 
-    // 建立一個賣家的結帳請求
+    // 建立有確認價格的正常下單請求
     private CreateOrderRequest createRequest() {
+
+        CreateOrderRequest.Item item =
+                new CreateOrderRequest.Item(
+                        "book001",
+                        2,
+                        300
+                );
 
         CreateOrderRequest.Group group =
                 new CreateOrderRequest.Group(
-                        List.of(
-                                new CreateOrderRequest.Item(
-                                        "book001", 2)
-                        ),
+                        List.of(item),
                         "meet",
                         Map.of(
                                 "meetingPlace", "海大圖書館",
-                                "meetingTime", "2026-12-10 15:00"
+                                "meetingTime", "2026-12-20 15:00"
+                        ),
+                        0
+                );
+
+        return new CreateOrderRequest(List.of(group));
+    }
+
+
+    // 專門測試舊版請求缺少確認價格的情況
+    private CreateOrderRequest createRequestWithoutConfirmedPrices() {
+
+        CreateOrderRequest.Item item =
+                new CreateOrderRequest.Item(
+                        "book001",
+                        2
+                );
+
+        CreateOrderRequest.Group group =
+                new CreateOrderRequest.Group(
+                        List.of(item),
+                        "meet",
+                        Map.of(
+                                "meetingPlace", "海大圖書館",
+                                "meetingTime", "2026-12-20 15:00"
                         )
                 );
 
         return new CreateOrderRequest(List.of(group));
     }
+
+
 
     // 建立測試商品
     private Product createProduct(int price) {
@@ -157,6 +197,19 @@ public class OrderCreationServiceTest {
         mockPreparation();
         mockOrderSave();
 
+        // 模擬會員 ID 20 的賣家資料
+        when(memberRepository.findById(20L))
+                .thenReturn(Optional.of(
+                        new MemberRepository.Member(
+                                20L,
+                                "seller20",
+                                "測試賣家",
+                                "test-hash",
+                                null,
+                                null
+                        )
+                ));
+
         when(inventoryService.decreaseStock("book001", 2))
                 .thenReturn(createProduct(300));
 
@@ -180,6 +233,7 @@ public class OrderCreationServiceTest {
 
         assertEquals(10L, order.getBuyerId());
         assertEquals(20L, order.getSellerId());
+        assertEquals("測試賣家", order.getSellerName());
         assertEquals(600, order.getTotalAmount());
         assertTrue(order.isInventoryAdjusted());
 
@@ -392,5 +446,175 @@ public class OrderCreationServiceTest {
         // 通知事件失敗後，不能再完成結帳提交紀錄
         verify(submissionRepository, never())
                 .save(any(OrderSubmission.class));
+    }
+
+    // 測試：買家確認舊價格，後端價格已改變
+    @Test
+    void changedConfirmedPriceShouldRejectOrder() {
+
+        mockPreparation();
+
+        CreateOrderRequest.Item item =
+                new CreateOrderRequest.Item(
+                        "book001",
+                        2,
+                        250
+                );
+
+        CreateOrderRequest.Group group =
+                new CreateOrderRequest.Group(
+                        List.of(item),
+                        "meet",
+                        Map.of(
+                                "meetingPlace", "海大圖書館",
+                                "meetingTime", "2026-12-20 15:00"
+                        ),
+                        0
+                );
+
+        CreateOrderRequest request =
+                new CreateOrderRequest(List.of(group));
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> creationService.createOrders(
+                        request,
+                        10L,
+                        "測試買家",
+                        REQUEST_KEY
+                )
+        );
+
+        assertEquals(
+                409,
+                exception.getStatusCode().value()
+        );
+
+        // 價格不一致，絕對不能扣庫存或建立訂單
+        verifyNoInteractions(inventoryService);
+        verifyNoInteractions(orderRepository);
+    }
+
+    // 測試：買家未提供確認價格
+    @Test
+    void missingConfirmedPriceShouldRejectOrder() {
+
+        mockPreparation();
+
+        // 使用原本的舊版請求，不含確認價格
+        CreateOrderRequest request =
+                createRequestWithoutConfirmedPrices();
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> creationService.createOrders(
+                        request,
+                        10L,
+                        "測試買家",
+                        REQUEST_KEY
+                )
+        );
+
+        assertEquals(
+                400,
+                exception.getStatusCode().value()
+        );
+
+        verifyNoInteractions(inventoryService);
+        verifyNoInteractions(orderRepository);
+    }
+
+
+    // 測試：買家確認的運費與後端最新運費不同
+    @Test
+    void changedShippingFeeShouldRejectOrder() {
+
+        // 模擬後端最新試算：
+        // 商品單價 300，數量 2，面交運費 0
+        mockPreparation();
+
+        // 買家確認的商品單價正確
+        CreateOrderRequest.Item item =
+                new CreateOrderRequest.Item(
+                        "book001",
+                        2,
+                        300
+                );
+
+        // 故意讓買家確認的運費為 60，
+        // 但後端最新運費是 0
+        CreateOrderRequest.Group group =
+                new CreateOrderRequest.Group(
+                        List.of(item),
+                        "meet",
+                        Map.of(
+                                "meetingPlace", "海大圖書館",
+                                "meetingTime", "2026-12-20 15:00"
+                        ),
+                        60
+                );
+
+        CreateOrderRequest request =
+                new CreateOrderRequest(List.of(group));
+
+        // 運費不一致，應回傳 409
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> creationService.createOrders(
+                        request,
+                        10L,
+                        "測試買家",
+                        REQUEST_KEY
+                )
+        );
+
+        assertEquals(
+                HttpStatus.CONFLICT,
+                exception.getStatusCode()
+        );
+
+        // 不能扣除商品庫存
+        verifyNoInteractions(inventoryService);
+
+        // 不能建立訂單
+        verifyNoInteractions(orderRepository);
+
+        // 不能建立通知事件
+        verifyNoInteractions(outboxRepository);
+
+        // 不能將提交紀錄標記完成
+        verifyNoInteractions(submissionRepository);
+    }
+
+
+    // 測試 8：買完最後一件使商品轉為 sold 且庫存為 0 時，仍可正常建立訂單
+    @Test
+    void shouldCreateOrderWhenLastItemMarksProductSold() {
+
+        mockPreparation();
+        mockOrderSave();
+
+        Product soldOutProduct = mock(Product.class);
+        when(soldOutProduct.getSellerId()).thenReturn(20L);
+        when(soldOutProduct.getName()).thenReturn("二手課本");
+        when(soldOutProduct.getPrice()).thenReturn(300);
+        when(soldOutProduct.getType()).thenReturn("direct");
+        when(soldOutProduct.getStatus()).thenReturn("sold");
+        when(soldOutProduct.getQuantity()).thenReturn(0);
+        when(soldOutProduct.getShipping()).thenReturn(List.of("meet"));
+        when(soldOutProduct.getImage()).thenReturn("");
+
+        when(inventoryService.decreaseStock("book001", 2))
+                .thenReturn(soldOutProduct);
+
+        List<Order> result = creationService.createOrders(
+                createRequest(),
+                10L,
+                "測試買家",
+                REQUEST_KEY
+        );
+
+        assertEquals(1, result.size());
+        assertEquals("order001", result.get(0).getId());
     }
 }

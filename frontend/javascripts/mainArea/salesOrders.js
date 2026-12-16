@@ -7,7 +7,14 @@ import {
     PREVIEW_EVENT
 } from './orderPreviewStore.js';
 
-import { fetchSalesOrders } from './orderApi.js';
+import {
+    fetchSalesOrders,
+    confirmOrderPayment,
+    shipOrder,
+    cancelOrder,
+    respondOrderCancellation
+} from './orderApi.js';
+
 
 import {
     normalizeSalesOrders
@@ -206,6 +213,7 @@ const previewTrackingDrafts = new Map();
 
 let currentStatus = 'processing';
 let pendingAction = null;
+let backendActionBusy = false;
 
 /**
  * 取得目前應顯示的訂單。
@@ -414,9 +422,7 @@ function actionButton(
 function details(order) {
     // 正式訂單目前只開放查看。
     // 不能透過模擬操作修改正式交易。
-    const canManage =
-        order.status === 'processing' &&
-        order.source !== 'backend';
+    const canManage = order.status === 'processing';
 
     const locked =
         order.cancelStatus === 'pending';
@@ -498,12 +504,13 @@ function details(order) {
                         ? '確認已交付'
                         : '確認已寄出',
                     'btn-primary',
-                    !paymentDone && !isMeet(order)
+                    !paymentDone
                 );
             }
 
             if (
                 !shippingDone &&
+                !paymentDone &&
                 !hasRequestedCancellation(order)
             ) {
                 buttons += actionButton(
@@ -542,15 +549,6 @@ function details(order) {
                 </p>
             `;
         }
-
-    } else if (order.source === 'backend') {
-        buttons = `
-            <p class="text-muted small mt-3 mb-0">
-                正式訂單操作正在串接後端，
-                目前僅供查看。
-            </p>
-        `;
-
     } else {
         buttons = `
             <p class="text-muted small mt-3 mb-0">
@@ -560,27 +558,27 @@ function details(order) {
     }
 
     // 只有示範訂單可以輸入模擬寄件編號
+    
+    // 已收款、未出貨且沒有待處理取消申請時，才顯示寄件編號
     const showTrackingInput =
         canManage &&
+        paymentDone &&
         !isMeet(order) &&
         !shippingDone &&
         !locked;
 
+    // 正式訂單的輸入先暫存在記憶體，確認出貨才送給後端
     const trackingValue =
-        order.source === 'checkout-preview'
-            ? (
-                previewTrackingDrafts.get(order.id) ||
-                ''
-            )
-            : (
-                order.draftTracking ||
-                ''
-            );
+        order.source === 'checkout-preview' ||
+        order.source === 'backend'
+            ? (previewTrackingDrafts.get(order.id) || '')
+            : (order.draftTracking || '');
 
     return `
         <div
             class="purchase-order-detail border-top pt-3 mt-3"
             id="sales-detail-${escapeHtml(order.id)}">
+      ${order.isSharedDemo ? '' : `<a class="btn btn-outline-danger btn-sm mb-3" href="./myReports.html?orderId=${encodeURIComponent(order.id)}">舉報買家</a>`}
 
             <h5 class="h6 fw-bold">
                 商品明細
@@ -601,7 +599,10 @@ function details(order) {
                 <dd>${escapeHtml(order.shippingMethod)}</dd>
 
                 <dt>收件／面交資訊</dt>
-                <dd>${escapeHtml(order.destination)}</dd>
+                <dd>${escapeHtml(
+                    String(order.destination ?? '')
+                        .replace(/(\d{4}-\d{2}-\d{2})T(?=\d{2}:\d{2})/, '$1 ')
+                )}</dd>
 
                 ${
                     order.recipient
@@ -802,6 +803,8 @@ function renderOrder(order) {
                     <strong>${money(total)}</strong>
                 </div>
 
+        ${order.source === "backend" && order.status !== "cancelled"
+          ? `<order-review data-id="${escapeHtml(order.id)}"></order-review>` : ""}
                 <button
                     type="button"
                     class="btn btn-outline-secondary btn-sm w-100 mt-3"
@@ -895,15 +898,6 @@ function render() {
 // ==========================================
 
 function openConfirm(order, action) {
-    // 正式訂單不能使用前端示範操作
-    if (order.source === 'backend') {
-        notice(
-            '正式訂單操作尚未串接後端 API。',
-            true
-        );
-        return;
-    }
-
     let description = '';
 
     if (action === 'payment') {
@@ -920,10 +914,7 @@ function openConfirm(order, action) {
             );
         }
 
-        if (
-            !isMeet(order) &&
-            order.paymentStatus !== 'paid'
-        ) {
+        if (order.paymentStatus !== 'paid') {
             return notice(
                 '請先確認收到匯款。',
                 true
@@ -931,7 +922,8 @@ function openConfirm(order, action) {
         }
 
         const tracking =
-            order.source === 'checkout-preview'
+            order.source === 'checkout-preview' ||
+            order.source === 'backend'
                 ? previewTrackingDrafts.get(order.id) || ''
                 : order.draftTracking || '';
 
@@ -948,6 +940,14 @@ function openConfirm(order, action) {
 
     } else if (action === 'request-cancel') {
 
+        if (
+            order.paymentStatus === 'paid' ||
+            order.shipmentStatus !== 'pending'
+        ) {
+            notice('已付款或已交付的訂單不能申請取消。', true);
+            return;
+        }
+
         if (hasRequestedCancellation(order)) {
             return notice(
                 '這張訂單已提出過取消申請，不可再申請。',
@@ -961,8 +961,7 @@ function openConfirm(order, action) {
 
     } else if (action === 'approve') {
         description =
-            '同意買家的取消申請？此預覽會將示例訂單改為已取消；' +
-            '正式版須由後端恢復庫存。';
+            '同意買家的取消申請？正式訂單將由後端取消並恢復庫存。';
 
     } else if (action === 'reject') {
         description =
@@ -1016,25 +1015,158 @@ function openConfirm(order, action) {
 // 11. 執行示範訂單操作
 // ==========================================
 
+
+/**
+ * 執行賣家的正式訂單操作。
+ * 資料庫更新由後端負責，前端只發送請求並重新讀取結果。
+ */
+async function handleBackendSalesAction(order, action) {
+
+    if (backendActionBusy || order.source !== 'backend') {
+        return;
+    }
+
+    const reason = document.getElementById(
+        'sales-action-reason'
+    ).value.trim();
+
+    const tracking = (
+        previewTrackingDrafts.get(order.id) || ''
+    ).trim();
+
+    const button = document.getElementById(
+        'sales-action-confirm'
+    );
+
+    const modal = document.getElementById(
+        'salesActionModal'
+    );
+
+    // 驗證取消原因
+    if (action === 'request-cancel') {
+        if (!reason || reason.length > 200) {
+            notice('取消原因必須為 1～200 字。', true);
+            return;
+        }
+
+        if (
+            order.paymentStatus === 'paid' ||
+            order.shipmentStatus !== 'pending' ||
+            hasRequestedCancellation(order)
+        ) {
+            notice('目前訂單不能提出取消申請。', true);
+            return;
+        }
+    }
+
+    // 驗證交付／寄件條件
+    if (action === 'ship') {
+        if (order.paymentStatus !== 'paid') {
+            notice('請先確認收款。', true);
+            return;
+        }
+
+        if (
+            !isMeet(order) &&
+            (!tracking || tracking.length > 100)
+        ) {
+            notice('物流追蹤碼必須為 1～100 字。', true);
+            return;
+        }
+    }
+
+    // 避免快速點擊造成重複請求
+    backendActionBusy = true;
+    button.disabled = true;
+
+    try {
+        if (action === 'payment') {
+
+            await confirmOrderPayment(order.id);
+
+        } else if (action === 'ship') {
+
+            await shipOrder(order.id, {
+                trackingNumber: isMeet(order) ? '' : tracking
+            });
+
+        } else if (action === 'request-cancel') {
+
+            await cancelOrder(order.id, { reason });
+
+        } else if (
+            action === 'approve' ||
+            action === 'reject'
+        ) {
+
+            await respondOrderCancellation(order.id, action);
+
+        } else {
+            throw new Error('不支援的訂單操作');
+        }
+
+        // 成功後關閉視窗
+        window.bootstrap.Modal.getInstance(modal)?.hide();
+
+        pendingAction = null;
+        previewTrackingDrafts.delete(order.id);
+
+        // 重新讀取資料庫中的正式訂單
+        await loadBackendOrders();
+
+        if (backendLoadError) {
+            notice(
+                '操作成功，但重新載入訂單失敗，請重新整理。',
+                true
+            );
+        } else {
+            notice('訂單狀態已更新。');
+        }
+
+    } catch (error) {
+
+        // 網路錯誤時，後端可能已完成操作
+        // 先重新查詢，避免使用者重複提交
+        window.bootstrap.Modal.getInstance(modal)?.hide();
+        pendingAction = null;
+
+        await loadBackendOrders();
+
+        notice(
+            `操作結果尚未確認：${error.message || '請重新整理確認訂單狀態'}。請勿直接重複提交。`,
+            true
+        );
+
+    } finally {
+
+        backendActionBusy = false;
+        button.disabled = false;
+    }
+}
+
+
 function completeAction(event) {
     event.preventDefault();
 
-    if (!pendingAction) {
+    if (!pendingAction || backendActionBusy) {
         return;
     }
 
     const order = findOrder(pendingAction.id);
 
-    if (
-        !order ||
-        order.status !== 'processing' ||
-        order.source === 'backend'
-    ) {
+    if (!order || order.status !== 'processing') {
         return;
     }
 
     const action = pendingAction.action;
 
+    // 正式訂單走後端 API
+    if (order.source === 'backend') {
+        void handleBackendSalesAction(order, action);
+        return;
+    }
+
+    // 下方保留原本的 checkout-preview 模擬操作
     if (order.source === 'checkout-preview') {
         try {
             const options = {};
@@ -1222,7 +1354,8 @@ function init() {
             });
         });
 
-    // 示範訂單寄件編號輸入
+    
+    // 記錄模擬訂單與正式訂單的寄件編號輸入
     document.getElementById('sales-order-list')
         ?.addEventListener('input', event => {
 
@@ -1238,7 +1371,11 @@ function init() {
                 input.dataset.trackingId
             );
 
-            if (order?.source === 'checkout-preview') {
+            if (
+                order?.source === 'checkout-preview' ||
+                order?.source === 'backend'
+            ) {
+                // 暫存寄件編號，尚未送出到後端
                 previewTrackingDrafts.set(
                     order.id,
                     input.value
@@ -1250,7 +1387,7 @@ function init() {
             ) {
                 order.draftTracking = input.value;
             }
-        });
+    });
 
     // 訂單展開與操作按鈕
     document.getElementById('sales-order-list')
@@ -1285,16 +1422,14 @@ function init() {
                 button.dataset.orderId
             );
 
-            // 真實訂單不能使用模擬操作
-            if (
-                order &&
-                order.source !== 'backend'
-            ) {
+            
+            if (order && !backendActionBusy) {
                 openConfirm(
                     order,
                     button.dataset.salesAction
                 );
             }
+
         });
 
     document.getElementById('sales-action-form')

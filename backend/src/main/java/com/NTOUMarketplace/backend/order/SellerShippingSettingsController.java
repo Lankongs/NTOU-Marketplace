@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -61,6 +62,27 @@ public class SellerShippingSettingsController {
 
         return shippingService.getFees(sellerId);
     }
+
+
+    // ==========================================
+    // 查詢指定賣家的運費設定
+    // GET /api/shipping-settings/sellers/{sellerId}
+    // 只回傳運費，不提供會員私人資料
+    // ==========================================
+    @GetMapping("/sellers/{sellerId}")
+    public Map<String, Integer> getSellerShippingSettings(
+            @PathVariable Long sellerId) {
+
+        if (sellerId == null || sellerId <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "賣家 ID 不正確"
+            );
+        }
+
+        return shippingService.getFees(sellerId);
+    }
+
 
     // 新增或更新目前登入賣家的運費設定
     // PUT /api/shipping-settings/me

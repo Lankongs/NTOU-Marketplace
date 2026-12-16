@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.ArrayList;
 
 import com.NTOUMarketplace.backend.auth.MemberRepository;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 
 import jakarta.validation.Valid;
 
@@ -79,6 +80,41 @@ public class OrderController {
     }
 
 
+    // 買家訂單的 API 回應
+    // 保留原本的訂單欄位，額外提供賣家顯示名稱
+    public record PurchaseOrderView(
+            @JsonUnwrapped Order order,
+            String sellerDisplayName
+    ) {
+    }
+
+    // 取得訂單顯示用的賣家名稱
+    // 不修改 MongoDB 中的原始訂單
+    private PurchaseOrderView toPurchaseOrderView(Order order) {
+
+        String sellerName = order.getSellerName();
+
+        // 舊訂單沒有儲存賣家名稱時，查詢會員資料
+        if (sellerName == null || sellerName.isBlank()) {
+
+            Long sellerId = order.getSellerId();
+
+            if (sellerId == null) {
+                sellerName = "賣家資訊未提供";
+            } else {
+                sellerName = memberRepository.findById(sellerId)
+                        .map(MemberRepository.Member::displayName)
+                        .filter(name ->
+                                name != null && !name.isBlank())
+                        .orElse("賣家 #" + sellerId);
+            }
+        }
+
+        return new PurchaseOrderView(order, sellerName);
+    }
+
+
+
     // ==========================================
     // 結帳預覽 API
     // POST /api/orders/preview
@@ -87,15 +123,26 @@ public class OrderController {
     // 不建立訂單，不扣除庫存。
     // ==========================================
 
+    
+    // 單件商品的預覽資料
+    public record CheckoutPreviewItem(
+            String productId,
+            int unitPrice,
+            int quantity
+    ) {
+    }
+
     // 單一賣家的試算結果
     public record CheckoutPreviewGroup(
             Long sellerId,
             String shippingCode,
             int shippingFee,
             int subtotal,
-            int totalAmount
+            int totalAmount,
+            List<CheckoutPreviewItem> items
     ) {
     }
+
 
     // 整次結帳的試算結果
     public record CheckoutPreviewResponse(
@@ -104,58 +151,103 @@ public class OrderController {
     ) {
     }
 
+    
+    // ==========================================
+    // 正式結帳預覽
+    // POST /api/orders/preview
+    // 必須檢查完整配送資料
+    // ==========================================
+    private void requireActive(long member) {
+        if (memberRepository.isSuspended(member)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "交易權限暫停");
+        }
+    }
+
     @PostMapping("/preview")
     public CheckoutPreviewResponse previewOrders(
             Authentication auth,
             @Valid @RequestBody CreateOrderRequest request) {
 
-        // 1. 確認買家已登入
         Long buyerId = getCurrentMemberId(auth);
 
-        // 2. 呼叫既有 Service 驗證並試算
-        //    prepare() 只查詢資料，不建立訂單
-        List<OrderCheckoutPreparationService.PreparedOrder>
-                preparedOrders = preparationService.prepare(
-                        request,
-                        buyerId
-                );
+        requireActive(buyerId);
+        var preparedOrders = preparationService.prepare(
+                request,
+                buyerId
+        );
 
-        // 3. 整理每位賣家的試算結果
-        List<CheckoutPreviewGroup> groups =
-                new ArrayList<>();
+        preparedOrders.forEach(group -> requireActive(group.sellerId()));
+        return buildPreviewResponse(preparedOrders);
+    }
 
+    // ==========================================
+    // 即時金額試算
+    // POST /api/orders/estimate
+    // 不要求先填完配送資料
+    // ==========================================
+    @PostMapping("/estimate")
+    public CheckoutPreviewResponse estimateOrders(
+            Authentication auth,
+            @Valid @RequestBody CreateOrderRequest request) {
+
+        Long buyerId = getCurrentMemberId(auth);
+
+        requireActive(buyerId);
+        var preparedOrders = preparationService.estimate(
+                request,
+                buyerId
+        );
+
+        preparedOrders.forEach(group -> requireActive(group.sellerId()));
+        return buildPreviewResponse(preparedOrders);
+    }
+
+    
+    // 將後端最新試算結果轉成 API 回應
+    private CheckoutPreviewResponse buildPreviewResponse(
+            List<OrderCheckoutPreparationService.PreparedOrder> preparedOrders) {
+
+        List<CheckoutPreviewGroup> groups = new ArrayList<>();
         long grandTotal = 0;
 
-        for (
-                OrderCheckoutPreparationService.PreparedOrder
-                        prepared : preparedOrders
-        ) {
+        for (OrderCheckoutPreparationService.PreparedOrder prepared
+                : preparedOrders) {
 
+            // 整理每件商品的最新單價與數量
+            List<CheckoutPreviewItem> items = new ArrayList<>();
+
+            for (OrderCheckoutPreparationService.PreparedItem item
+                    : prepared.items()) {
+
+                items.add(new CheckoutPreviewItem(
+                        item.productId(),
+                        item.unitPrice(),
+                        item.quantity()
+                ));
+            }
+
+            // 建立單一賣家的預覽結果
             groups.add(new CheckoutPreviewGroup(
                     prepared.sellerId(),
                     prepared.shippingCode(),
                     prepared.shippingFee(),
                     prepared.subtotal(),
-                    prepared.totalAmount()
+                    prepared.totalAmount(),
+                    List.copyOf(items)
             ));
 
-            // 使用 long，避免多賣家合計時 int 溢位
+            // 累加所有賣家的總金額
             grandTotal = Math.addExact(
                     grandTotal,
                     prepared.totalAmount()
             );
         }
 
-        // 4. 回傳預覽結果
-        //    不呼叫 orderRepository.save()
-        //    不呼叫 inventoryService.decreaseStock()
         return new CheckoutPreviewResponse(
                 List.copyOf(groups),
                 grandTotal
         );
     }
-
-
 
     // ==========================================
     // 新增功能：正式建立訂單
@@ -183,13 +275,19 @@ public class OrderController {
         // 使用會員的顯示名稱，而不是登入帳號
         String buyerName = buyer.displayName();
 
+        // 必須在建立訂單交易「之前」先登記 UUID（可被查詢/取消）。
+        requireActive(buyer.id());
+        orderCreationService.registerCheckoutAttempt(buyer.id(), requestKey);
+
         // 呼叫下單 Service
-        return orderCreationService.createOrders(
-                request,
-                buyer.id(),
-                buyerName,
-                requestKey
-        );
+        try {
+            return orderCreationService.createOrders(request, buyer.id(), buyerName, requestKey);
+        } catch (ResponseStatusException ex) {
+            if (ex.getStatusCode().value() == 403) {
+                orderCreationService.cancelDeniedAttempt(buyer.id(), requestKey);
+            }
+            throw ex;
+        }
     }
 
 
@@ -198,20 +296,30 @@ public class OrderController {
     // GET /api/orders/purchases
     // ==========================================
 
+    
     @GetMapping("/purchases")
-    public List<Order> getPurchases(
+    public List<PurchaseOrderView> getPurchases(
             Authentication auth,
             @RequestParam(required = false) String status) {
 
         Long buyerId = getCurrentMemberId(auth);
 
+        List<Order> orders;
+
         if (status == null || status.isBlank()) {
-            return orderService.getBuyerOrders(buyerId);
+            orders = orderService.getBuyerOrders(buyerId);
+        } else {
+            orders = orderService.getBuyerOrdersByStatus(
+                    buyerId, status);
         }
 
-        return orderService.getBuyerOrdersByStatus(
-                buyerId, status);
+        // 將訂單轉成買家畫面使用的資料
+        // 舊訂單沒有 sellerName 時，補查會員顯示名稱
+        return orders.stream()
+                .map(this::toPurchaseOrderView)
+                .toList();
     }
+
 
     // ==========================================
     // 原有功能：查詢銷售訂單

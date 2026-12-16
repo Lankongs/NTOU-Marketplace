@@ -32,7 +32,11 @@ public class ProductQueryRepository {
                 Pattern.quote(keyword),
                 Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
             );
-            conditions.add(Criteria.where("name").regex(pattern));
+            // FR-M-01：商品名稱或描述任一符合關鍵字即可。
+            conditions.add(new Criteria().orOperator(
+                Criteria.where("name").regex(pattern),
+                Criteria.where("desc").regex(pattern)
+            ));
         }
 
         if (type != null) {

@@ -1,5 +1,10 @@
 import { getPreviewOrders, applyPreviewAction, hasRequestedCancellation, PREVIEW_EVENT } from './orderPreviewStore.js';
-import { fetchPurchaseOrders } from './orderApi.js';
+import {
+    fetchPurchaseOrders,
+    cancelOrder,
+    respondOrderCancellation,
+    completeOrder
+} from './orderApi.js';
 import { normalizePurchaseOrders } from './orderPurchaseAdapter.js';
 /**
  * 我的購買訂單 — 第一階段 UI 預覽
@@ -76,13 +81,9 @@ function renderCancelDetail(order) {
   const reason = order.cancelReason || entry?.reason;
   if (!reason) return '';
   const requester = order.requestedBy || entry?.requestedBy;
-  const roleName = order.source === "backend"
-    ? ""
-    : requester === "seller"
-        ? "賣家"
-        : requester === "buyer"
-            ? "買家"
-            : "";
+  const roleName =
+      requester === "seller" ? "賣家" :
+      requester === "buyer" ? "買家" : "";
   let state = '取消原因';
   if (order.cancelStatus === 'pending') {
     state = requester === VIEW_ROLE ? '取消申請待對方回覆' : '取消申請待回覆';
@@ -95,6 +96,8 @@ function renderCancelDetail(order) {
 }
 
 const opened = new Set(); // 每張訂單獨立記錄展開狀態，可以同時展開多張。
+// 防止正式訂單的操作被重複提交
+const pendingOrderActions = new Set();
 let currentStatus = 'processing';
 
 /**
@@ -137,6 +140,7 @@ function renderOrder(order) {
     </div>`).join('');
   const detail = expanded ? `
     <div class="purchase-order-detail border-top pt-3 mt-3" id="detail-${order.id}">
+      ${order.isSharedDemo ? '' : `<a class="btn btn-outline-danger btn-sm mb-3" href="./myReports.html?orderId=${encodeURIComponent(order.id)}">舉報賣家</a>`}
       <h5 class="h6 fw-bold">商品明細</h5>
       ${items}
       <h5 class="h6 fw-bold mt-4">運送與付款資訊</h5>
@@ -155,17 +159,19 @@ function renderOrder(order) {
       ${order.status === 'processing' ? `
         <div class="d-flex flex-wrap gap-2 mt-4">
           <button type="button" class="btn btn-outline-secondary btn-sm" disabled title="等待聊天室開發">聯絡賣家（開發中）</button>
-          ${order.source === 'checkout-preview' ? `
+          ${(order.source === 'checkout-preview' || order.source === 'backend') ? `
             ${order.cancelStatus==='pending' && order.requestedBy==='seller' ? `
               <button type="button" class="btn btn-outline-danger btn-sm" data-purchase-action="approve" data-order-id="${escapeHtml(order.id)}">同意取消</button>
               <button type="button" class="btn btn-outline-secondary btn-sm" data-purchase-action="reject" data-order-id="${escapeHtml(order.id)}">拒絕取消</button>
             ` : order.cancelStatus==='pending' ? '' : `
-              ${order.shipmentStatus==='pending' && !hasRequestedCancellation(order) ? `<button type="button" class="btn btn-outline-danger btn-sm" data-purchase-action="request-cancel" data-order-id="${escapeHtml(order.id)}">申請取消</button>` : ''}
+              ${order.paymentStatus!=='paid' && order.shipmentStatus==='pending' && !hasRequestedCancellation(order) ? `<button type="button" class="btn btn-outline-danger btn-sm" data-purchase-action="request-cancel" data-order-id="${escapeHtml(order.id)}">申請取消</button>` : ''}
               ${order.paymentStatus==='paid' && order.shipmentStatus==='shipped' ? `<button type="button" class="btn btn-primary btn-sm" data-purchase-action="complete" data-order-id="${escapeHtml(order.id)}">確認收貨並完成訂單</button>` : '<span class="small text-muted">完成訂單需等待賣家確認付款、寄件／交付。</span>'}
             `}
           ` : '<span class="small text-muted">舊版示範訂單不開放交易操作。</span>'}
         </div>
-        <p class="text-muted small mt-2 mb-0">僅模擬本瀏覽器買家視角，尚無會員驗證；不會更動真正的庫存或交易。</p>
+        <p class="text-muted small mt-2 mb-0">${order.source === 'backend'
+          ? '正式訂單操作將同步更新後端資料。'
+          : '此處僅模擬本瀏覽器操作，不會修改正式訂單。'}</p>
       ` : '<p class="text-muted small mt-3 mb-0">歷史訂單僅供查看，不提供修改。</p>'}
     </div>` : '';
 
@@ -189,6 +195,8 @@ function renderOrder(order) {
           <span class="small text-muted">${escapeHtml(order.shippingMethod)} · ${order.paymentStatus === 'paid' ? '已付款' : '尚未付款'} · ${shippedLabel}</span>
           <strong>${money(subtotal + order.shippingFee)}</strong>
         </div>
+        ${order.source === "backend" && order.status !== "cancelled"
+          ? `<order-review data-id="${escapeHtml(order.id)}"></order-review>` : ""}
         <button type="button" class="btn btn-outline-secondary btn-sm w-100 mt-3" data-toggle-order="${escapeHtml(order.id)}"
           aria-expanded="${expanded}" aria-controls="detail-${escapeHtml(order.id)}">
           ${expanded ? '收合訂單詳情' : '展開訂單詳情'} <i class="bi bi-chevron-${expanded ? 'up' : 'down'} ms-1"></i>
@@ -329,6 +337,156 @@ async function loadBackendOrders() {
 }
 
 
+/**
+ * 處理買家的正式訂單操作。
+ * 所有狀態修改都必須經過後端 API。
+ */
+async function handleBackendPurchaseAction(order, action) {
+
+    if (!order || order.source !== "backend") {
+        return;
+    }
+
+    // 防止快速重複點擊造成多次請求
+    if (pendingOrderActions.has(order.id)) {
+        return;
+    }
+
+    const id = order.id;
+    let reason = "";
+
+    // ==========================================
+    // 1. 買家提出取消申請
+    // ==========================================
+    if (action === "request-cancel") {
+
+        if (
+            order.paymentStatus !== "pending" ||
+            order.shipmentStatus !== "pending" ||
+            hasRequestedCancellation(order)
+        ) {
+            alert("只有未付款、未交付且未申請過取消的訂單可以提出申請。");
+            return;
+        }
+
+        const input = prompt(
+            `訂單 #${id}：請輸入取消原因（1～200 字）`
+        );
+
+        if (input === null) {
+            return;
+        }
+
+        reason = input.trim();
+
+        if (!reason || reason.length > 200) {
+            alert("取消原因必須為 1～200 字。");
+            return;
+        }
+
+        if (!confirm(
+            "每張訂單只能提出一次取消申請，遭拒絕後不可再次申請。確定送出嗎？"
+        )) {
+            return;
+        }
+
+    // ==========================================
+    // 2. 買家回覆賣家的取消申請
+    // ==========================================
+    } else if (
+        action === "approve" ||
+        action === "reject"
+    ) {
+
+        if (
+            order.cancelStatus !== "pending" ||
+            order.requestedBy !== "seller"
+        ) {
+            alert("目前沒有可由買家回覆的取消申請。");
+            return;
+        }
+
+        const message = action === "approve"
+            ? "確定同意賣家取消？後端將取消訂單並恢復庫存。"
+            : "確定拒絕取消？交易將繼續，且不能再次申請取消。";
+
+        if (!confirm(message)) {
+            return;
+        }
+
+    // ==========================================
+    // 3. 買家確認收貨並完成訂單
+    // ==========================================
+    } else if (action === "complete") {
+
+        if (
+            order.paymentStatus !== "paid" ||
+            order.shipmentStatus !== "shipped" ||
+            order.cancelStatus === "pending"
+        ) {
+            alert("目前尚未符合完成訂單的條件。");
+            return;
+        }
+
+        if (!confirm(
+            "你已實際收到商品嗎？確認後這張訂單將標記為完成。"
+        )) {
+            return;
+        }
+
+    } else {
+        return;
+    }
+
+    // ==========================================
+    // 4. 呼叫正式後端 API
+    // ==========================================
+    pendingOrderActions.add(id);
+
+    try {
+
+        if (action === "request-cancel") {
+
+            await cancelOrder(id, { reason });
+
+        } else if (
+            action === "approve" ||
+            action === "reject"
+        ) {
+
+            await respondOrderCancellation(id, action);
+
+        } else if (action === "complete") {
+
+            await completeOrder(id);
+        }
+
+        // 操作成功後，重新取得 MongoDB 中的訂單狀態
+        await loadBackendOrders();
+
+        if (ordersError) {
+            alert(
+                "操作已送出，但無法重新載入訂單，請重新整理確認結果。"
+            );
+        }
+
+    } catch (error) {
+
+        alert(
+            `操作未確認成功：${error.message || "請稍後再試"}。請先重新整理確認訂單狀態，避免重複操作。`
+        );
+
+        // 若網路中斷時後端其實已完成操作，重新查詢較安全
+        await loadBackendOrders();
+
+    } finally {
+
+        pendingOrderActions.delete(id);
+        render();
+    }
+}
+
+
 /** 綁定買家訂單的頁籤、展開和操作事件。 */
 function init() {
   document.querySelectorAll('#purchase-order-tabs [data-order-status]').forEach((button) => {
@@ -340,8 +498,26 @@ function init() {
   document.getElementById('purchase-order-list')?.addEventListener('click', (event) => {
     const actionButton = event.target.closest('[data-purchase-action]');
     if (actionButton) {
-      const id=actionButton.dataset.orderId, action=actionButton.dataset.purchaseAction;
-      const order=getPreviewOrders().find(o=>o.id===id);
+      
+      const id = actionButton.dataset.orderId;
+      const action = actionButton.dataset.purchaseAction;
+      // 一般模式：使用正式訂單 API
+      if (!demoMode) {
+      
+          const order = backendOrders.find(
+              o => o.id === id
+          );
+
+          if (order) {
+              void handleBackendPurchaseAction(order, action);
+          }
+        
+          return;
+      }
+      // demo 模式：保留原本的模擬操作
+      const order = getPreviewOrders().find(
+          o => o.id === id
+      );
       if (!order) return;
       try {
         let options={};

@@ -15,6 +15,10 @@ public class Order {
 
     @Id
     private String id;
+    private String auctionAwardId;
+
+    public String getAuctionAwardId() { return auctionAwardId; }
+    void linkAward(String awardId) { this.auctionAwardId = awardId; }
 
     // 買家與賣家資訊
     private Long buyerId;
@@ -55,6 +59,15 @@ public class Order {
     private String cancelStatus;
     private Long requestedBy;
     private String cancelReason;
+
+    // 提出取消申請的時間
+    private Instant cancelRequestedAt;
+
+    // 回覆取消申請的時間
+    private Instant cancelRespondedAt;
+
+    // 回覆取消申請的會員 ID
+    private Long cancelRespondedBy;
 
     // 紀錄庫存調整狀態
     private boolean inventoryAdjusted;
@@ -290,6 +303,18 @@ public class Order {
 
     public String getCancelReason() {
         return cancelReason;
+    }
+
+    public Instant getCancelRequestedAt() {
+        return cancelRequestedAt;
+    }
+
+    public Instant getCancelRespondedAt() {
+        return cancelRespondedAt;
+    }
+
+    public Long getCancelRespondedBy() {
+        return cancelRespondedBy;
     }
 
     public boolean isInventoryAdjusted() {

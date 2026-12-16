@@ -1,3 +1,4 @@
+import { api } from '../auth/api.js';
 import { delistProduct, fetchMyProducts, relistProduct } from "../product/productApi.js";
 import {
   escapeHTML,
@@ -71,6 +72,15 @@ export function setProductFilter(filter) {
   renderSelfCards();
 }
 
+function isSoldProduct(product) {
+  return (
+    product.status === "sold" ||
+    (product.type === "direct" &&
+      product.quantity != null &&
+      Number(product.quantity) <= 0)
+  );
+}
+
 /**
  * 串接後端上下架 API（PATCH /api/products/{id}/delist、/relist），目前前端僅開放直購商品操作。
  */
@@ -81,7 +91,7 @@ async function toggleProductStatus(productId, buttonEl) {
   const target = myProducts.find((c) => String(c.id) === idKey);
   if (!target) return;
 
-  if (target.status === "sold") {
+  if (isSoldProduct(target)) {
     alert("此商品已售出，無法切換上下架狀態！");
     return;
   }
@@ -177,9 +187,11 @@ export function renderSelfCards() {
 
   const filtered = myProducts.filter((product) => {
     if (currentFilter === "全部商品") return true;
-    if (currentFilter === "販售中") return product.status === "selling" || product.status === "active";
-    if (currentFilter === "已下架") return product.status === "delisted";
-    if (currentFilter === "已售出") return product.status === "sold";
+    if (currentFilter === "販售中") {
+      return !isSoldProduct(product) && (product.status === "selling" || product.status === "active");
+    }
+    if (currentFilter === "已下架") return !isSoldProduct(product) && product.status === "delisted";
+    if (currentFilter === "已售出") return isSoldProduct(product);
     if (currentFilter === "直購商品") return product.type === "direct";
     if (currentFilter === "競標商品") return product.type === "auction";
     return true;
@@ -194,8 +206,9 @@ export function renderSelfCards() {
   if (emptyState) emptyState.hidden = true;
 
   filtered.forEach((product) => {
-    const isDelisted = product.status === "delisted";
-    const isSold = product.status === "sold";
+    const isSold = isSoldProduct(product);
+    const isDelisted = !isSold && product.status === "delisted";
+    const closed = isDelisted && product.type === "auction" && (product.auctionClosed || product.highestBidderId || Date.parse(product.endTime) <= Date.now());
     const isStatusBusy = pendingStatusIds.has(String(product.id));
 
     const col = document.createElement("div");
@@ -248,8 +261,8 @@ export function renderSelfCards() {
             <button type="button" class="btn btn-outline-primary btn-sm flex-fill btn-edit" data-id="${safeId}" ${isSold ? 'disabled title="已售出商品無法編輯"' : ""}>
               <i class="bi bi-pencil-square me-1"></i>編輯
             </button>
-            <button type="button" class="btn ${isDelisted ? "btn-outline-success" : isSold ? "btn-outline-secondary" : "btn-outline-warning"} btn-sm flex-fill btn-toggle-status" data-id="${safeId}" data-delisted="${isDelisted}" ${isSold || isStatusBusy ? `disabled title="${isSold ? "已售出商品無法切換上下架" : "處理中"}"` : ""}>
-              ${isStatusBusy ? "處理中…" : `<i class="bi ${isDelisted ? "bi-arrow-up-circle" : isSold ? "bi-check-circle" : "bi-arrow-down-circle"} me-1"></i>${isDelisted ? "重新上架" : isSold ? "已售出" : "下架"}`}
+            <button type="button" class="btn ${isDelisted ? "btn-outline-success" : isSold ? "btn-outline-secondary" : "btn-outline-warning"} btn-sm flex-fill btn-toggle-status" data-id="${safeId}" data-delisted="${isDelisted}" ${isSold || closed || isStatusBusy ? `disabled title="${isSold ? "已售出商品無法切換上下架" : "處理中"}"` : ""}>
+              ${closed ? "已結束，請重新刊登" : isStatusBusy ? "處理中…" : `<i class="bi ${isDelisted ? "bi-arrow-up-circle" : isSold ? "bi-check-circle" : "bi-arrow-down-circle"} me-1"></i>${isDelisted ? "重新上架" : isSold ? "已售出" : "下架"}`}
             </button>
             <button type="button" class="btn btn-outline-danger btn-sm btn-delete" data-id="${safeId}" title="刪除商品">
               <i class="bi bi-trash"></i>
@@ -268,6 +281,13 @@ export function renderSelfCards() {
 
     cardsArea.appendChild(col);
   });
+  api('/api/auth/me').then(({ user }) => {
+    if (user.tradingStatus !== 'SUSPENDED') return;
+    cardsArea.querySelectorAll('.btn-toggle-status[data-delisted="true"], .btn-edit').forEach(button => {
+      button.disabled = true;
+      button.title = '交易停權中';
+    });
+  }).catch(() => {});
 }
 
 /**

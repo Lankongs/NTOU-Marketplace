@@ -71,6 +71,39 @@ function normalizeItem(item) {
     };
 }
 
+
+/**
+ * 判斷取消申請是由買家還是賣家提出。
+ *
+ * 後端 requestedBy 儲存會員 ID，
+ * 前端轉換成 buyer 或 seller。
+ */
+function getCancellationRequester(order) {
+
+    if (order.requestedBy == null) {
+        return null;
+    }
+
+    const requesterId = String(order.requestedBy);
+
+    if (
+        order.buyerId != null &&
+        requesterId === String(order.buyerId)
+    ) {
+        return "buyer";
+    }
+
+    if (
+        order.sellerId != null &&
+        requesterId === String(order.sellerId)
+    ) {
+        return "seller";
+    }
+
+    return null;
+}
+
+
 function normalizeOrder(order) {
     if (!order || typeof order !== "object") {
         throw new Error("訂單資料格式不正確");
@@ -93,6 +126,21 @@ function normalizeOrder(order) {
     const shippingCode =
         String(order.shippingCode ?? "");
 
+        // 保留後端提供的賣家 ID
+        const sellerId =
+            order.sellerId == null
+                ? ""
+                : String(order.sellerId);
+        
+        // 舊訂單沒有賣家名稱時，以 ID 作為備援
+        
+        const sellerName =
+            String(order.sellerDisplayName ?? "").trim() ||
+            String(order.sellerName ?? "").trim() ||
+            (sellerId
+                ? `賣家 #${sellerId}`
+                : "賣家資訊未提供");
+
     return {
         id: order.id,
 
@@ -103,9 +151,8 @@ function normalizeOrder(order) {
 
         createdAt: formatDate(order.createdAt),
 
-        sellerName:
-            order.sellerName ||
-            "賣家資訊未提供",
+        sellerId: sellerId,
+        sellerName: sellerName,
 
         paymentStatus:
             order.paymentStatus ?? "pending",
@@ -143,10 +190,10 @@ function normalizeOrder(order) {
         cancelReason:
             order.cancelReason ?? "",
 
-        // 後端 requestedBy 是會員 ID，
-        // 不是前端示範資料的 buyer/seller 字串。
-        // 尚未取得角色對照前，不猜測申請方。
-        requestedBy: null,
+        
+        // 將後端會員 ID 轉成買家或賣家角色
+        requestedBy: getCancellationRequester(order),
+
 
         items: order.items.map(normalizeItem)
     };

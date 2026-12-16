@@ -1,57 +1,185 @@
-// 前端測試：沒有會員運費後端 API 前，運費暫存於目前瀏覽器分頁的 sessionStorage。
-// 注意：cart.js 亦共用相同的 storage key。
-const SHIPPING_FEE_STORAGE_KEY = "ntou_marketplace_seller_shipping_fees_preview_v1";
 
-/**
- * 初始化個人頁面的賣家運費設定表單（讀取既設定值與儲存驗證）。
- */
+import { api } from "../auth/api.js";
+import { requestWithCsrf } from "../product/productApi.js";
+
+const SHIPPING_API = "/api/shipping-settings/me";
+
+const SHIPPING_METHODS = [
+    "seven",
+    "family",
+    "post"
+];
+
+// ==========================================
+// 初始化賣家運費設定
+// ==========================================
 export function initShippingSettings() {
-  const form = document.getElementById("shipping-settings-form");
-  const notice = document.getElementById("shipping-settings-notice");
-  if (!form || !notice) return;
 
-  try {
-    const saved = JSON.parse(sessionStorage.getItem(SHIPPING_FEE_STORAGE_KEY) || "null");
-    if (saved && typeof saved === "object") {
-      for (const name of ["seven", "family", "post"]) {
-        const fee = saved[name];
-        const input = document.getElementById(`shipping-fee-${name}`);
-        if (input && Number.isInteger(fee) && fee >= 0) {
-          input.value = String(fee);
-        }
-      }
-    }
-  } catch (error) {
-    console.warn("無法讀取測試運費設定", error);
-  }
+    const form = document.getElementById(
+        "shipping-settings-form"
+    );
 
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    if (!form.reportValidity()) return;
+    const notice = document.getElementById(
+        "shipping-settings-notice"
+    );
 
-    const fees = {};
-    for (const name of ["seven", "family", "post"]) {
-      const input = document.getElementById(`shipping-fee-${name}`);
-      const amount = Number(input.value);
-      if (!input.value.trim() || !Number.isSafeInteger(amount) || amount < 0) {
-        notice.className = "alert alert-danger";
-        notice.textContent = "運費必須是 0 以上的整數。";
+    if (!form || !notice) return;
+
+    const submitButton = form.querySelector(
+        'button[type="submit"]'
+    );
+
+    let currentFees = {};
+
+    // ======================================
+    // 顯示操作結果
+    // ======================================
+    function showNotice(message, success) {
+
+        notice.className = success
+            ? "alert alert-success"
+            : "alert alert-danger";
+
+        notice.textContent = message;
         notice.hidden = false;
-        input.focus();
-        return;
-      }
-      fees[name] = amount;
     }
 
-    try {
-      sessionStorage.setItem(SHIPPING_FEE_STORAGE_KEY, JSON.stringify({ meet: 0, ...fees }));
-      notice.className = "alert alert-success";
-      notice.textContent =
-        "已儲存前端測試運費。請回購物車重新勾選商品並進入結帳，才會帶入最新金額。";
-    } catch {
-      notice.className = "alert alert-danger";
-      notice.textContent = "儲存失敗，請檢查瀏覽器是否允許 sessionStorage。";
+    // ======================================
+    // 讀取 MongoDB 中的運費設定
+    // ======================================
+    async function loadShippingFees() {
+
+        submitButton.disabled = true;
+
+        try {
+
+            const fees = await api(SHIPPING_API, {
+                cache: "no-store"
+            });
+
+            currentFees = fees;
+
+            for (const method of SHIPPING_METHODS) {
+
+                const input = document.getElementById(
+                    `shipping-fee-${method}`
+                );
+
+                if (!input) continue;
+
+                const value = fees[method];
+
+                input.value =
+                    Number.isSafeInteger(value) && value >= 0
+                        ? String(value)
+                        : "";
+            }
+
+        } catch (error) {
+
+            console.error(
+                "讀取賣家運費失敗：",
+                error
+            );
+
+            showNotice(
+                error.message || "無法讀取運費設定",
+                false
+            );
+
+            return;
+
+        }
+
+        submitButton.disabled = false;
     }
-    notice.hidden = false;
-  });
+
+    // ======================================
+    // 儲存運費至 MongoDB
+    // ======================================
+    form.addEventListener("submit", async (event) => {
+
+        event.preventDefault();
+
+        if (!form.reportValidity()) return;
+        if (submitButton.disabled) return;
+
+        // 保留既有資料，校內面交固定為 0 元
+        const fees = {
+            ...currentFees,
+            meet: 0
+        };
+
+        // 讀取 7-ELEVEN、全家、郵寄運費
+        for (const method of SHIPPING_METHODS) {
+
+            const input = document.getElementById(
+                `shipping-fee-${method}`
+            );
+
+            if (!input) {
+                showNotice("找不到運費輸入欄位", false);
+                return;
+            }
+
+            const amount = Number(input.value);
+
+            if (
+                !input.value.trim() ||
+                !Number.isSafeInteger(amount) ||
+                amount < 0
+            ) {
+
+                showNotice(
+                    "運費必須是 0 以上的整數",
+                    false
+                );
+
+                input.focus();
+                return;
+            }
+
+            fees[method] = amount;
+        }
+
+        submitButton.disabled = true;
+
+        try {
+
+            // 呼叫 PUT API，並帶上 CSRF Token
+            const savedFees = await requestWithCsrf(
+                SHIPPING_API,
+                {
+                    method: "PUT",
+                    body: fees
+                }
+            );
+
+            currentFees = savedFees;
+
+            showNotice(
+                "運費設定已成功儲存至資料庫！",
+                true
+            );
+
+        } catch (error) {
+
+            console.error(
+                "儲存運費設定失敗：",
+                error
+            );
+
+            showNotice(
+                error.message || "運費儲存失敗",
+                false
+            );
+
+        } finally {
+
+            submitButton.disabled = false;
+        }
+    });
+
+    // 進入頁面時載入後端運費資料
+    loadShippingFees();
 }

@@ -79,12 +79,35 @@ public class OrderCancellationServiceTest {
                 .thenReturn(List.of(item));
     }
 
-    // ==========================================
-    // 測試 1：正常取消訂單並執行庫存恢復
-    // ==========================================
 
+    // 模擬買家已提出取消申請，正在等待賣家回覆
+    private void mockPendingCancelByBuyer() {
+
+        when(order.getBuyerId())
+                .thenReturn(BUYER_ID);
+
+        when(order.getRequestedBy())
+                .thenReturn(BUYER_ID);
+
+        when(order.getCancelStatus())
+                .thenReturn("pending");
+
+        when(mongoTemplate.findOne(
+                any(Query.class),
+                eq(Order.class)
+        )).thenReturn(order);
+
+        when(mongoTemplate.findAndModify(
+                any(Query.class),
+                any(Update.class),
+                any(FindAndModifyOptions.class),
+                eq(Order.class)
+        )).thenReturn(order);
+    }
+    
+    // 測試 1：提出取消申請時，只記錄申請，不恢復庫存
     @Test
-    void shouldCancelOrderAndRestoreInventory() {
+    void shouldRequestCancellationWithoutRestoringInventory() {
 
         when(mongoTemplate.findOne(
                 any(Query.class),
@@ -98,15 +121,6 @@ public class OrderCancellationServiceTest {
                 eq(Order.class)
         )).thenReturn(order);
 
-        // 模擬成功更新一筆商品
-        when(mongoTemplate.updateFirst(
-                any(Query.class),
-                any(Update.class),
-                eq(Product.class)
-        )).thenReturn(
-                UpdateResult.acknowledged(1L, 1L, null)
-        );
-
         Order result = cancellationService.cancelOrder(
                 ORDER_ID,
                 BUYER_ID,
@@ -115,23 +129,42 @@ public class OrderCancellationServiceTest {
 
         assertSame(order, result);
 
-        // 確認訂單狀態更新只執行一次
-        verify(mongoTemplate, times(1))
-                .findAndModify(
-                        any(Query.class),
-                        any(Update.class),
-                        any(FindAndModifyOptions.class),
-                        eq(Order.class)
-                );
+        // 檢查實際送給 MongoDB 的更新內容
+        var updateCaptor =
+                org.mockito.ArgumentCaptor.forClass(Update.class);
 
-        // 確認庫存恢復只執行一次
-        verify(mongoTemplate, times(1))
-                .updateFirst(
-                        any(Query.class),
-                        any(Update.class),
-                        eq(Product.class)
-                );
+        verify(mongoTemplate).findAndModify(
+                any(Query.class),
+                updateCaptor.capture(),
+                any(FindAndModifyOptions.class),
+                eq(Order.class)
+        );
+
+        var setFields = (org.bson.Document)
+                updateCaptor.getValue()
+                        .getUpdateObject()
+                        .get("$set");
+
+        assertEquals("pending",
+                setFields.getString("cancelStatus"));
+
+        assertEquals(BUYER_ID,
+                setFields.get("requestedBy"));
+
+        assertNotNull(
+                setFields.get("cancelRequestedAt"));
+
+        // 申請階段不應直接取消訂單
+        assertFalse(setFields.containsKey("status"));
+
+        // 申請階段不應恢復商品庫存
+        verify(mongoTemplate, never()).updateFirst(
+                any(Query.class),
+                any(Update.class),
+                eq(Product.class)
+        );
     }
+
 
     // ==========================================
     // 測試 2：不是買家本人，不能取消
@@ -284,26 +317,14 @@ public class OrderCancellationServiceTest {
                 );
     }
 
-    // ==========================================
-    // 測試 6：商品庫存恢復失敗，應拋出錯誤
-    // ==========================================
-
+    
+    // 測試 6：同意取消後，若恢復庫存失敗，必須拋出錯誤
     @Test
     void shouldRejectWhenInventoryRestoreFails() {
 
-        when(mongoTemplate.findOne(
-                any(Query.class),
-                eq(Order.class)
-        )).thenReturn(order);
+        mockPendingCancelByBuyer();
 
-        when(mongoTemplate.findAndModify(
-                any(Query.class),
-                any(Update.class),
-                any(FindAndModifyOptions.class),
-                eq(Order.class)
-        )).thenReturn(order);
-
-        // 模擬沒有任何商品成功更新
+        // 模擬商品庫存更新失敗
         when(mongoTemplate.updateFirst(
                 any(Query.class),
                 any(Update.class),
@@ -315,10 +336,10 @@ public class OrderCancellationServiceTest {
         ResponseStatusException exception =
                 assertThrows(
                         ResponseStatusException.class,
-                        () -> cancellationService.cancelOrder(
+                        () -> cancellationService.respondCancellation(
                                 ORDER_ID,
-                                BUYER_ID,
-                                "不需要了"
+                                SELLER_ID,
+                                "approve"
                         )
                 );
 
@@ -353,4 +374,155 @@ public class OrderCancellationServiceTest {
         // 原因不合法，不應進行任何資料庫操作
         verifyNoInteractions(mongoTemplate);
     }
+
+
+    // 測試 8：賣家同意取消，必須恢復庫存
+    @Test
+    void shouldApproveCancellationAndRestoreInventory() {
+
+        mockPendingCancelByBuyer();
+
+        when(mongoTemplate.updateFirst(
+                any(Query.class),
+                any(Update.class),
+                eq(Product.class)
+        )).thenReturn(
+                UpdateResult.acknowledged(1L, 1L, null)
+        );
+
+        Order result = cancellationService.respondCancellation(
+                ORDER_ID,
+                SELLER_ID,
+                "approve"
+        );
+
+        assertSame(order, result);
+
+        var updateCaptor =
+                org.mockito.ArgumentCaptor.forClass(Update.class);
+
+        verify(mongoTemplate).findAndModify(
+                any(Query.class),
+                updateCaptor.capture(),
+                any(FindAndModifyOptions.class),
+                eq(Order.class)
+        );
+
+        var fields = (org.bson.Document)
+                updateCaptor.getValue()
+                        .getUpdateObject().get("$set");
+
+        assertEquals("approved",
+                fields.getString("cancelStatus"));
+        assertEquals("cancelled",
+                fields.getString("status"));
+        assertEquals(true,
+                fields.getBoolean("inventoryRestored"));
+
+        var productQueryCaptor =
+                org.mockito.ArgumentCaptor.forClass(Query.class);
+        var productUpdateCaptor =
+                org.mockito.ArgumentCaptor.forClass(Update.class);
+
+        verify(mongoTemplate, times(2)).updateFirst(
+                productQueryCaptor.capture(),
+                productUpdateCaptor.capture(),
+                eq(Product.class)
+        );
+
+        var firstInc = (org.bson.Document)
+                productUpdateCaptor.getAllValues()
+                        .get(0)
+                        .getUpdateObject()
+                        .get("$inc");
+        assertNotNull(firstInc);
+        assertEquals(2, firstInc.get("quantity"));
+
+        var secondQuery = productQueryCaptor.getAllValues().get(1).getQueryObject();
+        assertEquals("sold", secondQuery.getString("status"));
+
+        var secondSet = (org.bson.Document)
+                productUpdateCaptor.getAllValues()
+                        .get(1)
+                        .getUpdateObject()
+                        .get("$set");
+        assertNotNull(secondSet);
+        assertEquals("selling", secondSet.getString("status"));
+    }
+
+    // 測試 9：賣家拒絕取消，交易繼續且庫存不變
+    @Test
+    void shouldRejectCancellationWithoutRestoringInventory() {
+
+        mockPendingCancelByBuyer();
+
+        Order result = cancellationService.respondCancellation(
+                ORDER_ID,
+                SELLER_ID,
+                "reject"
+        );
+
+        assertSame(order, result);
+
+        var updateCaptor =
+                org.mockito.ArgumentCaptor.forClass(Update.class);
+
+        verify(mongoTemplate).findAndModify(
+                any(Query.class),
+                updateCaptor.capture(),
+                any(FindAndModifyOptions.class),
+                eq(Order.class)
+        );
+
+        var fields = (org.bson.Document)
+                updateCaptor.getValue()
+                        .getUpdateObject().get("$set");
+
+        assertEquals("rejected",
+                fields.getString("cancelStatus"));
+
+        // 拒絕取消時，不應更改訂單主狀態
+        assertFalse(fields.containsKey("status"));
+        assertFalse(fields.containsKey("inventoryRestored"));
+
+        verify(mongoTemplate, never()).updateFirst(
+                any(Query.class),
+                any(Update.class),
+                eq(Product.class)
+        );
+    }
+
+    // 測試 10：申請被拒絕後，不得再次申請取消
+    @Test
+    void shouldNotRequestCancellationAgainAfterRejection() {
+
+        when(order.getCancelStatus())
+                .thenReturn("rejected");
+
+        when(mongoTemplate.findOne(
+                any(Query.class),
+                eq(Order.class)
+        )).thenReturn(order);
+
+        ResponseStatusException exception =
+                assertThrows(
+                        ResponseStatusException.class,
+                        () -> cancellationService.cancelOrder(
+                                ORDER_ID,
+                                BUYER_ID,
+                                "再次申請"
+                        )
+                );
+
+        assertEquals(HttpStatus.CONFLICT,
+                exception.getStatusCode());
+
+        verify(mongoTemplate, never()).findAndModify(
+                any(Query.class),
+                any(Update.class),
+                any(FindAndModifyOptions.class),
+                eq(Order.class)
+        );
+    }
+
 }

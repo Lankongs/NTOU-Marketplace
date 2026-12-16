@@ -264,4 +264,187 @@ public class OrderCheckoutPreparationServiceTest {
         // 收件資訊不完整，不能繼續計算運費
         verifyNoInteractions(shippingService);
     }
+
+
+    // 測試 5：即時試算不需要完整配送資料，
+    // 但正式結帳預覽仍然需要驗證配送資料。
+    @Test
+    void estimateShouldWorkWithoutShippingInfo() {
+
+        // 1. 建立測試商品：一件 300 元，庫存 10 件
+        Product book = createProduct(
+                20L, "測試課本", 300
+        );
+
+        when(productRepository.findById("book001"))
+                .thenReturn(Optional.of(book));
+
+        // 2. 模擬賣家設定的超商運費：35 元
+        when(shippingService.getShippingFee(20L, "seven"))
+                .thenReturn(35);
+
+        // 3. 購買兩件，但不填寫配送資訊
+        CreateOrderRequest request =
+                new CreateOrderRequest(
+                        List.of(
+                                new CreateOrderRequest.Group(
+                                        List.of(
+                                                new CreateOrderRequest.Item(
+                                                        "book001", 2
+                                                )
+                                        ),
+                                        "seven",
+                                        Map.of()
+                                )
+                        )
+                );
+
+        // 4. 即時金額試算應該成功
+        var results = preparationService.estimate(
+                request, 10L
+        );
+
+        assertEquals(1, results.size());
+
+        var result = results.get(0);
+
+        assertEquals(20L, result.sellerId());
+        assertEquals("seven", result.shippingCode());
+
+        // 300 × 2 = 600
+        assertEquals(600, result.subtotal());
+
+        // 運費 35 元
+        assertEquals(35, result.shippingFee());
+
+        // 600 + 35 = 635
+        assertEquals(635, result.totalAmount());
+
+        assertEquals(1, result.items().size());
+        assertEquals(2, result.items().get(0).quantity());
+
+        // 確認有向賣家運費服務查詢運費
+        verify(shippingService).getShippingFee(
+                20L, "seven"
+        );
+
+        // 5. 同一筆資料如果用正式預覽，必須被拒絕
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> preparationService.prepare(
+                        request, 10L
+                )
+        );
+
+        assertEquals(
+                HttpStatus.BAD_REQUEST,
+                ex.getStatusCode()
+        );
+    }
+
+
+    // 測試 6：商品價格變動後，必須取得最新價格
+    @Test
+    void priceChangedShouldUseLatestPrice() {
+
+        // 原本商品價格 300 元
+        Product oldProduct = createProduct(
+                20L, "二手課本", 300
+        );
+
+        // 賣家修改後價格為 400 元
+        Product newProduct = createProduct(
+                20L, "二手課本", 400
+        );
+
+        // 模擬第一次查詢舊價格，
+        // 第二次查詢新價格
+        when(productRepository.findById("book001"))
+                .thenReturn(Optional.of(oldProduct))
+                .thenReturn(Optional.of(oldProduct))
+                .thenReturn(Optional.of(newProduct))
+                .thenReturn(Optional.of(newProduct));
+
+        when(shippingService.getShippingFee(20L, "seven"))
+                .thenReturn(60);
+
+        CreateOrderRequest request =
+                new CreateOrderRequest(
+                        List.of(group("book001", 1))
+                );
+
+        // 第一次預覽
+        var first = preparationService.prepare(
+                request, 10L
+        );
+
+        assertEquals(300, first.get(0).subtotal());
+        assertEquals(360, first.get(0).totalAmount());
+
+        // 第二次預覽：取得最新價格
+        var second = preparationService.prepare(
+                request, 10L
+        );
+
+        assertEquals(400, second.get(0).subtotal());
+        assertEquals(460, second.get(0).totalAmount());
+
+        assertEquals(
+                400,
+                second.get(0).items().get(0).unitPrice()
+        );
+
+        // 兩次預覽金額應不同
+        assertNotEquals(
+                first.get(0).totalAmount(),
+                second.get(0).totalAmount()
+        );
+    }
+
+    // 測試 7：運費變動後，必須重新計算總金額
+    @Test
+    void shippingFeeChangedShouldUpdateTotal() {
+
+        Product book = createProduct(
+                20L, "二手課本", 300
+        );
+
+        when(productRepository.findById("book001"))
+                .thenReturn(Optional.of(book));
+
+        // 第一次運費 60 元，第二次變成 90 元
+        when(shippingService.getShippingFee(20L, "seven"))
+                .thenReturn(60, 90);
+
+        CreateOrderRequest request =
+                new CreateOrderRequest(
+                        List.of(group("book001", 1))
+                );
+
+        // 第一次試算
+        var first = preparationService.prepare(
+                request, 10L
+        );
+
+        assertEquals(60, first.get(0).shippingFee());
+        assertEquals(360, first.get(0).totalAmount());
+
+        // 第二次試算
+        var second = preparationService.prepare(
+                request, 10L
+        );
+
+        assertEquals(90, second.get(0).shippingFee());
+        assertEquals(390, second.get(0).totalAmount());
+
+        // 確認有重新查詢運費
+        verify(shippingService, times(2))
+                .getShippingFee(20L, "seven");
+
+        assertNotEquals(
+                first.get(0).totalAmount(),
+                second.get(0).totalAmount()
+        );
+    }
+
 }

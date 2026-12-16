@@ -405,7 +405,9 @@ export function initNotificationMenu() {
                 const openButton = element(
                     'button',
                     'btn btn-sm btn-outline-primary mt-2',
-                    '查看訂單'
+                    notification.type === 'AUCTION_WON' ? '前往結帳' :
+                    ['REPORT', 'ADMIN_REPORT'].includes(notification.targetType) ? '查看紀錄' :
+                    notification.targetType === 'REVIEW' ? '查看評價' : '查看訂單'
                 );
 
                 openButton.type = 'button';
@@ -414,7 +416,7 @@ export function initNotificationMenu() {
                     'aria-label',
                     `查看通知「${
                         notification.title || '收到新訂單'
-                    }」對應的訂單`
+                    }」對應的紀錄`
                 );
 
                 openButton.addEventListener(
