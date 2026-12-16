@@ -1,5 +1,7 @@
 import { fetchProducts } from "./product/productApi.js";
 import { buildProductFilters, getActiveFilterLabels } from "./product/browseFilters.mjs";
+import { applyCatalogEvent } from "./product/catalogSync.mjs";
+import { closeCatalogStream, subscribeCatalogStream } from "./product/productCatalogStream.js";
 import {
   escapeHTML,
   formatDateTime,
@@ -13,6 +15,10 @@ const CURRENT_CATEGORY = "last_page";
 const DEFAULT_CATEGORY = "推薦";
 
 let requestVersion = 0;
+let currentProducts = [];
+let currentFilters = {};
+let currentCategoryName = DEFAULT_CATEGORY;
+let isListLoaded = false;
 
 /**
  * 同步左側側邊欄分類連結的高亮樣式，確保初始載入與切換分類時顯示一致。
@@ -98,6 +104,22 @@ function renderCardToDOM(productData) {
   cardsArea.appendChild(cardElement);
 }
 
+function renderProductList(products, categoryName, keyword) {
+  const cardsArea = document.getElementById("cards-lists-area");
+  if (!cardsArea) return;
+
+  cardsArea.replaceChildren();
+  if (products.length === 0) {
+    renderStatusMessage(
+      cardsArea,
+      keyword ? "找不到符合搜尋條件的商品。" : `目前「${categoryName}」尚無商品。`,
+    );
+    return;
+  }
+
+  products.forEach((productData) => renderCardToDOM(productData));
+}
+
 /**
  * 依據目前選中的分類向後端取得商品並重新渲染畫面。
  * 使用遞增 requestVersion 防止快速連點分類時，較晚返回的舊請求覆蓋新結果。
@@ -105,6 +127,8 @@ function renderCardToDOM(productData) {
 async function renderCardsByCategory() {
   const categoryName = sessionStorage.getItem(CURRENT_CATEGORY) || DEFAULT_CATEGORY;
   const filters = buildProductFilters(window.location.search, categoryName);
+  currentCategoryName = categoryName;
+  currentFilters = filters;
   const keyword = filters.keyword || "";
   const activeFiltersEl = document.getElementById("active-product-filters");
   if (activeFiltersEl) {
@@ -135,24 +159,19 @@ async function renderCardsByCategory() {
   if (!cardsArea) return;
 
   const currentVersion = ++requestVersion;
+  isListLoaded = false;
   renderStatusMessage(cardsArea, "商品載入中…");
 
   try {
     const products = await fetchProducts(filters);
     if (currentVersion !== requestVersion) return;
 
-    cardsArea.replaceChildren();
-    if (products.length === 0) {
-      renderStatusMessage(
-        cardsArea,
-        keyword ? "找不到符合搜尋條件的商品。" : `目前「${categoryName}」尚無商品。`,
-      );
-      return;
-    }
-
-    products.forEach((productData) => renderCardToDOM(productData));
+    currentProducts = products;
+    isListLoaded = true;
+    renderProductList(currentProducts, categoryName, keyword);
   } catch (error) {
     if (currentVersion !== requestVersion) return;
+    isListLoaded = false;
     const message =
       error instanceof TypeError
         ? "無法連線至伺服器，請確認 Spring Boot 後端仍在執行。"
@@ -182,6 +201,14 @@ function bindSidebarLinks() {
   });
 }
 
+function handleCatalogStreamEvent(event) {
+  if (!isListLoaded) return;
+  const result = applyCatalogEvent(currentProducts, event, currentFilters);
+  if (!result.changed) return;
+  currentProducts = result.products;
+  renderProductList(currentProducts, currentCategoryName, currentFilters.keyword || "");
+}
+
 /**
  * 首頁商品列表初始化：設定預設分類、同步側邊欄高亮、綁定事件並首次載入商品。
  */
@@ -193,6 +220,11 @@ function initCardsList() {
   syncSidebarActiveState(currentCategory);
   bindSidebarLinks();
   renderCardsByCategory();
+  subscribeCatalogStream({
+    onEvent: handleCatalogStreamEvent,
+    onReconnect: () => renderCardsByCategory(),
+  });
 }
 
+window.addEventListener("pagehide", closeCatalogStream);
 window.addEventListener("DOMContentLoaded", initCardsList);

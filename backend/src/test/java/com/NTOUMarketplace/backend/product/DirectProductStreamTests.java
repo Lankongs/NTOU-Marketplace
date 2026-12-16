@@ -258,16 +258,16 @@ class DirectProductStreamTests extends MongoIntegrationTest {
             assertEquals("selling", stockJson1.get("status").asText());
             assertFalse(stockJson1.has("sellerId"));
 
-            // 3. 賣家編輯直購商品 (改價格 450、數量 4) 後，應收到 stock 事件
+            // 3. 賣家編輯直購商品 (改名稱、描述、運送方式、標籤、價格 450、數量 4) 後，應收到 stock 事件
             HttpClient seller = newClient();
             login(seller, "direct-seller-stream", "Stream123!");
             JsonNode sellerCsrf = fetchCsrf(seller);
             String editBody = """
                 {
-                  "name": "二手計算機",
-                  "desc": "功能正常",
-                  "shipping": ["校內面交"],
-                  "tags": ["電子"],
+                  "name": "二手工程計算機",
+                  "desc": "附電池與保護蓋",
+                  "shipping": ["校內面交", "郵寄包裹"],
+                  "tags": ["電子", "娛樂"],
                   "price": 450,
                   "quantity": 4
                 }
@@ -286,8 +286,13 @@ class DirectProductStreamTests extends MongoIntegrationTest {
             assertNotNull(stockAfterEdit, "賣家編輯商品後應收到 stock SSE 事件");
             assertEquals("stock", stockAfterEdit.eventName());
             JsonNode stockJson2 = json.readTree(stockAfterEdit.data());
+            assertEquals("二手工程計算機", stockJson2.get("name").asText());
+            assertEquals("附電池與保護蓋", stockJson2.get("desc").asText());
+            assertEquals(2, stockJson2.get("shipping").size());
+            assertEquals(2, stockJson2.get("tags").size());
             assertEquals(450, stockJson2.get("price").asInt());
             assertEquals(4, stockJson2.get("quantity").asInt());
+            assertFalse(stockJson2.has("sellerId"));
 
             // 4. 買家申請取消並由賣家同意，庫存恢復 4 -> 6 並推播 stock 事件
             JsonNode buyerCsrf = fetchCsrf(buyer);
@@ -390,6 +395,83 @@ class DirectProductStreamTests extends MongoIntegrationTest {
             JsonNode endedJson = json.readTree(endedFrame.data());
             assertEquals("delisted", endedJson.get("status").asText());
             assertEquals(0, directProductStreamService.subscriberCount(productId));
+        } finally {
+            streamResp.body().close();
+            for (Thread t : threads) {
+                t.join(2000);
+            }
+        }
+    }
+
+    @Test
+    void streamsStockEventWithBasicInfoWhenSellerEditsDirectProduct() throws Exception {
+        long sellerId = members.find("direct-seller-stream").orElseThrow().id();
+        String productId = "stream-direct-edit-info";
+        mongo.getCollection("products").insertOne(
+            new Document("_id", productId)
+                .append("sellerId", sellerId)
+                .append("type", "direct")
+                .append("name", "舊名稱書包")
+                .append("desc", "舊描述")
+                .append("shipping", List.of("校內面交"))
+                .append("tags", List.of("服飾"))
+                .append("status", "selling")
+                .append("price", 500)
+                .append("quantity", 3)
+        );
+
+        HttpClient subscriber = newClient();
+        HttpResponse<InputStream> streamResp = subscriber.send(
+            request("/api/products/" + productId + "/stream")
+                .timeout(Duration.ofSeconds(15))
+                .GET()
+                .build(),
+            HttpResponse.BodyHandlers.ofInputStream()
+        );
+        assertEquals(200, streamResp.statusCode());
+
+        List<Thread> threads = new java.util.ArrayList<>();
+        BlockingQueue<SseFrame> frames = startSseReader(streamResp, threads);
+
+        try {
+            SseFrame initFrame = frames.poll(5, TimeUnit.SECONDS);
+            assertNotNull(initFrame);
+            assertEquals("init", initFrame.eventName());
+
+            HttpClient seller = newClient();
+            login(seller, "direct-seller-stream", "Stream123!");
+            JsonNode csrf = fetchCsrf(seller);
+            String editBody = """
+                {
+                  "name": "新名稱帆布包",
+                  "desc": "九成新無破損",
+                  "shipping": ["校內面交", "郵寄包裹"],
+                  "tags": ["服飾", "運動"],
+                  "price": 420,
+                  "quantity": 5
+                }
+                """;
+            var editRes = seller.send(
+                request("/api/products/" + productId)
+                    .header("Content-Type", "application/json")
+                    .header(csrf.get("headerName").asText(), csrf.get("token").asText())
+                    .PUT(HttpRequest.BodyPublishers.ofString(editBody))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, editRes.statusCode(), editRes.body());
+
+            SseFrame stockFrame = frames.poll(5, TimeUnit.SECONDS);
+            assertNotNull(stockFrame, "賣家編輯直購商品後應收到 stock SSE 事件");
+            assertEquals("stock", stockFrame.eventName());
+            JsonNode stockJson = json.readTree(stockFrame.data());
+            assertEquals("新名稱帆布包", stockJson.get("name").asText());
+            assertEquals("九成新無破損", stockJson.get("desc").asText());
+            assertEquals(2, stockJson.get("shipping").size());
+            assertEquals(2, stockJson.get("tags").size());
+            assertEquals(420, stockJson.get("price").asInt());
+            assertEquals(5, stockJson.get("quantity").asInt());
+            assertFalse(stockJson.has("sellerId"));
         } finally {
             streamResp.body().close();
             for (Thread t : threads) {

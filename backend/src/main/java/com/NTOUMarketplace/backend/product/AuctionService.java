@@ -10,6 +10,7 @@ import java.util.List;
 import com.NTOUMarketplace.backend.notification.NotificationService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -34,6 +35,7 @@ public class AuctionService {
     private final MongoTemplate mongoTemplate;
     private final NotificationService notificationService;
     private final AuctionStreamService auctionStreamService;
+    private final ProductCatalogStreamService productCatalogStreamService;
 
     private static class ExpiredBid extends ResponseStatusException {
         ExpiredBid() { super(HttpStatus.CONFLICT, "此商品競標已截止，無法繼續出價。"); }
@@ -46,10 +48,21 @@ public class AuctionService {
             MongoTemplate mongoTemplate,
             NotificationService notificationService,
             AuctionStreamService auctionStreamService) {
+        this(productRepository, mongoTemplate, notificationService, auctionStreamService, null);
+    }
+
+    @Autowired
+    public AuctionService(
+            ProductRepository productRepository,
+            MongoTemplate mongoTemplate,
+            NotificationService notificationService,
+            AuctionStreamService auctionStreamService,
+            ProductCatalogStreamService productCatalogStreamService) {
         this.productRepository = productRepository;
         this.mongoTemplate = mongoTemplate;
         this.notificationService = notificationService;
         this.auctionStreamService = auctionStreamService;
+        this.productCatalogStreamService = productCatalogStreamService;
     }
 
     @PostConstruct
@@ -369,6 +382,13 @@ public class AuctionService {
         } catch (RuntimeException ex) {
             log.warn("出價成功但推播即時價格失敗: productId={}", updated.getId(), ex);
         }
+        if (productCatalogStreamService != null) {
+            try {
+                productCatalogStreamService.broadcastUpsert(updated);
+            } catch (RuntimeException ex) {
+                log.warn("出價成功但推播公開列表價格更新失敗: productId={}", updated.getId(), ex);
+            }
+        }
     }
 
     private void broadcastEndedSafely(Product settled) {
@@ -376,6 +396,17 @@ public class AuctionService {
             auctionStreamService.broadcastEnded(settled);
         } catch (RuntimeException ex) {
             log.warn("結標成功但推播即時結標事件失敗: productId={}", settled.getId(), ex);
+        }
+        if (productCatalogStreamService != null) {
+            try {
+                if ("delisted".equals(settled.getStatus())) {
+                    productCatalogStreamService.broadcastRemove(settled);
+                } else {
+                    productCatalogStreamService.broadcastUpsert(settled);
+                }
+            } catch (RuntimeException ex) {
+                log.warn("結標成功但推播公開列表狀態更新失敗: productId={}", settled.getId(), ex);
+            }
         }
     }
 

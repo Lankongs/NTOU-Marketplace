@@ -144,6 +144,18 @@ function subscribeAuctionStream(productId) {
     }
   });
 
+  source.addEventListener("updated", (event) => {
+    const data = parseStreamPayload(event);
+    if (!data || !activeAuctionProduct) return;
+    if (data.serverTime) syncServerClock(data.serverTime);
+    if (typeof data.name === "string") activeAuctionProduct.name = data.name;
+    if (typeof data.desc === "string") activeAuctionProduct.desc = data.desc;
+    if (typeof data.image === "string") activeAuctionProduct.image = data.image;
+    if (Array.isArray(data.shipping)) activeAuctionProduct.shipping = data.shipping;
+    if (Array.isArray(data.tags)) activeAuctionProduct.tags = data.tags;
+    activeAuctionCallbacks?.onBasicInfoUpdate?.(activeAuctionProduct);
+  });
+
   source.addEventListener("ended", (event) => {
     const data = parseStreamPayload(event);
     if (data) syncServerClock(data.serverTime);

@@ -9,6 +9,7 @@ import java.util.Objects;
 
 import com.NTOUMarketplace.backend.product.DirectProductStreamService;
 import com.NTOUMarketplace.backend.product.Product;
+import com.NTOUMarketplace.backend.product.ProductCatalogStreamService;
 import com.NTOUMarketplace.backend.cart.CartOrderSyncService;
 import com.NTOUMarketplace.backend.auth.MemberRepository;
 
@@ -35,6 +36,7 @@ public class OrderCreationService {
     private final OrderSubmissionRepository submissionRepository;
     private final CartOrderSyncService cartOrderSyncService;
     private final DirectProductStreamService directProductStreamService;
+    private final ProductCatalogStreamService productCatalogStreamService;
 
     // 新增：訂單通知待處理紀錄的 Repository
     private final OrderNotificationOutboxRepository outboxRepository;
@@ -57,6 +59,31 @@ public class OrderCreationService {
                 submissionRepository,
                 outboxRepository,
                 cartOrderSyncService,
+                null,
+                null
+        );
+    }
+
+    public OrderCreationService(
+            OrderCheckoutPreparationService preparationService,
+            OrderInventoryService inventoryService,
+            OrderRepository orderRepository,
+            MemberRepository memberRepository,
+            OrderSubmissionService submissionService,
+            OrderSubmissionRepository submissionRepository,
+            OrderNotificationOutboxRepository outboxRepository,
+            CartOrderSyncService cartOrderSyncService,
+            DirectProductStreamService directProductStreamService) {
+        this(
+                preparationService,
+                inventoryService,
+                orderRepository,
+                memberRepository,
+                submissionService,
+                submissionRepository,
+                outboxRepository,
+                cartOrderSyncService,
+                directProductStreamService,
                 null
         );
     }
@@ -72,7 +99,8 @@ public class OrderCreationService {
             OrderSubmissionRepository submissionRepository,
             OrderNotificationOutboxRepository outboxRepository,
             CartOrderSyncService cartOrderSyncService,
-            DirectProductStreamService directProductStreamService) {
+            DirectProductStreamService directProductStreamService,
+            ProductCatalogStreamService productCatalogStreamService) {
 
         this.preparationService = preparationService;
         this.inventoryService = inventoryService;
@@ -83,6 +111,7 @@ public class OrderCreationService {
         this.outboxRepository = outboxRepository;
         this.cartOrderSyncService = cartOrderSyncService;
         this.directProductStreamService = directProductStreamService;
+        this.productCatalogStreamService = productCatalogStreamService;
     }
 
     public void cancelDeniedAttempt(Long buyerId, String requestKey) {
@@ -400,7 +429,7 @@ public class OrderCreationService {
     }
 
     private void scheduleStockBroadcastAfterCommit(List<Product> products) {
-        if (directProductStreamService == null || products.isEmpty()) {
+        if ((directProductStreamService == null && productCatalogStreamService == null) || products.isEmpty()) {
             return;
         }
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
@@ -417,10 +446,19 @@ public class OrderCreationService {
 
     private void broadcastStockUpdatesSafely(List<Product> products) {
         for (Product product : products) {
-            try {
-                directProductStreamService.broadcastStockUpdate(product);
-            } catch (RuntimeException ex) {
-                log.warn("結帳成功但推播直購商品庫存失敗: productId={}", product.getId(), ex);
+            if (directProductStreamService != null) {
+                try {
+                    directProductStreamService.broadcastStockUpdate(product);
+                } catch (RuntimeException ex) {
+                    log.warn("結帳成功但推播直購商品庫存失敗: productId={}", product.getId(), ex);
+                }
+            }
+            if (productCatalogStreamService != null) {
+                try {
+                    productCatalogStreamService.broadcastUpsert(product);
+                } catch (RuntimeException ex) {
+                    log.warn("結帳成功但推播公開列表庫存更新失敗: productId={}", product.getId(), ex);
+                }
             }
         }
     }
