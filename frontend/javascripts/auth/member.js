@@ -1,25 +1,58 @@
 import { api, post } from './api.js';
-const button = document.querySelector('#user-button');
-const label = document.querySelector('#member-label');
-const logout = document.querySelector('#logout-button');
-const message = document.querySelector('#auth-message');
-let loggedIn = false;
-async function refreshMember() {
-  try {
-    const { user } = await api('/api/auth/me');
-    loggedIn = true; label.textContent = `${user.displayName}（${user.account}）`;
-    button.setAttribute('aria-label', `已登入：${user.displayName}`);
-    logout.hidden = false; message.hidden = true;
-  } catch (error) {
-    loggedIn = false; label.textContent = '登入'; logout.hidden = true;
-    button.setAttribute('aria-label', '會員登入');
-    if (error.status !== 401) { message.textContent = '無法取得登入狀態，請確認後端連線。'; message.hidden = false; }
+
+function setupMember() {
+  const button = document.querySelector('#user-button');
+  if (!button) return;
+  const label = document.querySelector('#member-label');
+  const logout = document.querySelector('#logout-button');
+  const message = document.querySelector('#auth-message');
+  let loggedIn = false;
+  async function refreshMember() {
+    const admin = document.getElementById('admin-entry');
+    admin?.remove();
+    try {
+      const { user } = await api('/api/auth/me');
+      const account = document.createElement('span');
+      const nickname = document.createElement('span');
+      account.textContent = account.title = '帳號　' + user.account;
+      nickname.textContent = nickname.title = '暱稱　' + (user.displayName || user.account);
+      label.replaceChildren(account, nickname);
+      button.setAttribute('aria-label', account.title + '，' + nickname.title + '，會員選單');
+      button.dataset.bsToggle = 'dropdown';
+      button.classList.add('dropdown-toggle');
+      logout.hidden = false;
+      message.hidden = true;
+      loggedIn = true;
+      if (user.role === 'ADMIN') {
+        const li = document.createElement('div');
+        li.id = 'admin-entry';
+        const link = document.createElement('a');
+        link.className = 'btn btn-sm';
+        link.href = './admin.html';
+        link.textContent = '案件管理';
+        li.append(link);
+        document.querySelector('.market-actions').append(li);
+      }
+    } catch (error) {
+      loggedIn = false;
+      window.bootstrap?.Dropdown.getInstance(button)?.hide();
+      delete button.dataset.bsToggle;
+      button.classList.remove('dropdown-toggle');
+      label.textContent = '登入';
+      logout.hidden = true;
+      button.setAttribute('aria-label', '會員登入');
+      message.hidden = error.status === 401;
+      if (!message.hidden) message.textContent = '無法取得登入狀態，請確認後端連線。';
+    }
   }
+  button.addEventListener('click', () => { if (!loggedIn) location.assign('./login.html'); });
+  logout.addEventListener('click', async () => {
+    logout.disabled = true;
+    try { await post('/api/auth/logout'); location.replace('./login.html'); }
+    catch (error) { message.textContent = error.message; message.hidden = false; logout.disabled = false; }
+  });
+  refreshMember();
+  window.addEventListener('pageshow', event => { if (event.persisted) refreshMember(); });
 }
-button.addEventListener('click', () => { if (!loggedIn) location.assign('/login.html'); });
-logout.addEventListener('click', async () => {
-  logout.disabled = true;
-  try { await post('/api/auth/logout'); location.replace('/login.html'); }
-  catch (error) { message.textContent = error.message; message.hidden = false; logout.disabled = false; }
-});
-window.addEventListener('pageshow', refreshMember);
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setupMember);
+else setupMember();
