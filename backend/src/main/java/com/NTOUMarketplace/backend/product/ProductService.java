@@ -151,13 +151,8 @@ public class ProductService {
         );
 
         if (beforeUpdate != null) {
-<<<<<<< HEAD
             TradingGuard.afterCommit(() -> cleanupReplacedImage(beforeUpdate.getImage(), normalizedImage));
-            return productRepository.findById(normalizedId)
-=======
-            cleanupReplacedImage(beforeUpdate.getImage(), normalizedImage);
             Product updated = productRepository.findById(normalizedId)
->>>>>>> 041a023 (feat: 直購商品動態減少)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到商品"));
             broadcastDirectStockSafely(updated);
             return updated;

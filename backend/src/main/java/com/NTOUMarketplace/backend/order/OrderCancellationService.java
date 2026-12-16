@@ -333,16 +333,12 @@ public class OrderCancellationService {
                     "取消申請狀態已改變，請重新整理");
         }
 
-<<<<<<< HEAD
-        // 得標訂單取消後保留已使用的資格，不回補直購庫存。
+        Map<String, Product> restoredProductsById = new LinkedHashMap<>();
+        // 第六步：只有同意取消才恢復商品庫存
+        // 得標訂單取消後保留已使用的資格，不回補競標庫存。
         if (approved && order.getAuctionAwardId() == null) {
             TradingGuard.touch(mongoTemplate, order.getSellerId());
             boolean suspended = TradingGuard.suspended(mongoTemplate, order.getSellerId());
-=======
-        // 第六步：只有同意取消才恢復商品庫存
-        Map<String, Product> restoredProductsById = new LinkedHashMap<>();
-        if (approved) {
->>>>>>> 041a023 (feat: 直購商品動態減少)
             for (OrderItem item : items) {
                 if (item.isAuction()) continue; // 結標後取消不會重新開標
                 Query productQuery = Query.query(

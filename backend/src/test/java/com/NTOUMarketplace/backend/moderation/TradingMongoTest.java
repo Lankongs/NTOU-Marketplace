@@ -61,7 +61,7 @@ class TradingMongoTest {
         new TradingStartup(db,manager).run(null);
         var repos = new MongoRepositoryFactory(db);
         ProductRepository repo = repos.getRepository(ProductRepository.class);
-        products = new ProductService(repo,null,db,null);
+        products = new ProductService(repo,null,db,null, null);
         auctions = new AuctionService(repo,db,mock(NotificationService.class),mock(AuctionStreamService.class));
         var shipping = mock(SellerShippingSettingsService.class);
         when(shipping.getFees(anyLong())).thenReturn(Map.of("meet",0));

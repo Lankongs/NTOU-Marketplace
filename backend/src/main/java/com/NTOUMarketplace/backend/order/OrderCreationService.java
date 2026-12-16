@@ -52,6 +52,7 @@ public class OrderCreationService {
                 preparationService,
                 inventoryService,
                 orderRepository,
+                memberRepository,
                 submissionService,
                 submissionRepository,
                 outboxRepository,
@@ -66,6 +67,7 @@ public class OrderCreationService {
             OrderCheckoutPreparationService preparationService,
             OrderInventoryService inventoryService,
             OrderRepository orderRepository,
+            MemberRepository memberRepository,
             OrderSubmissionService submissionService,
             OrderSubmissionRepository submissionRepository,
             OrderNotificationOutboxRepository outboxRepository,
@@ -295,7 +297,6 @@ public class OrderCreationService {
         return List.copyOf(createdOrders);
     }
 
-<<<<<<< HEAD
     // ========================================
     // 驗證買家最後確認的商品價格與運費
     // ========================================
@@ -398,7 +399,6 @@ public class OrderCreationService {
         }
     }
 
-=======
     private void scheduleStockBroadcastAfterCommit(List<Product> products) {
         if (directProductStreamService == null || products.isEmpty()) {
             return;
@@ -424,5 +424,4 @@ public class OrderCreationService {
             }
         }
     }
->>>>>>> 041a023 (feat: 直購商品動態減少)
 }
