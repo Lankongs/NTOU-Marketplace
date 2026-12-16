@@ -2,20 +2,30 @@
 package com.NTOUMarketplace.backend.order;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
+import com.NTOUMarketplace.backend.product.DirectProductStreamService;
 import com.NTOUMarketplace.backend.product.Product;
 import com.NTOUMarketplace.backend.cart.CartOrderSyncService;
 import com.NTOUMarketplace.backend.auth.MemberRepository;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class OrderCreationService {
+
+    private static final Logger log = LoggerFactory.getLogger(OrderCreationService.class);
 
     private final OrderCheckoutPreparationService preparationService;
     private final OrderInventoryService inventoryService;
@@ -24,11 +34,11 @@ public class OrderCreationService {
     private final OrderSubmissionService submissionService;
     private final OrderSubmissionRepository submissionRepository;
     private final CartOrderSyncService cartOrderSyncService;
+    private final DirectProductStreamService directProductStreamService;
 
     // 新增：訂單通知待處理紀錄的 Repository
     private final OrderNotificationOutboxRepository outboxRepository;
 
-    // Spring Boot 自動提供下單流程需要的元件
     public OrderCreationService(
             OrderCheckoutPreparationService preparationService,
             OrderInventoryService inventoryService,
@@ -38,6 +48,31 @@ public class OrderCreationService {
             OrderSubmissionRepository submissionRepository,
             OrderNotificationOutboxRepository outboxRepository,
             CartOrderSyncService cartOrderSyncService) {
+        this(
+                preparationService,
+                inventoryService,
+                orderRepository,
+                memberRepository,
+                submissionService,
+                submissionRepository,
+                outboxRepository,
+                cartOrderSyncService,
+                null
+        );
+    }
+
+    // Spring Boot 自動提供下單流程需要的元件
+    @Autowired
+    public OrderCreationService(
+            OrderCheckoutPreparationService preparationService,
+            OrderInventoryService inventoryService,
+            OrderRepository orderRepository,
+            MemberRepository memberRepository,
+            OrderSubmissionService submissionService,
+            OrderSubmissionRepository submissionRepository,
+            OrderNotificationOutboxRepository outboxRepository,
+            CartOrderSyncService cartOrderSyncService,
+            DirectProductStreamService directProductStreamService) {
 
         this.preparationService = preparationService;
         this.inventoryService = inventoryService;
@@ -47,6 +82,7 @@ public class OrderCreationService {
         this.submissionRepository = submissionRepository;
         this.outboxRepository = outboxRepository;
         this.cartOrderSyncService = cartOrderSyncService;
+        this.directProductStreamService = directProductStreamService;
     }
 
     public void cancelDeniedAttempt(Long buyerId, String requestKey) {
@@ -91,6 +127,7 @@ public class OrderCreationService {
                 .map(OrderCheckoutPreparationService.PreparedOrder::sellerId).toArray(Long[]::new));
         List<Order> createdOrders = new ArrayList<>();
         List<String> createdOrderIds = new ArrayList<>();
+        Map<String, Product> updatedProductsById = new LinkedHashMap<>();
 
         // 第三步：依照每位賣家建立一張訂單
         for (int i = 0; i < preparedOrders.size(); i++) {
@@ -139,6 +176,10 @@ public class OrderCreationService {
                     throw new ResponseStatusException(
                             HttpStatus.CONFLICT,
                             "商品資料已變更，請重新結帳");
+                }
+
+                if (updatedProduct.getId() != null) {
+                    updatedProductsById.put(updatedProduct.getId(), updatedProduct);
                 }
 
                 // 使用後端商品資料建立訂單商品快照
@@ -248,6 +289,9 @@ public class OrderCreationService {
                     "結帳提交紀錄更新失敗");
         }
 
+        // 交易提交後推播直購商品最新庫存（避免交易回滾時誤推播）
+        scheduleStockBroadcastAfterCommit(List.copyOf(updatedProductsById.values()));
+
         // 方法結束後，Spring 交易管理器才會提交 Transaction
         // 目前不呼叫 NotificationService
         return List.copyOf(createdOrders);
@@ -355,4 +399,29 @@ public class OrderCreationService {
         }
     }
 
+    private void scheduleStockBroadcastAfterCommit(List<Product> products) {
+        if (directProductStreamService == null || products.isEmpty()) {
+            return;
+        }
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    broadcastStockUpdatesSafely(products);
+                }
+            });
+            return;
+        }
+        broadcastStockUpdatesSafely(products);
+    }
+
+    private void broadcastStockUpdatesSafely(List<Product> products) {
+        for (Product product : products) {
+            try {
+                directProductStreamService.broadcastStockUpdate(product);
+            } catch (RuntimeException ex) {
+                log.warn("結帳成功但推播直購商品庫存失敗: productId={}", product.getId(), ex);
+            }
+        }
+    }
 }

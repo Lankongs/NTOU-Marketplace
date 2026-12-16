@@ -32,16 +32,19 @@ public class ProductService {
     private final ProductQueryRepository queryRepository;
     private final MongoTemplate mongoTemplate;
     private final ProductImageService imageService;
+    private final DirectProductStreamService directProductStreamService;
 
     public ProductService(
             ProductRepository productRepository,
             ProductQueryRepository queryRepository,
             MongoTemplate mongoTemplate,
-            ProductImageService imageService) {
+            ProductImageService imageService,
+            DirectProductStreamService directProductStreamService) {
         this.productRepository = productRepository;
         this.queryRepository = queryRepository;
         this.mongoTemplate = mongoTemplate;
         this.imageService = imageService;
+        this.directProductStreamService = directProductStreamService;
     }
 
     @org.springframework.transaction.annotation.Transactional(transactionManager = "mongoTransactionManager")
@@ -149,8 +152,10 @@ public class ProductService {
 
         if (beforeUpdate != null) {
             TradingGuard.afterCommit(() -> cleanupReplacedImage(beforeUpdate.getImage(), normalizedImage));
-            return productRepository.findById(normalizedId)
+            Product updated = productRepository.findById(normalizedId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到商品"));
+            broadcastDirectStockSafely(updated);
+            return updated;
         }
 
         throwDirectUpdateFailure(normalizedId, sellerId);
@@ -251,6 +256,9 @@ public class ProductService {
             Product.class
         );
         if (updated != null) {
+            if ("direct".equals(updated.getType()) && "delisted".equals(updated.getStatus())) {
+                broadcastDirectEndedSafely(updated);
+            }
             return updated;
         }
 
@@ -348,6 +356,22 @@ public class ProductService {
             }
         }
         return normalizedRestricted;
+    }
+
+    private void broadcastDirectStockSafely(Product product) {
+        try {
+            directProductStreamService.broadcastStockUpdate(product);
+        } catch (RuntimeException ex) {
+            log.warn("更新直購商品成功但推播即時庫存失敗: productId={}", product.getId(), ex);
+        }
+    }
+
+    private void broadcastDirectEndedSafely(Product product) {
+        try {
+            directProductStreamService.broadcastEnded(product);
+        } catch (RuntimeException ex) {
+            log.warn("下架直購商品成功但推播結束事件失敗: productId={}", product.getId(), ex);
+        }
     }
 
     private void cleanupReplacedImage(String oldImage, String newImage) {

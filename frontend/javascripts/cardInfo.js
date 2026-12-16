@@ -1,7 +1,7 @@
 import { setupTrackButtons } from "./product/productTracking.js";
 import { fetchProductById } from "./product/productApi.js";
 import { isSafeImageUrl, normalizeProduct } from "./product/productFormat.js";
-import { renderDirectSection } from "./product/productDirect.js";
+import { cleanupDirect, renderDirectSection } from "./product/productDirect.js";
 import {
   cleanupAuction,
   clearAuctionTimers,
@@ -132,6 +132,9 @@ function renderProductDetails(product) {
   } else {
     clearAuctionTimers();
   }
+  if (!product || product.type !== "direct") {
+    cleanupDirect();
+  }
   const notFoundEl = document.getElementById("product-not-found");
   const detailEl = document.getElementById("product-detail-area");
 
@@ -149,7 +152,10 @@ function renderProductDetails(product) {
   document.dispatchEvent(new CustomEvent("review-product", { detail: product }));
 
   if (product.type === "direct") {
-    renderDirectSection(product);
+    renderDirectSection(product, {
+      onRenderProduct: renderProductDetails,
+      onRefreshProduct: refreshProductDetails,
+    });
   } else if (product.type === "auction") {
     renderAuctionSection(product, {
       onRenderProduct: renderProductDetails,
@@ -199,5 +205,10 @@ async function init() {
   }
 }
 
-window.addEventListener("pagehide", cleanupAuction);
+function cleanupStreams() {
+  cleanupAuction();
+  cleanupDirect();
+}
+
+window.addEventListener("pagehide", cleanupStreams);
 window.addEventListener("DOMContentLoaded", init);
