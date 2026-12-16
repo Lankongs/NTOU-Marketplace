@@ -1,6 +1,33 @@
 import { restrictNew } from '../auth/trading.js';
 import { post } from "../auth/api.js";
 
+let directEventSource = null;
+let subscribedDirectProductId = null;
+let activeDirectProduct = null;
+let activeDirectCallbacks = null;
+
+export function closeDirectStream() {
+  if (directEventSource !== null) {
+    directEventSource.close();
+    directEventSource = null;
+  }
+  subscribedDirectProductId = null;
+}
+
+export function cleanupDirect() {
+  closeDirectStream();
+  activeDirectProduct = null;
+  activeDirectCallbacks = null;
+}
+
+function parseStreamPayload(event) {
+  try {
+    return JSON.parse(event.data);
+  } catch {
+    return null;
+  }
+}
+
 // 設計購買數量加減按鈕及其數量區塊
 function setupQuantityController(maxQuantity) {
   const minusBtn = document.getElementById("btn-qty-minus");
@@ -123,12 +150,9 @@ async function handleAddToCart(product, button) {
   }
 }
 
-// 渲染直購模式區塊
-export function renderDirectSection(product) {
+// 依目前直購商品狀態更新價格、庫存、購買數量上限與按鈕
+function updateDirectAvailabilityUI(product) {
   const typeBadgeEl = document.getElementById("detail-type-badge");
-  const directSection = document.getElementById("direct-trade-section");
-  const auctionSection = document.getElementById("auction-trade-section");
-
   const isSold = product.status === "sold" || Number(product.quantity) <= 0;
   const isDelisted = product.status === "delisted";
   const available =
@@ -140,19 +164,19 @@ export function renderDirectSection(product) {
     typeBadgeEl.className = `position-absolute top-0 start-0 m-3 badge ${badgeColor} fs-6 z-1`;
     typeBadgeEl.textContent = statusText;
   }
-  if (directSection) directSection.hidden = false;
-  if (auctionSection) auctionSection.hidden = true;
 
   const priceValEl = document.getElementById("direct-price-val");
   const qtyValEl = document.getElementById("direct-quantity-val");
   if (priceValEl) priceValEl.textContent = product.price ?? 0;
   if (qtyValEl) qtyValEl.textContent = product.quantity ?? 0;
 
-  setupQuantityController(product.quantity ?? 1);
+  setupQuantityController(product.quantity ?? 0);
 
   const addCartBtn = document.getElementById("btn-add-cart");
   if (addCartBtn) {
-    addCartBtn.disabled = !available;
+    if (addCartBtn.dataset.cartBusy !== "true") {
+      addCartBtn.disabled = !available;
+    }
     if (isSold) {
       addCartBtn.textContent = "已售完";
     } else if (isDelisted) {
@@ -161,6 +185,100 @@ export function renderDirectSection(product) {
       addCartBtn.textContent = "加入購物車";
     }
     if (available) restrictNew(addCartBtn);
+  }
+
+  return available;
+}
+
+function applyDirectStockUpdate(data) {
+  if (!activeDirectProduct || !data) return;
+  if (typeof data.quantity === "number") {
+    activeDirectProduct.quantity = Math.max(0, data.quantity);
+  }
+  if (typeof data.price === "number") {
+    activeDirectProduct.price = data.price;
+  }
+  if (typeof data.status === "string" && data.status) {
+    activeDirectProduct.status = data.status;
+  }
+  updateDirectAvailabilityUI(activeDirectProduct);
+}
+
+function subscribeDirectStream(productId) {
+  if (!productId || typeof EventSource === "undefined") return;
+  if (
+    directEventSource !== null &&
+    subscribedDirectProductId === productId &&
+    directEventSource.readyState !== EventSource.CLOSED
+  ) {
+    return;
+  }
+
+  closeDirectStream();
+  subscribedDirectProductId = productId;
+  const source = new EventSource(`/api/products/${encodeURIComponent(productId)}/stream`);
+  directEventSource = source;
+
+  source.addEventListener("init", (event) => {
+    const data = parseStreamPayload(event);
+    if (!data || !activeDirectProduct) return;
+    if (
+      data.status === "sold" ||
+      data.status === "delisted" ||
+      (typeof data.quantity === "number" && data.quantity <= 0)
+    ) {
+      applyDirectStockUpdate(data);
+      closeDirectStream();
+      activeDirectCallbacks?.onRefreshProduct?.(productId);
+      return;
+    }
+    if (
+      (typeof data.quantity === "number" && data.quantity !== Number(activeDirectProduct.quantity)) ||
+      (typeof data.price === "number" && data.price !== Number(activeDirectProduct.price))
+    ) {
+      applyDirectStockUpdate(data);
+    }
+  });
+
+  source.addEventListener("stock", (event) => {
+    const data = parseStreamPayload(event);
+    if (!data || !activeDirectProduct) return;
+    applyDirectStockUpdate(data);
+  });
+
+  source.addEventListener("ended", (event) => {
+    const data = parseStreamPayload(event);
+    if (data && activeDirectProduct) {
+      applyDirectStockUpdate(data);
+    }
+    closeDirectStream();
+    if (activeDirectProduct) {
+      activeDirectCallbacks?.onRefreshProduct?.(activeDirectProduct.id);
+    }
+  });
+}
+
+// 渲染直購模式區塊
+export function renderDirectSection(product, callbacks = {}) {
+  activeDirectProduct = product;
+  activeDirectCallbacks = callbacks;
+
+  const directSection = document.getElementById("direct-trade-section");
+  const auctionSection = document.getElementById("auction-trade-section");
+
+  if (directSection) directSection.hidden = false;
+  if (auctionSection) auctionSection.hidden = true;
+
+  const available = updateDirectAvailabilityUI(product);
+
+  const addCartBtn = document.getElementById("btn-add-cart");
+  if (addCartBtn) {
     addCartBtn.onclick = () => handleAddToCart(product, addCartBtn);
+  }
+
+  if (available) {
+    subscribeDirectStream(product.id);
+  } else {
+    closeDirectStream();
   }
 }

@@ -31,16 +31,19 @@ public class ProductController {
     private final ProductService productService;
     private final AuctionService auctionService;
     private final AuctionStreamService auctionStreamService;
+    private final DirectProductStreamService directProductStreamService;
     private final MemberRepository members;
 
     public ProductController(
         ProductService productService,
         AuctionService auctionService,
         AuctionStreamService auctionStreamService,
+        DirectProductStreamService directProductStreamService,
         MemberRepository members) {
         this.productService = productService;
         this.auctionService = auctionService;
         this.auctionStreamService = auctionStreamService;
+        this.directProductStreamService = directProductStreamService;
         this.members = members;
     }
 
@@ -159,14 +162,17 @@ public class ProductController {
     }
 
     @GetMapping(value = "/{id}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter streamAuction(@PathVariable String id, Authentication auth) {
+    public SseEmitter streamProduct(@PathVariable String id, Authentication auth) {
         Long requesterId = resolveOptionalMemberId(auth);
         Product product = productService.getProductById(id, requesterId);
-        product = auctionService.settleIfExpired(product);
-        if (!"auction".equals(product.getType())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "只有競標商品支援即時串流。");
+        if ("auction".equals(product.getType())) {
+            product = auctionService.settleIfExpired(product);
+            return auctionStreamService.subscribe(product);
         }
-        return auctionStreamService.subscribe(product);
+        if ("direct".equals(product.getType())) {
+            return directProductStreamService.subscribe(product);
+        }
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "此商品類型不支援即時串流。");
     }
 
     @PostMapping("/{id}/bids")

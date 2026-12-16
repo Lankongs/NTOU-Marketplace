@@ -3,10 +3,16 @@ package com.NTOUMarketplace.backend.order;
 
 import com.NTOUMarketplace.backend.moderation.TradingGuard;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
+import com.NTOUMarketplace.backend.product.DirectProductStreamService;
 import com.NTOUMarketplace.backend.product.Product;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
@@ -16,17 +22,30 @@ import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class OrderCancellationService {
 
+    private static final Logger log = LoggerFactory.getLogger(OrderCancellationService.class);
+
     private final MongoTemplate mongoTemplate;
+    private final DirectProductStreamService directProductStreamService;
 
     public OrderCancellationService(
             MongoTemplate mongoTemplate) {
+        this(mongoTemplate, null);
+    }
+
+    @Autowired
+    public OrderCancellationService(
+            MongoTemplate mongoTemplate,
+            DirectProductStreamService directProductStreamService) {
 
         this.mongoTemplate = mongoTemplate;
+        this.directProductStreamService = directProductStreamService;
     }
     
     // ==========================================
@@ -314,10 +333,16 @@ public class OrderCancellationService {
                     "取消申請狀態已改變，請重新整理");
         }
 
+<<<<<<< HEAD
         // 得標訂單取消後保留已使用的資格，不回補直購庫存。
         if (approved && order.getAuctionAwardId() == null) {
             TradingGuard.touch(mongoTemplate, order.getSellerId());
             boolean suspended = TradingGuard.suspended(mongoTemplate, order.getSellerId());
+=======
+        // 第六步：只有同意取消才恢復商品庫存
+        Map<String, Product> restoredProductsById = new LinkedHashMap<>();
+        if (approved) {
+>>>>>>> 041a023 (feat: 直購商品動態減少)
             for (OrderItem item : items) {
                 if (item.isAuction()) continue; // 結標後取消不會重新開標
                 Query productQuery = Query.query(
@@ -362,11 +387,44 @@ public class OrderCancellationService {
                         new Update().set("status", suspended ? "delisted" : "selling"),
                         Product.class
                 );
+
+                Product latestProduct = mongoTemplate.findById(item.getProductId(), Product.class);
+                if (latestProduct != null && latestProduct.getId() != null) {
+                    restoredProductsById.put(latestProduct.getId(), latestProduct);
+                }
             }
         }
 
+        scheduleStockBroadcastAfterCommit(List.copyOf(restoredProductsById.values()));
+
         // Transaction 成功後才保留更新結果
         return updatedOrder;
+    }
+
+    private void scheduleStockBroadcastAfterCommit(List<Product> products) {
+        if (directProductStreamService == null || products.isEmpty()) {
+            return;
+        }
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    broadcastStockUpdatesSafely(products);
+                }
+            });
+            return;
+        }
+        broadcastStockUpdatesSafely(products);
+    }
+
+    private void broadcastStockUpdatesSafely(List<Product> products) {
+        for (Product product : products) {
+            try {
+                directProductStreamService.broadcastStockUpdate(product);
+            } catch (RuntimeException ex) {
+                log.warn("取消訂單恢復庫存成功但推播直購商品失敗: productId={}", product.getId(), ex);
+            }
+        }
     }
 
 

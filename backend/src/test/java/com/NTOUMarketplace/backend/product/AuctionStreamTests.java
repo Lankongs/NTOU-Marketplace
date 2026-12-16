@@ -119,13 +119,13 @@ class AuctionStreamTests extends MongoIntegrationTest {
     }
 
     @Test
-    void rejectsNonAuctionMissingOrDelistedProductsOnStreamEndpoint() throws Exception {
+    void rejectsUnsupportedTypeMissingOrDelistedProductsOnStreamEndpoint() throws Exception {
         long sellerId = members.find("demo").orElseThrow().id();
         mongo.getCollection("products").insertMany(List.of(
-            new Document("_id", "stream-direct")
+            new Document("_id", "stream-unsupported")
                 .append("sellerId", sellerId)
-                .append("type", "direct")
-                .append("name", "直購課本")
+                .append("type", "unknown")
+                .append("name", "不支援的商品類型")
                 .append("shipping", List.of("校內面交"))
                 .append("tags", List.of("書籍"))
                 .append("status", "selling")
@@ -146,11 +146,11 @@ class AuctionStreamTests extends MongoIntegrationTest {
 
         HttpClient anon = newClient();
 
-        var directRes = anon.send(
-            request("/api/products/stream-direct/stream").GET().build(),
+        var unsupportedRes = anon.send(
+            request("/api/products/stream-unsupported/stream").GET().build(),
             HttpResponse.BodyHandlers.ofString()
         );
-        assertEquals(409, directRes.statusCode());
+        assertEquals(409, unsupportedRes.statusCode());
 
         var missingRes = anon.send(
             request("/api/products/not-found-stream/stream").GET().build(),
