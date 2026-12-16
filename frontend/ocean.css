@@ -1,0 +1,126 @@
+body:has(#top-navbar){background:#f5f7fa!important;--bs-primary-rgb:0,49,83}
+.ocean-bar,.market-search,.market-actions,.market-heading{display:flex;align-items:center}
+.ocean-bar{background:#003153;color:white;padding:14px 2.4%;gap:14px;font:15px/1.5 "Noto Sans TC",sans-serif}
+.ocean-bar svg,.market-filter svg{width:21px;height:21px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+.ocean-bar button:not(.dropdown-item),#admin-entry a{background:transparent;border:0;border-radius:9px;color:inherit;white-space:nowrap;padding:9px;display:flex;gap:8px;align-items:center;cursor:pointer;font:inherit}
+.ocean-bar [hidden],.market-filter [hidden]{display:none!important}
+.ocean-bar button:not(.dropdown-item):hover,#admin-entry a:hover{background:#ffffff16}
+.ocean-bar #category-toggle{padding:2px 6px}
+.ocean-bar #to-home{font-weight:800;font-size:21px;padding:2px 6px;letter-spacing:.5px}
+.market-search{background:#fff;color:#192a39;border-radius:30px;flex:1;min-width:110px;max-width:500px;margin-right:auto;gap:12px;padding:6px 15px}
+.market-search:focus-within{box-shadow:0 0 0 3px #8cc6eb}
+.market-search #cart-search{background:transparent;min-width:0;width:100%;color:inherit;border:none;outline:none;padding:5px 6px;font:inherit}
+.market-search #cart-search-button{padding:2px 6px;color:#192a39}
+.market-actions{gap:8px}
+.ocean-bar #list-products-button{background:white;color:#153750;font-weight:700;padding:10px 14px}
+.ocean-bar #list-products-button:hover{background:#e8f1f7}
+.ocean-bar #user-button{padding:0;text-align:left}
+#user-button.dropdown-toggle:after{content:"";border:solid currentColor;border-width:0 1.6px 1.6px 0;transform:rotate(45deg);width:6px;height:6px;margin:0 2px 3px 3px}
+#member-label{display:grid;font-size:14px;font-weight:700;max-width:16ch}
+#member-label span{overflow:hidden;text-overflow:ellipsis}
+#member-label span+span{font-weight:400;color:#d2e4f1;font-size:13px;margin-top:2px}
+.ocean-bar .dropdown-menu,.market-filter .dropdown-menu{border:0;box-shadow:0 6px 25px #00315322;border-radius:12px;padding:8px;max-height:70vh;overflow:auto;color:#192a39}
+.ocean-bar .dropdown-item,.market-filter .dropdown-item{padding:9px 14px;border-radius:6px;white-space:nowrap}
+.ocean-bar .dropdown-item svg{margin-right:6px}
+.ocean-bar .dropdown-item:hover,.market-filter .dropdown-item:hover{background:#eff5fa;color:#003153}
+.market-heading{justify-content:space-between;gap:12px;border-bottom:1px solid #dee2e6;padding-bottom:12px;margin-bottom:16px}
+.market-heading #category-title{margin:0!important;border:0!important;padding:0!important;overflow-wrap:anywhere}
+.market-heading #filterDropdown{background:white;color:#192a39;border:1px solid #ddd;border-radius:8px;white-space:nowrap;padding:7px 12px}
+.market-heading #filterDropdown:hover,.market-heading #filterDropdown.show{background:#e8eff6}
+.market-heading svg{width:18px;height:18px;margin-right:4px}
+.ocean-bar .market-filter #filterDropdown span,.ocean-bar .market-filter #filterDropdown:after{display:none}
+.ocean-bar .market-filter #filterDropdown{color:white}
+@media(max-width:1100px){.ocean-bar{gap:8px}.market-actions{gap:4px}.market-actions button span{display:none}.ocean-bar #to-home{font-size:18px}}
+@media(max-width:900px){
+.ocean-bar{flex-wrap:wrap;gap:6px;padding:12px 3%}
+.ocean-bar #to-home{margin-right:auto}
+.market-actions{order:3;flex-basis:100%;justify-content:space-between}
+.market-actions button span{display:inline}
+.ocean-bar .market-actions button{font-size:13px;padding:6px;gap:4px}
+.ocean-bar #list-products-button{padding:7px}
+.market-search{order:4;flex:1 1 65%;max-width:none}
+.ocean-bar .market-filter{order:5}
+#member-label,#member-label span+span{font-size:12px}
+}
+@media(max-width:480px){
+.ocean-bar #to-home{font-size:16px;padding-inline:0}
+#member-label{max-width:13ch}
+.market-actions{flex-wrap:wrap}
+.ocean-bar .market-actions button{font-size:12px;padding:4px}
+.ocean-bar #category-toggle{padding:2px}
+}
+#main-area .container-left{background:white;box-shadow:1px 0 6px #0031530c!important}
+#main-area .container-right{min-width:0}
+#main-area .nav-items{width:100%}
+#main-area .sidebar a{padding:11px 16px;margin:3px 0;font-size:16px;border-radius:9px;color:#293e50}
+#main-area .sidebar a:hover,#main-area .sidebar a.fw-bold{background:#e6eff6;color:#003153!important}
+#cards-lists-area .card{max-width:100%;border-radius:15px;overflow:hidden;border-color:#e5ebef!important;box-shadow:0 2px 6px #0031530a!important}
+#cards-lists-area .card:hover{box-shadow:0 5px 17px #00315322!important}
+#cards-lists-area .card-body{width:100%;overflow-wrap:anywhere}
+#cards-lists-area .card-title{font-size:1.08rem;font-weight:600}
+#cards-lists-area .fw-bold.card-text{color:#003153!important}
+#cards-lists-area .badge.bg-success{background:#def3ec!important;color:#12614e}
+#cards-lists-area .badge.bg-danger{background:#ffebdb!important;color:#974208}
+@media(max-width:991px){
+#main-area{flex-wrap:wrap;align-content:flex-start}
+#main-area .container-left,#main-area .container-right{width:100%}
+#main-area .sidebar ul{flex-direction:row!important;flex-wrap:wrap}
+#main-area .nav-items{width:auto}
+}
+
+/* 商品卡共用視覺，個人頁面只套用到商品管理卡。 */
+#cards-lists-area{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:16px;margin:0}
+#cards-lists-area>.card{margin:0!important;width:100%!important;min-width:0}
+#self-cards-area .card,#cards-lists-area .card{border-radius:15px;overflow:hidden;background:#fff!important;border:1px solid #e1e9ef!important;box-shadow:0 2px 7px #0031530a!important;opacity:1!important}
+#self-cards-area .card-body,#cards-lists-area .card-body{padding:16px;min-width:0;overflow-wrap:anywhere}
+#self-cards-area .card-title,#cards-lists-area .card-title{font-size:17px;font-weight:650;color:#18364c!important;line-height:1.4}
+#cards-lists-area .card-body>.d-flex{gap:6px;flex-wrap:wrap}
+#self-cards-area .card-text,#cards-lists-area .card-text{font-size:14px;line-height:1.55}
+#self-cards-area .card-text.fw-bold,#cards-lists-area .card-text.fw-bold{font-size:15px;color:#003153!important;line-height:1.55}
+#self-cards-area .card-img-top,#cards-lists-area .card-img-top{width:100%;height:180px;object-fit:cover;display:block}
+#self-cards-area .position-relative .position-absolute{position:static!important;margin:14px 16px 0!important;flex-wrap:wrap;gap:6px!important}
+#self-cards-area .badge,#cards-lists-area .badge,#detail-type-badge{font-size:12px!important;font-weight:600;border-radius:7px;padding:5px 9px}
+#self-cards-area .badge.bg-success, #cards-lists-area .badge.bg-success, #product-detail-area .badge.bg-success{color:#145f54!important;background:#def3ed!important}
+#self-cards-area .badge.bg-danger, #cards-lists-area .badge.bg-danger, #product-detail-area .badge.bg-danger{color:#8c4518!important;background:#ffebdb!important}
+#self-cards-area .badge.bg-primary{background:#e3eff9!important;color:#174e76!important}
+#self-cards-area .badge.bg-secondary,#self-cards-area .badge.bg-dark,#cards-lists-area .badge.bg-dark{color:#485e6f!important;background:#edf1f5!important}
+#self-cards-area .card-body>.border-top{flex-wrap:wrap;gap:6px!important;border-color:#e6edf2!important;padding-top:12px!important}
+#self-cards-area .btn{border:1px solid transparent;border-radius:9px;padding:7px 8px;font-size:13px;font-weight:600;white-space:nowrap;line-height:1.5}
+#self-cards-area .btn-edit{background:#003153;color:white}
+#self-cards-area .btn-toggle-status{background:#eef3f7;color:#244762}
+#self-cards-area .btn-toggle-status[data-delisted="true"]{background:#def3ed;color:#145f54}
+#self-cards-area .btn-delete{background:#fff0f1;color:#a62f42;min-width:34px}
+#self-cards-area .btn:not(:disabled):hover{filter:brightness(.92)}
+#self-cards-area .btn:disabled{background:#f0f3f5;color:#647484;opacity:1;white-space:nowrap}
+
+/* 調整購物車、通知、結帳和商品詳情的配色，保留原有位置。 */
+body:not(:has(.self-sidebar)) :is(.btn-primary,.btn-outline-primary,.btn-outline-secondary,.btn-outline-success,.btn-outline-dark):not(#filterDropdown){
+ --bs-btn-border-radius:10px;--bs-btn-hover-bg:#124c71;--bs-btn-hover-border-color:#124c71;--bs-btn-hover-color:white;
+ --bs-btn-active-bg:#003153;--bs-btn-active-border-color:#003153;--bs-btn-focus-shadow-rgb:52,105,140
+}
+body:not(:has(.self-sidebar)) :is(.btn-primary,#btn-add-cart,#btn-submit-bid){
+ --bs-btn-bg:#003153;--bs-btn-color:white;--bs-btn-border-color:#003153;--bs-btn-disabled-bg:#dfe7ee;--bs-btn-disabled-color:#526677;--bs-btn-disabled-border-color:#dfe7ee
+}
+body:not(:has(.self-sidebar)) :is(.btn-outline-primary,.btn-outline-secondary,.btn-outline-success,.btn-outline-dark):not(#filterDropdown,#btn-add-cart,#btn-submit-bid){
+ --bs-btn-color:#214966;--bs-btn-border-color:#bacdda;--bs-btn-bg:white;--bs-btn-disabled-color:#637888;--bs-btn-disabled-border-color:#c4d2db
+}
+#product-detail-area .border-dark{border:1px solid #dae4ec!important}
+#product-detail-area .border-success{border-color:#9fbaca!important}
+#product-detail-area .btn-link,.ntou-notifications-page a:not(.btn,.dropdown-item),.ntou-notification-unread-label,.ntou-notification-menu-footer{color:#15577e}
+.ntou-notifications-row.ntou-notification-item-unread,.ntou-notification-item-unread{background:#eef5fa;border-left-color:#376f92}
+.ntou-cart-page :is(.cart-summary-total strong,.cart-item-price,.cart-store-mark){color:#003153}
+.ntou-cart-page .cart-store-mark{background:#e8f0f6}
+.ntou-cart-page input[type="checkbox"]{accent-color:#003153}
+.ntou-cart-page .cart-checkout{border-radius:10px}
+.ntou-cart-page .cart-checkout:not(:disabled){background:#003153}
+.ntou-cart-page .cart-checkout:not(:disabled):hover{background:#124c71}
+
+#self-cards-area .btn-toggle-status[title="處理中"]{white-space:normal;word-break:keep-all}
+#self-cards-area .card-body>.border-top{row-gap:6px!important}
+#self-cards-area .btn-delete{padding-inline:7px}
+#self-cards-area .card-body{padding-top:12px}
+
+#self-cards-area .status-symbol{vertical-align:-3px;margin-right:4px}
+#self-cards-area .btn-delete{font-style:normal}
+#self-cards-area .card-body>.border-top{gap:5px!important}
+#self-cards-area .card-body>.border-top .btn{padding-inline:6px}

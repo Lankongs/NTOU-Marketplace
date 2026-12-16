@@ -1,11 +1,22 @@
 <!doctype html>
 <html lang="zh-Hant">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>會員登入｜海大校園交易</title><link rel="stylesheet" href="/auth.css"><script type="module" src="/javascripts/auth/login.js"></script></head>
-<body>
-<header><a class="brand" href="/">海大<span>校園交易</span></a></header>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>會員登入｜NTOU拍賣</title><link rel="stylesheet" href="/auth.css"><script type="module" src="/javascripts/auth/login.js"></script></head>
+<body class="login-page">
+
 <main class="login-layout">
-<section class="intro"><h1>海大拍賣系統</h1><p>校園二手商品交易平台</p></section>
-<section class="login-card" aria-labelledby="loginTitle"><span class="eyebrow">WELCOME BACK</span><h2 id="loginTitle">登入會員</h2><p class="sub">登入後，開始探索校園好物。</p>
+<section class="intro"><h1><a href="/index.html" title="免登入，回首頁瀏覽商品" aria-label="NTOU拍賣，回首頁瀏覽商品">NTOU拍賣</a></h1><p>校園二手商品交易平台</p><svg class="harbor" viewBox="0 0 460 165" aria-hidden="true" fill="none">
+  <circle cx="350" cy="59" r="38" fill="#ffdfab"/>
+  <path fill="#d7e8f2" d="M0 121Q65 70 130 102T244 101T362 94T460 102V134H0Z"/>
+  <path fill="#9bbfd4" d="M0 134L65 106L101 108L126 95L199 129L246 132L295 111L365 119L412 97L460 105V134Z"/>
+  <g stroke="#174d70" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round">
+    <path fill="white" d="M98 105L107 44H129L138 105Z"/><path fill="#174d70" d="M104 65H132L134 78H102Z"/>
+    <path fill="#fff0bb" d="M108 43V25H128V43Z"/><path fill="#174d70" d="M102 25L118 12L134 25ZM99 43H137V48H99Z"/>
+    <path d="M118 12V6M57 55q9-4 16 5 6-9 16-6M195 30q9-3 16 6 7-9 16-6M232 50q6-2 11 4 5-6 11-4"/>
+    <path fill="white" d="M263 110V53L224 110ZM270 110V73L296 110Z"/>
+    <path fill="#174d70" d="M217 117H303L293 128H229Z"/>
+    <path d="M1 134H459M54 147H160M179 147H207M304 147H406M238 159H302"/>
+  </g></svg></section>
+<section class="login-card" aria-labelledby="loginTitle"><h2 id="loginTitle">登入會員</h2><p class="sub">登入後，開始探索校園好物。</p>
 <p id="registerSuccess" class="status" role="status" hidden>註冊成功，請使用新帳號登入。</p>
 <form id="loginForm" method="post" action="/api/auth/login"><label for="account">帳號</label><input id="account" name="account" autocomplete="username" placeholder="請輸入帳號" maxlength="100" required>
 <div class="label-row"><label for="password">密碼</label><button id="togglePassword" class="text-button" type="button" aria-controls="password" aria-pressed="false">顯示密碼</button></div>
