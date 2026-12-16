@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import java.time.Instant;
+import com.NTOUMarketplace.backend.order.Order;
+import com.NTOUMarketplace.backend.order.OrderItem;
+import com.NTOUMarketplace.backend.order.OrderRepository;
 import java.util.List;
 import java.util.Optional;
 import com.NTOUMarketplace.backend.auth.MemberRepository;
@@ -42,9 +45,10 @@ class NotificationHttpTests {
     @Configuration
     @EnableWebMvc
     @EnableWebSecurity
-    @Import({SecurityConfig.class, NotificationController.class, NotificationService.class, TestCsrfController.class})
+    @Import({SecurityConfig.class, NotificationController.class, NotificationService.class, OrderNotificationStream.class, TestCsrfController.class})
     static class TestConfig {
         @Bean MemberRepository memberRepository() { return mock(MemberRepository.class); }
+        @Bean OrderRepository orders() { return mock(OrderRepository.class); }
         @Bean NotificationRepository notifications() { return mock(NotificationRepository.class); }
     }
 
@@ -94,6 +98,27 @@ class NotificationHttpTests {
         var csrf = (CsrfToken) request.getAttribute(CsrfToken.class.getName());
         return MockMvcRequestBuilders.patch(path).session(session)
             .header(csrf.getHeaderName(), csrf.getToken());
+    }
+
+    @Test
+    void orderStreamSendsEventsOnlyToTheSignedInRecipient() throws Exception {
+        String path = "/api/notifications/order-stream";
+        assertEquals(401, mvc.perform(MockMvcRequestBuilders.get(path))
+                .andReturn().getResponse().getStatus());
+
+        var a = mvc.perform(MockMvcRequestBuilders.get(path).session(session("member-a")))
+                .andReturn();
+        var b = mvc.perform(MockMvcRequestBuilders.get(path).session(session("member-b")))
+                .andReturn();
+        assertTrue(a.getRequest().isAsyncStarted());
+        assertTrue(b.getRequest().isAsyncStarted());
+        assertTrue(a.getResponse().getContentAsString().contains("event:ready"));
+        assertTrue(b.getResponse().getContentAsString().contains("event:ready"));
+
+        context.getBean(OrderNotificationStream.class).notifySeller(1L);
+
+        assertTrue(a.getResponse().getContentAsString().contains("event:order-placed"));
+        assertFalse(b.getResponse().getContentAsString().contains("event:order-placed"));
     }
 
     @Test
@@ -197,5 +222,25 @@ class NotificationHttpTests {
             .session(session("removed"))).andReturn().getResponse();
         assertEquals(401, response.getStatus());
         verifyNoInteractions(repository);
+    }
+
+    @Test
+    void oldStatusNoticesShareOneOrderLookup() throws Exception {
+        var orders = context.getBean(OrderRepository.class);
+        var order = mock(Order.class);
+        when(order.getId()).thenReturn("order-a");
+        when(order.getItems()).thenReturn(List.of(
+                new OrderItem("egg", null, "雞蛋", "", 10, 1),
+                new OrderItem("milk", null, "牛奶", "", 20, 3)));
+        when(orders.findVisibleSummaries(List.of("order-a"), 1L)).thenReturn(List.of(order));
+        var old = new Notification(1L, "PURCHASE_UPDATED", "賣家已交付商品",
+                "「雞蛋」賣家已交付商品，請查看訂單詳情。", Instant.now(), "ORDER", "order-a");
+        when(repository.findByRecipientIdOrderByCreatedAtDescIdDesc(1L)).thenReturn(List.of(old, old));
+        var response = mvc.perform(MockMvcRequestBuilders.get("/api/notifications")
+                .session(session("member-a"))).andReturn().getResponse();
+        assertEquals(200, response.getStatus());
+        assertTrue(response.getContentAsString(java.nio.charset.StandardCharsets.UTF_8)
+                .contains("雞蛋 ×1，另有 1 項商品"));
+        verify(orders).findVisibleSummaries(List.of("order-a"), 1L);
     }
 }

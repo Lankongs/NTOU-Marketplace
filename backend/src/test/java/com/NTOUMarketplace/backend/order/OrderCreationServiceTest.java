@@ -11,7 +11,10 @@ import com.NTOUMarketplace.backend.auth.MemberRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -188,6 +191,28 @@ public class OrderCreationServiceTest {
 
                     return savedOrder;
                 });
+    }
+
+    @Test
+    void requestsNotificationDispatchOnlyAfterCommit() {
+        mockPreparation();
+        mockOrderSave();
+        when(inventoryService.decreaseStock("book001", 2)).thenReturn(createProduct(300));
+        var events = mock(ApplicationEventPublisher.class);
+        creationService.setApplicationEventPublisher(events);
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            creationService.createOrders(createRequest(), 10L, "測試買家", REQUEST_KEY);
+            verifyNoInteractions(events);
+
+            TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(TransactionSynchronization::afterCommit);
+            verify(events).publishEvent(
+                    new OrderNotificationFastDispatcher.OrdersCommitted(List.of("order001")));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 
     // 測試 1：正常下單、儲存通知事件與提交紀錄

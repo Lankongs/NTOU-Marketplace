@@ -2,6 +2,8 @@
 package com.NTOUMarketplace.backend.order;
 
 import java.time.Instant;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.annotation.Transactional;
 import com.NTOUMarketplace.backend.notification.Notification;
 
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
@@ -18,6 +20,12 @@ import org.springframework.web.server.ResponseStatusException;
 public class OrderStatusService {
 
     private final MongoTemplate mongoTemplate;
+    private OrderStatusNotifications updates;
+
+    @Autowired
+    void setUpdates(OrderStatusNotifications updates) {
+        this.updates = updates;
+    }
 
     public OrderStatusService(MongoTemplate mongoTemplate) {
         this.mongoTemplate = mongoTemplate;
@@ -28,6 +36,7 @@ public class OrderStatusService {
     // paymentStatus: pending -> paid
     // ==========================================
 
+    @Transactional(transactionManager = "mongoTransactionManager")
     public Order confirmPayment(
             String orderId,
             Long sellerId) {
@@ -53,7 +62,9 @@ public class OrderStatusService {
                 .set("paymentStatus", "paid")
                 .set("confirmedAt", Instant.now());
 
-        return updateOrder(query, update);
+        Order updated = updateOrder(query, update);
+        if (updates != null) updates.changed(updated, sellerId, "賣家已確認收款");
+        return updated;
     }
 
     // ==========================================
@@ -61,6 +72,7 @@ public class OrderStatusService {
     // shipmentStatus: pending -> shipped
     // ==========================================
 
+    @Transactional(transactionManager = "mongoTransactionManager")
     public Order shipOrder(
             String orderId,
             Long sellerId,
@@ -116,7 +128,9 @@ public class OrderStatusService {
             update.set("tracingNumber", tracking);
         }
 
-        return updateOrder(query, update);
+        Order updated = updateOrder(query, update);
+        if (updates != null) updates.changed(updated, sellerId, isMeetup ? "賣家已交付商品" : "賣家已出貨");
+        return updated;
     }
 
     // ==========================================
@@ -161,6 +175,8 @@ public class OrderStatusService {
                 org.slf4j.LoggerFactory.getLogger(OrderStatusService.class).warn("評價提醒發送失敗", ex);
             }
         }
+        // 完成交易沿用雙方既有的評價提醒。
+        if (updates != null) updates.refresh(completed);
         return completed;
     }
 

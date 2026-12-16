@@ -4,11 +4,14 @@ import {
 } from './notificationApi.js';
 
 import {
+    orderNoticeText,
     canOpenNotificationOrder,
     openNotificationOrder
 } from './notificationOrderLink.js';
 
 let currentMenu = null;
+
+export const ORDER_NOTIFICATIONS_CHANGED = 'ntou-order-notifications-changed';
 
 const STYLE_ID = 'ntou-notification-styles';
 
@@ -318,6 +321,7 @@ export function initNotificationMenu() {
             const notification of
             notifications.slice(0, 5)
         ) {
+            const display = orderNoticeText(notification, true);
 
             const item = element(
                 'li',
@@ -346,7 +350,7 @@ export function initNotificationMenu() {
                 element(
                     'span',
                     '',
-                    notification.title || '通知'
+                    display.title
                 )
             );
 
@@ -384,7 +388,7 @@ export function initNotificationMenu() {
                 element(
                     'p',
                     'ntou-notification-content',
-                    notification.content || ''
+                    display.content
                 ),
 
                 time
@@ -415,7 +419,7 @@ export function initNotificationMenu() {
                 openButton.setAttribute(
                     'aria-label',
                     `查看通知「${
-                        notification.title || '收到新訂單'
+                        display.title
                     }」對應的紀錄`
                 );
 
@@ -471,27 +475,48 @@ export function initNotificationMenu() {
     // 7. 向後端取得通知
     // ======================================
 
-    async function refresh() {
+    let orderStream = null;
+    let pageActive = true;
+    let liveRefreshQueued = false;
+
+    function connectOrderStream() {
+        if (orderStream || disposed || !pageActive || typeof EventSource !== 'function') {
+            return;
+        }
+
+        orderStream = new EventSource('/api/notifications/order-stream');
+        for (const eventName of ['ready', 'order-placed', 'order-changed']) {
+            orderStream.addEventListener(eventName, () => {
+                if (disposed) return;
+
+                window.dispatchEvent(new Event(ORDER_NOTIFICATIONS_CHANGED));
+                if (!document.getElementById('notification-page-list')) {
+                    refresh(true);
+                }
+            });
+        }
+    }
+
+    function closeOrderStream() {
+        orderStream?.close();
+        orderStream = null;
+    }
+
+    async function refresh(quiet = false) {
 
         // 前一次請求尚未完成時，
         // 不重複送出請求。
         if (pending) {
+            if (quiet) liveRefreshQueued = true;
             return pending;
         }
 
-        badge.hidden = true;
-
-        button.setAttribute(
-            'aria-label',
-            '通知'
-        );
-
-        showMessage('通知載入中…');
-
-        body.setAttribute(
-            'aria-busy',
-            'true'
-        );
+        if (!quiet) {
+            badge.hidden = true;
+            button.setAttribute('aria-label', '通知');
+            showMessage('通知載入中…');
+            body.setAttribute('aria-busy', 'true');
+        }
 
         const requestRevision = revision;
 
@@ -508,6 +533,7 @@ export function initNotificationMenu() {
                     requestRevision === revision
                 ) {
                     render(notifications);
+                    connectOrderStream();
                 }
 
             } catch (error) {
@@ -521,6 +547,9 @@ export function initNotificationMenu() {
                 }
 
                 if (error.status === 401) {
+                    closeOrderStream();
+                    badge.hidden = true;
+                    button.setAttribute('aria-label', '通知');
 
                     showMessage(
                         '請先登入以查看通知',
@@ -532,7 +561,7 @@ export function initNotificationMenu() {
                         }
                     );
 
-                } else {
+                } else if (!quiet) {
 
                     showMessage(
                         '通知載入失敗，請稍後再試',
@@ -548,6 +577,10 @@ export function initNotificationMenu() {
                 );
 
                 pending = null;
+                if (liveRefreshQueued && !disposed) {
+                    liveRefreshQueued = false;
+                    refresh(true);
+                }
             }
 
         })();
@@ -637,9 +670,15 @@ export function initNotificationMenu() {
         }
     );
 
+    window.addEventListener('pagehide', () => {
+        pageActive = false;
+        closeOrderStream();
+    }, options);
+
     window.addEventListener(
         'pageshow',
         event => {
+            pageActive = true;
 
             if (event.persisted) {
                 close();
@@ -672,6 +711,7 @@ export function initNotificationMenu() {
             ) {
 
                 render(notifications);
+                connectOrderStream();
 
             } else {
 
@@ -683,6 +723,7 @@ export function initNotificationMenu() {
                 );
 
                 if (notifications === null) {
+                    closeOrderStream();
 
                     showMessage(
                         '請先登入以查看通知',
@@ -711,6 +752,7 @@ export function initNotificationMenu() {
 
             // 清除所有已綁定的事件
             events.abort();
+            closeOrderStream();
 
             panel.remove();
             badge.remove();

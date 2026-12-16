@@ -32,6 +32,12 @@ public class OrderCancellationService {
     private static final Logger log = LoggerFactory.getLogger(OrderCancellationService.class);
 
     private final MongoTemplate mongoTemplate;
+    private OrderStatusNotifications updates;
+
+    @Autowired
+    void setUpdates(OrderStatusNotifications updates) {
+        this.updates = updates;
+    }
     private final DirectProductStreamService directProductStreamService;
 
     public OrderCancellationService(
@@ -168,6 +174,7 @@ public class OrderCancellationService {
         }
 
         // 此階段不恢復庫存，等待另一方同意
+        if (updates != null) updates.changed(updatedOrder, memberId, "對方申請取消訂單");
         return updatedOrder;
     }
 
@@ -394,6 +401,9 @@ public class OrderCancellationService {
         scheduleStockBroadcastAfterCommit(List.copyOf(restoredProductsById.values()));
 
         // Transaction 成功後才保留更新結果
+        if (updates != null) {
+            updates.changed(updatedOrder, memberId, approved ? "對方已同意取消訂單" : "對方已拒絕取消訂單");
+        }
         return updatedOrder;
     }
 

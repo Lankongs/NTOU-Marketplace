@@ -1408,10 +1408,21 @@ async function submitRealCheckout(drafts, confirmedRequest) {
 
 
     // 真正呼叫後端
-    const createdOrders = await createOrder(
-        requestBody,
-        requestKey
-    );
+    let createdOrders;
+    try {
+        createdOrders = await createOrder(requestBody, requestKey);
+    } catch (error) {
+        // 僅在伺服器確認已註銷這次提交時，才允許重新試算。
+        if (error.cancelledRequestKey === requestKey) {
+            const saved = JSON.parse(sessionStorage.getItem(CHECKOUT_ATTEMPT_KEY));
+            if (saved?.requestKey === requestKey) {
+                sessionStorage.removeItem(CHECKOUT_ATTEMPT_KEY);
+                invalidateOfficialPreview();
+                void refreshCheckoutEstimate();
+            }
+        }
+        throw error;
+    }
 
     // 後端回傳格式必須符合預期
     if (
@@ -2133,29 +2144,6 @@ confirmButton.addEventListener('click', async () => {
             officialPreview
         );
 
-        // 下單前重新試算：比對每件商品的單價、運費、數量與金額。
-        // 不使用整份 JSON 字串比較，以免無關欄位造成誤判。
-        const latest = await fetchCheckoutPreview(request);
-
-        if (
-            !Array.isArray(latest?.groups) ||
-            latest.groups.length !== sellers.length ||
-            latest.groups.some((group, index) =>
-                String(group.sellerId) !==
-                String(sellers[index].sellerId)
-            )
-        ) {
-            invalidateOfficialPreview();
-            throw new Error('後端預覽的賣家資料已變更，請重新確認結帳。');
-        }
-
-        try {
-            assertConfirmedPricesUnchanged(confirmedRequest, latest);
-        } catch (error) {
-            invalidateOfficialPreview();
-            throw error;
-        }
-        
         // 正式建立訂單只呼叫一次
         const result = await submitRealCheckout(
             drafts,

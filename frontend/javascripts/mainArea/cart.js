@@ -184,110 +184,6 @@ async function loadCartFromBackend() {
 }
 
 
-/**
- * 根據最新庫存，自動調整購物車數量。
- * 只處理仍在販售、庫存大於 0 的商品。
- */
-async function autoAdjustCartQuantities() {
-
-    if (DEMO) return;
-
-    const adjusted = [];
-    const failed = [];
-
-    for (const item of currentItems) {
-
-        const product = currentProducts.get(
-            String(item.productId)
-        );
-
-        const stock = Number(product?.quantity);
-
-        // 商品下架、售完或其他不可購買狀態，不自動修改
-        if (
-            product?.available !== true ||
-            !Number.isInteger(stock) ||
-            stock <= 0
-        ) {
-            continue;
-        }
-
-        // 數量正常，不需要調整
-        if (
-            !Number.isInteger(item.qty) ||
-            item.qty <= stock
-        ) {
-            continue;
-        }
-
-        const oldQuantity = item.qty;
-
-        try {
-
-            // 將購物車數量更新到 MongoDB
-            await updateCartItemQuantity(
-                item.productId,
-                stock
-            );
-
-            // 數量已改變，取消該商品的勾選
-            selected.delete(
-                itemKey(item.productId, item.variant)
-            );
-
-            adjusted.push(
-                `「${product.name}」已由 ${oldQuantity} 件調整為 ${stock} 件`
-            );
-
-        } catch (error) {
-
-            console.error(
-                "自動調整購物車數量失敗：",
-                error
-            );
-
-            failed.push(product.name || item.productId);
-        }
-    }
-
-    // 沒有異動就不顯示任何通知
-    if (adjusted.length === 0 && failed.length === 0) {
-        return;
-    }
-
-    // 重新取得後端最新購物車資料
-    await loadCartFromBackend();
-
-    // 顯示一次性的調整通知
-    if (adjusted.length > 0 && failed.length === 0) {
-
-        notice(
-            "購物車庫存已更新：" +
-            adjusted.join("；") +
-            "。請確認購買數量後再結帳。",
-            true
-        );
-
-    } else {
-
-        const messages = [];
-
-        if (adjusted.length > 0) {
-            messages.push(adjusted.join("；"));
-        }
-
-        if (failed.length > 0) {
-            messages.push(
-                "以下商品無法自動調整，請稍後重試：" +
-                failed.join("、")
-            );
-        }
-
-        notice(messages.join("。"), true);
-    }
-}
-
-
 // 示範模式使用本地測試商品
 function currentView() {
   if (DEMO) {
@@ -372,6 +268,7 @@ function details(item) {
     sellerName,
     sellerId,
     stock,
+    overStock: !DEMO && product?.available && stock > 0 && item.qty > stock,
     shippingMethods: checkoutMethods(product || snapshot),
     active,
     reason,
@@ -591,7 +488,19 @@ function itemNode(data) {
   );
 
   // 商品無法購買時顯示原因
-  if (!data.active) {
+  if (data.overStock) {
+    main.append(el('div', 'cart-item-status',
+      `想買 ${data.item.qty} 件，目前剩 ${data.stock} 件`));
+    const adjust = el('button', 'btn btn-sm btn-outline-primary mt-2',
+      `調整為 ${data.stock} 件`);
+    adjust.type = 'button';
+    adjust.disabled = cartBusy;
+    adjust.addEventListener('click', () => {
+      selected.delete(data.key);
+      editQty(data, data.stock);
+    });
+    main.append(adjust);
+  } else if (!data.active) {
     main.append(
       el('div', 'cart-item-status', data.reason)
     );
@@ -1361,8 +1270,7 @@ if (!DEMO) {
 
         notice("");
 
-        // 2. 檢查最新庫存，自動調整超量商品
-        await autoAdjustCartQuantities();
+
 
     } catch (error) {
 
