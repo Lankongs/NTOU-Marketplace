@@ -165,14 +165,31 @@ function renderProductDetails(product) {
     });
   }
 
-  document.getElementById("winner-checkout")?.remove();
+  document.getElementById("winner-checkout-row")?.remove();
   if (product.type === "auction" && product.status === "sold" && product.isHighestBidder && !product.auctionOrdered) {
     const btn = document.createElement("button");
     btn.id = "winner-checkout";
-    btn.className = "btn btn-primary my-2";
-    btn.textContent = "得標商品直接結帳";
+    btn.className = "btn btn-primary flex-shrink-0 text-nowrap";
+    btn.type = "button";
+    btn.textContent = "前往下單";
+    btn.setAttribute("aria-describedby", "winner-deadline");
     btn.onclick = () => window.location.assign("./checkout.html?auction=" + encodeURIComponent(product.id));
-    document.getElementById("review-summary")?.after(btn);
+    const row = document.createElement("div");
+    row.id = "winner-checkout-row";
+    row.className = "d-flex flex-wrap align-items-center gap-2 column-gap-3 my-2";
+    const reminder = document.createElement("div");
+    reminder.id = "winner-deadline";
+    reminder.className = "small lh-base";
+    reminder.style.flex = "1 1 16rem";
+    const deadline = document.createElement("strong");
+    deadline.style.color = "#003153";
+    deadline.textContent = "請於得標後 72 小時內下單";
+    const detail = document.createElement("div");
+    detail.className = "text-secondary";
+    detail.textContent = "逾時將送交管理員確認，仍可補下單。";
+    reminder.append(deadline, detail);
+    row.append(btn, reminder);
+    document.getElementById("review-summary")?.after(row);
   }
   void setupTrackButtons(product.id);
 }

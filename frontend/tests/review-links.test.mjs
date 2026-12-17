@@ -1,12 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canOpenNotificationOrder, getNotificationOrderUrl } from '../javascripts/notification/notificationOrderLink.js';
+import { orderNoticeText, canOpenNotificationOrder, getNotificationOrderUrl } from '../javascripts/notification/notificationOrderLink.js';
 
 test('得標通知直接結帳，不進購物車', () => {
     const won = { type: 'AUCTION_WON', targetType: 'PRODUCT', targetId: 'a&b' };
     assert.equal(canOpenNotificationOrder(won), true);
     assert.equal(getNotificationOrderUrl(won), './checkout.html?auction=a%26b');
-    assert.equal(getNotificationOrderUrl({...won, type:'AUCTION_ENDED'}), null);
+});
+
+test('已下單的得標通知開啟該筆購買訂單', () => {
+    globalThis.window = { location: { href: 'https://example.org/notifications.html' } };
+    const notice = { type: 'AUCTION_WON', targetType: 'ORDER', targetId: 'order&1', content: '訂單已成立。' };
+    assert.equal(canOpenNotificationOrder(notice), true);
+    assert.equal(getNotificationOrderUrl(notice), 'https://example.org/selfPage.html?view=purchase&orderId=order%261');
+    assert.equal(orderNoticeText(notice).content, '訂單已成立。');
+});
+
+test('競標通知開啟商品，舊版賣家通知移除結帳提示', () => {
+    for (const type of ['BID_PLACED','BID_UPDATED','AUCTION_LOST','AUCTION_ENDED']) {
+        const n = {type, targetType:'PRODUCT', targetId:'a&b'};
+        assert.ok(canOpenNotificationOrder(n));
+        assert.equal(getNotificationOrderUrl(n), './cardInfo.html?id=a%26b');
+        assert.equal(getNotificationOrderUrl({...n,targetId:' '}), null);
+    }
+    assert.equal(orderNoticeText({type:'BID_PLACED', content:'你的商品「書」有新的出價，請直接前往結帳填寫配送資料。'}).content, '「書」有新出價。');
 });
 
 test('評價通知開啟對應頁籤，檢舉通知保留原路徑', () => {

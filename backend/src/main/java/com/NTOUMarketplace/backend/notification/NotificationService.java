@@ -162,7 +162,7 @@ public class NotificationService {
                 sellerId,
                 NotificationType.BID_PLACED,
                 "商品有新出價",
-                "你的商品「%s」有新的出價，請直接前往結帳填寫配送資料。",
+                "「%s」有新出價。",
                 productId,
                 productName
         );
