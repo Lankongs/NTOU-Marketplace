@@ -1,0 +1,342 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import * as api from "../javascripts/message/messageApi.js";
+
+const json = (data, status = 200) => Response.json(data, { status });
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const csrf = { headerName: "X-Test", token: "mock" };
+const peer = id => ({ id, displayName: "會員" + id });
+const message = (id, senderId = 2, receiverId = 1) => ({
+  id, senderId, receiverId, content: "<b>文字</b>", readAt: null, sentAt: "2026-12-01T10:00:00Z"
+});
+
+test("清單、歷史與未讀查詢沿用後端游標", async t => {
+  const paths = [];
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    assert.equal(options.credentials, "same-origin");
+    paths.push(path);
+    return json({});
+  });
+  await api.conversations("aa-B");
+  await api.historyPage(2, { before: "before_" });
+  await api.historyPage(2, { after: "new" });
+  await api.unread(2);
+  assert.deepEqual(paths, ["/api/messages/conversations?cursor=aa-B",
+    "/api/messages/with/2?before=before_", "/api/messages/with/2?after=new",
+    "/api/messages/unread?peerId=2"]);
+});
+
+test("PATCH 遇 403 重新取 CSRF，204 不解析本文", async t => {
+  let tokens = 0;
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    if (path === "/api/auth/csrf") return json({ ...csrf, token: String(++tokens) });
+    assert.equal(path, "/api/messages/with/2/read");
+    assert.equal(options.method, "PATCH");
+    assert.equal(options.headers["X-Test"], String(tokens));
+    assert.deepEqual(JSON.parse(options.body), { messageIds: ["a"] });
+    return new Response(null, { status: tokens === 1 ? 403 : 204 });
+  });
+  assert.equal(await api.markRead(2, ["a"]), null);
+  assert.equal(tokens, 2);
+});
+
+test("持續 403 只重試一次，保留非 JSON 錯誤狀態", async t => {
+  const calls = t.mock.method(globalThis, "fetch", async path =>
+    path.endsWith("/csrf") ? json(csrf) : new Response("", { status: 403 }));
+  await assert.rejects(api.sendMessage(2, {}), { status: 403 });
+  assert.equal(calls.mock.callCount(), 4);
+});
+
+// 只模擬聊天室使用的 DOM 操作，不載入導覽列或連線實際後端。
+class NodeStub {
+  children = [];
+  dataset = {};
+  classList = { toggle() {} };
+  scrollHeight = 100;
+  addEventListener(name, fn) { this[name] = fn; }
+  getBoundingClientRect() { return this.rect || { top: 0, bottom: 100, height: 100 }; }
+  insertBefore(node, next) {
+    this.children = this.children.filter(n => n !== node);
+    this.children.splice(next ? this.children.indexOf(next) : this.children.length, 0, node);
+  }
+  setAttribute(name, value) { this[name] = value; }
+  append(...nodes) {
+    this.children.push(...nodes.flatMap(n => n.fragment ? n.children : [n]));
+  }
+  prepend(node) {
+    this.children = [...(node.fragment ? node.children : [node]), ...this.children.filter(n => n !== node)];
+  }
+  replaceChildren(...nodes) { this.children = nodes; }
+}
+
+async function page(t, handler, search = "?peerId=2") {
+  const html = readFileSync(new URL("../messages.html", import.meta.url), "utf8");
+  const nodes = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(m => [m[1], new NodeStub()]));
+  const observers = [];
+  const events = {};
+  const redirects = [];
+  globalThis.window = { innerHeight: 800, addEventListener() {} };
+  globalThis.document = {
+    getElementById: id => nodes[id],
+    createElement: () => new NodeStub(),
+    createDocumentFragment: () => Object.assign(new NodeStub(), { fragment: true }),
+    addEventListener: (name, fn) => { events[name] = fn; }
+  };
+  globalThis.location = { search, href: "http://localhost/messages.html" + search, replace: url => redirects.push(url) };
+  globalThis.history = { replaceState() {} };
+  globalThis.IntersectionObserver = class {
+    observed = new Set();
+    constructor(callback, options) { this.callback = callback; this.options = options; observers.push(this); }
+    observe(node) { this.observed.add(node); }
+    unobserve(node) { this.observed.delete(node); }
+    disconnect() { this.observed.clear(); }
+  };
+  t.after(() => {
+    for (const key of ["window", "document", "location", "history", "IntersectionObserver"]) delete globalThis[key];
+  });
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    const response = handler(path, options);
+    if (response) return response;
+    if (path === "/api/auth/me") return json({ user: { id: 1 } });
+    if (path === "/api/auth/csrf") return json(csrf);
+    if (path.endsWith("/conversations")) return json({ items: [] });
+    if (path.endsWith("/unread")) return json({ conversations: [] });
+    throw Error(path);
+  });
+  await import("../javascripts/message/messagePage.js?test=" + crypto.randomUUID());
+  await tick();
+  return { nodes, observers, events, redirects };
+}
+
+test("首則訊息驗證、防連點、失敗保留草稿及 UUID，下一筆使用新 UUID", async t => {
+  const requests = [];
+  const { nodes } = await page(t, (path, options) => {
+    if (path !== "/api/messages/with/2") return;
+    if (options.method !== "POST") return json({ peer: peer(2), items: [] });
+    requests.push(JSON.parse(options.body));
+    if (requests.length === 1) return json({ message: "暫時失敗" }, 503);
+    return json(message(String(requests.length), 1, 2), requests.length === 2 ? 200 : 201);
+  });
+  const type = text => { nodes.content.value = text; nodes.content.oninput(); };
+  const submit = () => nodes.composer.onsubmit({ preventDefault() {} });
+  for (const text of ["  \n", "a".repeat(2001)]) {
+    type(text);
+    assert.equal(nodes.send.disabled, true);
+  }
+  type("test");
+  await Promise.all([submit(), submit()]);
+  assert.equal(requests.length, 1);
+  assert.equal(nodes.content.value, "test");
+  await submit();
+  assert.equal(nodes.content.value, "");
+  assert.match(requests[0].clientMessageId, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(requests[0], requests[1]);
+  assert.equal(nodes.messages.children[0].children[0].textContent, "<b>文字</b>");
+  type("test");
+  await submit();
+  assert.notEqual(requests[2].clientMessageId, requests[0].clientMessageId);
+  assert.equal(nodes.peers.children.length, 1);
+});
+
+test("歷史前插去重，只有可見未讀收件才送 PATCH，成功後同步未讀數", async t => {
+  const reads = [];
+  const { nodes, observers, events } = await page(t, (path, options) => {
+    if (path.endsWith("/conversations")) return json({ items: [{ peer: peer(2), lastMessage: message("a"), unreadCount: 2 }] });
+    if (path.endsWith("/unread")) return json({ conversations: [{ peerId: 2, unreadCount: 2 - reads.length }] });
+    if (path.endsWith("/read")) {
+      reads.push(JSON.parse(options.body));
+      return new Response(null, { status: 204 });
+    }
+    if (path.endsWith("?before=old")) return json({ peer: peer(2), items: [
+      { ...message("old"), sentAt: "2026-11-30T00:00:00Z" }, message("a")] });
+    if (path.endsWith("/with/2")) return json({ peer: peer(2), nextCursor: "old", hasMore: true,
+      items: [message("a"), message("b", 1, 2), { ...message("c"), readAt: "2026-12-01" }] });
+  });
+  assert.equal(observers[0].observed.size, 1);
+  await nodes.older.onclick();
+  assert.equal(nodes.messages.children.length, 4);
+  const [old, current] = nodes.messages.children;
+  assert.equal(old.dataset.id, "old");
+  document.hidden = true;
+  observers[0].callback([{ target: old, isIntersecting: false }, { target: current, isIntersecting: true }]);
+  assert.equal(reads.length, 0);
+  document.hidden = false;
+  events.visibilitychange();
+  await tick();
+  assert.deepEqual(reads, [{ messageIds: ["a"] }]);
+  assert.equal(nodes.peers.children[0].children[4].textContent, 1);
+});
+
+test("切換對象後舊回應不能覆蓋新對話", async t => {
+  const slow = Promise.withResolvers();
+  const { nodes } = await page(t, path => {
+    if (path.endsWith("/conversations")) return json({ items: [{ peer: peer(3), lastMessage: message("x", 3), unreadCount: 0 }] });
+    if (path.endsWith("/with/2")) return slow.promise;
+    if (path.endsWith("/with/3")) return json({ peer: peer(3), items: [] });
+  });
+  nodes.peers.children[0].onclick();
+  await tick();
+  slow.resolve(json({ peer: peer(2), items: [message("a")] }));
+  await tick();
+  assert.equal(nodes["peer-name"].textContent, "會員3");
+  assert.equal(nodes.messages.children.length, 0);
+});
+
+test("未登入導向登入頁", async t => {
+  const { redirects } = await page(t, () => new Response(null, { status: 401 }));
+  assert.deepEqual(redirects, ["./login.html"]);
+});
+
+test("清單翻頁保留舊對話，歷史載入失敗可重試", async t => {
+  let attempts = 0;
+  const row = id => ({ peer: peer(id), lastMessage: message("m" + id, id), unreadCount: 0 });
+  const { nodes } = await page(t, path => {
+    if (path.endsWith("/conversations")) return json({ items: [row(2)], nextCursor: "next", hasMore: true });
+    if (path.endsWith("?cursor=next")) return json({ items: [{ ...row(3),
+      lastMessage: { ...message("m3", 3), sentAt: "2026-11-30T00:00:00Z" } }], hasMore: false });
+    if (path.endsWith("/with/3")) {
+      if (!attempts++) return json({ message: "暫時無法讀取" }, 503);
+      return json({ peer: peer(3), items: [message("m3", 3)] });
+    }
+  }, "");
+  await nodes.more.onclick();
+  assert.equal(nodes.peers.children.length, 2);
+  assert.equal(nodes.more.hidden, true);
+  nodes.peers.children[1].onclick();
+  await tick();
+  assert.equal(nodes.reason.textContent, "暫時無法讀取");
+  await nodes.retry.onclick();
+  assert.equal(nodes.issue.hidden, true);
+  assert.equal(nodes.messages.children.length, 1);
+});
+
+test("不向自己或無效對象發出歷史請求", async t => {
+  const paths = [];
+  const { nodes } = await page(t, path => { paths.push(path); }, "?peerId=1");
+  assert.equal(nodes.composer.hidden, true);
+  assert.equal(paths.some(path => path.includes("/with/")), false);
+});
+
+const submit = nodes => nodes.composer.onsubmit({ preventDefault() {} });
+function type(nodes, value) {
+  nodes.content.value = value;
+  nodes.content.oninput();
+}
+
+test("POST 逾時解除鎖定，重送仍沿用原 UUID", async t => {
+  const bodies = [];
+  const { nodes } = await page(t, (path, options) => {
+    if (options.method === "POST") {
+      bodies.push(options.body);
+      if (bodies.length > 1) return json(message("x", 1, 2));
+      return new Promise((resolve, reject) => {
+        options.signal.addEventListener("abort", () => reject(options.signal.reason));
+      });
+    }
+    if (path.endsWith("/with/2")) return json({ peer: peer(2), items: [] });
+  });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  type(nodes, "test");
+  const first = submit(nodes);
+  await tick();
+  t.mock.timers.tick(10000);
+  await first;
+  assert.match(nodes.reason.textContent, /結果尚未確認/);
+  assert.equal(nodes.send.disabled, false);
+  assert.equal(nodes.content.value, "test");
+  await submit(nodes);
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[0], bodies[1]);
+});
+
+test("超長訊息只露出邊緣時不已讀，進入半個捲動區才標記", async t => {
+  let reads = 0;
+  const { nodes, observers } = await page(t, path => {
+    if (path.endsWith("/with/2")) return json({ peer: peer(2), items: [message("long")] });
+    if (path.endsWith("/read")) {
+      reads++;
+      return new Response(null, { status: 204 });
+    }
+  });
+  const [line] = nodes.messages.children;
+  assert.equal(observers[0].options.root, nodes.history);
+  line.rect = { top: 98, bottom: 1098, height: 1000 };
+  observers[0].callback([{ target: line, isIntersecting: true }]);
+  await tick();
+  assert.equal(reads, 0);
+  line.rect = { top: 50, bottom: 1050, height: 1000 };
+  nodes.history.scroll();
+  await tick();
+  assert.equal(reads, 1);
+});
+
+test("重複取得同一 ID 原地更新已讀，舊資料不能恢復未讀", async t => {
+  const own = message("own", 1, 2);
+  const { nodes } = await page(t, path => {
+    if (path.endsWith("/with/2")) return json({ peer: peer(2), items: [own], nextCursor: "a", hasMore: true });
+    if (path.endsWith("?before=a")) return json({ peer: peer(2), items: [{ ...own, readAt: own.sentAt }],
+      nextCursor: "b", hasMore: true });
+    if (path.endsWith("?before=b")) return json({ peer: peer(2), items: [own] });
+  });
+  const [line] = nodes.messages.children;
+  assert.match(line.children[1].textContent, /^未讀/);
+  await nodes.older.onclick();
+  await nodes.older.onclick();
+  assert.equal(nodes.messages.children.length, 1);
+  assert.equal(nodes.messages.children[0], line);
+  assert.match(line.children[1].textContent, /^已讀/);
+});
+
+test("同毫秒的舊重送不覆蓋摘要或置頂，對話依 ID 排序", async t => {
+  const latest = { ...message("b"), content: "最新" };
+  const { nodes } = await page(t, (path, options) => {
+    if (path.endsWith("/conversations")) return json({ items: [
+      { peer: peer(3), lastMessage: message("c", 3), unreadCount: 0 },
+      { peer: peer(2), lastMessage: latest, unreadCount: 0 }
+    ] });
+    if (options.method === "POST") return json(message("a", 1, 2), 200);
+    if (path.endsWith("/with/2")) return json({ peer: peer(2), items: [latest] });
+  });
+  type(nodes, "重送");
+  await submit(nodes);
+  assert.equal(nodes.peers.children[1].children[3].textContent, "最新");
+  assert.deepEqual(nodes.messages.children.map(n => n.dataset.id), ["a", "b"]);
+});
+
+test("切換對象取消歷史 GET，保留 POST 和 PATCH，原對話完成後不干擾新草稿", async t => {
+  const pending = Promise.withResolvers();
+  const read = Promise.withResolvers();
+  const older = Promise.withResolvers();
+  const signals = {};
+  const { nodes, observers } = await page(t, (path, options) => {
+    if (path.endsWith("/conversations")) return json({ items: [
+      { peer: peer(3), lastMessage: message("c", 3), unreadCount: 0 }
+    ] });
+    if (path.endsWith("?before=a")) { signals.get = options.signal; return older.promise; }
+    if (options.method === "POST") { signals.post = options.signal; return pending.promise; }
+    if (options.method === "PATCH") { signals.patch = options.signal; return read.promise; }
+    if (path.endsWith("/with/2")) return json({ peer: peer(2), items: [message("x")], nextCursor: "a", hasMore: true });
+    if (path.endsWith("/with/3")) return json({ peer: peer(3), items: [] });
+  });
+  nodes.older.onclick();
+  observers[0].callback([{ target: nodes.messages.children[0], isIntersecting: true }]);
+  type(nodes, "給會員2");
+  const sending = submit(nodes);
+  await tick();
+  nodes.peers.children[0].onclick();
+  await tick();
+  assert.equal(signals.get.aborted, true);
+  assert.equal(signals.post.aborted, false);
+  assert.equal(signals.patch.aborted, false);
+  type(nodes, "給會員3");
+  pending.resolve(json(message("z", 1, 2), 201));
+  read.resolve(new Response(null, { status: 204 }));
+  older.resolve(json({ peer: peer(2), items: [message("old")] }));
+  await sending;
+  await tick();
+  assert.equal(nodes.content.value, "給會員3");
+  assert.equal(nodes.messages.children.length, 0);
+  assert.equal(nodes["peer-name"].textContent, "會員3");
+  assert.equal(nodes.peers.children.length, 2);
+});

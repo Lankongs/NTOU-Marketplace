@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>聊天室</title>
+    <link rel="stylesheet" href="style.css" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" />
+    <link rel="stylesheet" href="messages.css" />
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
+    <script type="module" src="./javascripts/topArea/initTop.js"></script>
+    <script type="module" src="./javascripts/auth/member.js"></script>
+    <script type="module" src="./javascripts/message/messagePage.js"></script>
+  </head>
+  <body class="bg-light">
+    <div id="top-navbar"></div>
+    <main id="chat" class="container shadow-sm">
+      <aside class="chat-sidebar">
+        <div class="chat-heading">
+          <h1 class="h5 fw-bold m-0"><i class="bi bi-chat-dots me-2 text-primary"></i>聊天室</h1>
+          <button id="refresh" class="btn btn-sm btn-light" aria-label="重新載入聊天清單" disabled>
+            <i class="bi bi-arrow-clockwise"></i>
+          </button>
+        </div>
+        <div class="chat-scroll">
+          <div id="peers"></div>
+          <div id="list-status" class="small text-secondary text-center p-3" role="status">載入中…</div>
+          <button id="more" class="btn btn-link w-100" hidden>更多對話</button>
+        </div>
+      </aside>
+      <section class="chat-thread" aria-labelledby="peer-name">
+        <div class="chat-heading">
+          <button id="back" class="btn btn-light d-md-none" aria-label="返回聊天清單"><i class="bi bi-chevron-left"></i></button>
+          <h2 id="peer-name" class="h5 fw-bold m-0 text-truncate">對話紀錄</h2>
+        </div>
+        <div id="history" class="chat-scroll">
+          <button id="older" class="btn btn-sm btn-outline-secondary rounded-pill mx-auto" hidden>載入較早訊息</button>
+          <div id="thread-status" role="status">請從左側選擇聊天對象</div>
+          <div id="messages" role="log" aria-label="對話紀錄"></div>
+        </div>
+        <div id="issue" class="bg-warning-subtle p-2 small text-center" role="alert" hidden>
+          <span id="reason"></span>
+          <button id="retry" class="btn btn-sm btn-link">重試</button>
+        </div>
+        <form id="composer" hidden>
+          <textarea id="content" class="form-control" rows="2" maxlength="2000" aria-label="訊息內容" placeholder="輸入訊息…" required></textarea>
+          <button id="send" class="btn btn-primary text-nowrap" disabled><i class="bi bi-send me-1"></i>傳送</button>
+        </form>
+      </section>
+    </main>
+  </body>
+</html>
