@@ -4,6 +4,7 @@ package com.NTOUMarketplace.backend.product;
 import java.time.Instant;
 import java.util.List;
 
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -29,6 +30,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 public class ProductController {
 
     private final ProductService productService;
+    private final ProductDeletionService productDeletionService;
     private final AuctionService auctionService;
     private final AuctionStreamService auctionStreamService;
     private final DirectProductStreamService directProductStreamService;
@@ -37,12 +39,14 @@ public class ProductController {
 
     public ProductController(
         ProductService productService,
+        ProductDeletionService productDeletionService,
         AuctionService auctionService,
         AuctionStreamService auctionStreamService,
         DirectProductStreamService directProductStreamService,
         ProductCatalogStreamService productCatalogStreamService,
         MemberRepository members) {
         this.productService = productService;
+        this.productDeletionService = productDeletionService;
         this.auctionService = auctionService;
         this.auctionStreamService = auctionStreamService;
         this.directProductStreamService = directProductStreamService;
@@ -238,6 +242,20 @@ public class ProductController {
         );
 
         return ResponseEntity.ok(product);
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> deleteProduct(
+            @PathVariable String id,
+            Authentication auth) {
+        if (auth == null || !auth.isAuthenticated() || auth instanceof AnonymousAuthenticationToken) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "請先登入。");
+        }
+        var member = members.find(auth.getName()).orElseThrow(() ->
+            new ResponseStatusException(HttpStatus.UNAUTHORIZED, "會員已不存在，請重新登入。"));
+
+        productDeletionService.deleteProduct(id, member.id());
+        return ResponseEntity.noContent().build();
     }
 
     private Long resolveOptionalMemberId(Authentication auth) {
