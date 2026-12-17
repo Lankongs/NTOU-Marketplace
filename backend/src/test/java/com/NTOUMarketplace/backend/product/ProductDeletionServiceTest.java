@@ -147,6 +147,22 @@ class ProductDeletionServiceTest {
     }
 
     @Test
+    void deleteSoldAuctionWhenAlreadyOrderedAndCompletedSucceeds() {
+        Product product = buildDirectProduct("p6b", 10L, "sold", 0);
+        ReflectionTestUtils.setField(product, "type", "auction");
+        ReflectionTestUtils.setField(product, "auctionOrdered", true);
+        when(mongoTemplate.findById("p6b", Product.class)).thenReturn(product);
+        when(mongoTemplate.exists(any(Query.class), eq(Order.class))).thenReturn(false);
+        when(mongoTemplate.findAndRemove(any(Query.class), eq(Product.class))).thenReturn(product);
+
+        deletionService.deleteProduct("p6b", 10L);
+
+        verify(mongoTemplate, never()).exists(any(Query.class), eq(AuctionAward.class));
+        verify(catalogStreamService).broadcastRemove(product);
+        verify(auctionStreamService).broadcastEnded(product);
+    }
+
+    @Test
     void deleteByNonOwnerThrowsForbidden() {
         Product product = buildDirectProduct("p7", 10L, "delisted", 1);
         when(mongoTemplate.findById("p7", Product.class)).thenReturn(product);

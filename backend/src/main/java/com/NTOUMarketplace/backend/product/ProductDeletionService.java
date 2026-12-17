@@ -65,10 +65,15 @@ public class ProductDeletionService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "此商品尚有未完成訂單，無法刪除。");
         }
 
-        boolean hasPendingAward = mongoTemplate.exists(
-            Query.query(Criteria.where("_id").is(product.getId()).and("orderId").is(null)),
-            AuctionAward.class
-        );
+        boolean hasPendingAward = !product.isAuctionOrdered()
+            && !mongoTemplate.exists(
+                Query.query(Criteria.where("items.productId").is(product.getId())),
+                Order.class
+            )
+            && mongoTemplate.exists(
+                Query.query(Criteria.where("_id").is(product.getId()).and("orderId").is(null)),
+                AuctionAward.class
+            );
         if (hasPendingAward) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "此競標商品尚有得標者未完成下單，無法刪除。");
         }
