@@ -270,6 +270,10 @@ public class OrderCreationService implements ApplicationEventPublisherAware {
                         "訂單儲存失敗，未取得訂單 ID");
             }
 
+            for (OrderItem oi : orderItems) {
+                if (oi.isAuction()) inventoryService.markAwardOrdered(oi.getProductId(), buyerId, savedOrder.getId());
+            }
+
             createdOrders.add(savedOrder);
             createdOrderIds.add(savedOrder.getId());
 
