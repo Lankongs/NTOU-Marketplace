@@ -113,6 +113,46 @@ async function page(t, handler, search = "?peerId=2") {
   return { nodes, observers, events, redirects };
 }
 
+test("商品與訂單入口使用後端確認的對象，首次及既有對話共用歷史路徑", async t => {
+  const paths = [];
+  const { nodes } = await page(t, path => {
+    paths.push(path);
+    if (path === "/api/messages/context/order/order%201") return json({ peerId: 2 });
+    if (path === "/api/messages/with/2") return json({ peer: peer(2), items: [] });
+    if (path.endsWith("/conversations")) return json({ items: [
+      { peer: peer(2), lastMessage: message("old"), unreadCount: 0 }
+    ] });
+  }, "?orderId=order%201&peerId=3");
+  assert.equal(nodes["peer-name"].textContent, "會員2");
+  assert.equal(nodes.composer.hidden, false);
+  assert.equal(paths.includes("/api/messages/with/3"), false);
+  nodes.peers.children[0].onclick();
+  await tick();
+  assert.equal(paths.filter(path => path === "/api/messages/with/2").length, 2);
+});
+
+test("商品入口可開啟既有紀錄，開啟時不自動傳送", async t => {
+  const paths = [];
+  const { nodes } = await page(t, (path, options) => {
+    paths.push(options.method);
+    if (path === "/api/messages/context/product/p") return json({ peerId: 2 });
+    if (path === "/api/messages/with/2") return json({ peer: peer(2), items: [message("old")] });
+  }, "?productId=p");
+  assert.equal(nodes.messages.children.length, 1);
+  assert.equal(paths.includes("POST"), false);
+});
+
+test("非法訂單入口顯示錯誤，不以指定的會員 ID 繞過驗證", async t => {
+  const paths = [];
+  const { nodes } = await page(t, path => {
+    paths.push(path);
+    if (path === "/api/messages/context/order/private") return json({ message: "找不到訂單。" }, 404);
+  }, "?orderId=private&peerId=2");
+  assert.equal(nodes["thread-status"].textContent, "找不到訂單。");
+  assert.equal(nodes.composer.hidden, true);
+  assert.equal(paths.some(path => path.includes("/with/")), false);
+});
+
 test("首則訊息驗證、防連點、失敗保留草稿及 UUID，下一筆使用新 UUID", async t => {
   const requests = [];
   const { nodes } = await page(t, (path, options) => {

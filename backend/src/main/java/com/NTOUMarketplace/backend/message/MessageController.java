@@ -2,6 +2,8 @@ package com.NTOUMarketplace.backend.message;
 
 import java.util.List;
 import com.NTOUMarketplace.backend.auth.MemberRepository;
+import com.NTOUMarketplace.backend.order.OrderRepository;
+import com.NTOUMarketplace.backend.product.ProductService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -15,14 +17,44 @@ import org.springframework.web.server.ResponseStatusException;
 public class MessageController {
     private final MessageService messages;
     private final MemberRepository members;
+    private final OrderRepository orders;
+    private final ProductService products;
 
-    public MessageController(MessageService messages, MemberRepository members) {
+    public MessageController(MessageService messages, MemberRepository members,
+            OrderRepository orders, ProductService products) {
         this.messages = messages;
         this.members = members;
+        this.orders = orders;
+        this.products = products;
     }
 
     public record SendRequest(String clientMessageId, String content, String productId) {}
     public record ReadRequest(List<String> messageIds) {}
+    public record ChatContext(long peerId) {}
+
+    // 沿用商品可見性規則，從實際商品取得賣家。
+    @GetMapping("/context/product/{productId}")
+    public ChatContext productContext(Authentication auth, @PathVariable String productId) {
+        long me = memberId(auth);
+        return chatContext(me, products.getProductById(productId, me).getSellerId());
+    }
+
+    // 只查登入會員參與的訂單，不向第三方揭露訂單或交易對象。
+    @GetMapping("/context/order/{orderId}")
+    public ChatContext orderContext(Authentication auth, @PathVariable String orderId) {
+        long me = memberId(auth);
+        var order = orders.findVisibleOrderById(orderId, me).orElseThrow(() ->
+            new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到訂單。"));
+        return chatContext(me, Long.valueOf(me).equals(order.getBuyerId())
+            ? order.getSellerId() : order.getBuyerId());
+    }
+
+    private ChatContext chatContext(long me, Long peerId) {
+        if (peerId == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到聊天對象。");
+        }
+        return new ChatContext(messages.resolvePeer(me, peerId).id());
+    }
 
     @GetMapping("/conversations")
     public MessageView.Conversations conversations(Authentication auth,

@@ -58,7 +58,7 @@ public class MessageService {
         if (existing.isPresent()) return replay(existing.get(), me, peerId, validContent, validProduct);
 
         // 既有傳送可確認重試結果，但不能再向已刪除會員新增訊息
-        peer(me, peerId);
+        resolvePeer(me, peerId);
 
         if (validProduct != null) {
             var product = products.getProductById(validProduct, me);
@@ -144,7 +144,8 @@ public class MessageService {
         return new SendResult(MessageView.from(saved), false);
     }
 
-    private MessageView.Peer peer(long me, long peerId) {
+    // 新入口與傳送共用對象驗證，既有歷史則允許查閱已刪除會員的對話。
+    MessageView.Peer resolvePeer(long me, long peerId) {
         validatePair(me, peerId);
         return members.find(peerId).orElseThrow(() ->
             new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到聊天對象。"));

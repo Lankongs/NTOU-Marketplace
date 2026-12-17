@@ -9,6 +9,9 @@ import java.util.Optional;
 import com.NTOUMarketplace.backend.auth.MemberRepository;
 import com.NTOUMarketplace.backend.auth.SecurityConfig;
 import com.NTOUMarketplace.backend.product.ProductService;
+import com.NTOUMarketplace.backend.product.Product;
+import com.NTOUMarketplace.backend.order.Order;
+import com.NTOUMarketplace.backend.order.OrderRepository;
 import jakarta.servlet.Filter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,6 +56,7 @@ class MessageHttpTests {
         @Bean MessageQueryRepository queries() { return mock(MessageQueryRepository.class); }
         @Bean MessageMemberQueryRepository peers() { return mock(MessageMemberQueryRepository.class); }
         @Bean ProductService products() { return mock(ProductService.class); }
+        @Bean OrderRepository orders() { return mock(OrderRepository.class); }
     }
 
     @RestController
@@ -108,7 +112,8 @@ class MessageHttpTests {
 
     @Test
     void allEndpointsRequireLoginAndWritesRequireCsrf() throws Exception {
-        for (String path : List.of("/api/messages/conversations", "/api/messages/unread", "/api/messages/with/2")) {
+        for (String path : List.of("/api/messages/conversations", "/api/messages/unread", "/api/messages/with/2",
+                "/api/messages/context/product/p", "/api/messages/context/order/o")) {
             assertEquals(401, mvc.perform(MockMvcRequestBuilders.get(path)).andReturn().getResponse().getStatus());
         }
         for (String method : List.of("POST", "PATCH")) {
@@ -119,6 +124,36 @@ class MessageHttpTests {
             assertEquals(403, mvc.perform(noCsrf.session(session("member-1"))
                 .contentType("application/json").content("{}")).andReturn().getResponse().getStatus());
         }
+        verifyNoInteractions(messages, queries);
+    }
+
+    @Test
+    void contextResolvesTheSamePeerAcrossOrdersAndProductsWithoutCreatingMessages() throws Exception {
+        var products = context.getBean(ProductService.class);
+        var orders = context.getBean(OrderRepository.class);
+        var product = mock(Product.class);
+        var order = mock(Order.class);
+        when(product.getSellerId()).thenReturn(2L);
+        when(products.getProductById("p", 1L)).thenReturn(product);
+        when(products.getProductById("p", 2L)).thenReturn(product);
+        when(order.getBuyerId()).thenReturn(1L);
+        when(order.getSellerId()).thenReturn(2L);
+        when(orders.findVisibleOrderById("o", 1L)).thenReturn(Optional.of(order));
+        when(orders.findVisibleOrderById("o", 2L)).thenReturn(Optional.of(order));
+
+        // 不同交易入口只回傳對象，首次與既有對話均沿用同一組會員。
+        for (String path : List.of("product/p", "order/o")) {
+            var response = mvc.perform(MockMvcRequestBuilders.get("/api/messages/context/" + path)
+                .session(session("member-1"))).andReturn().getResponse();
+            assertEquals(200, response.getStatus());
+            assertEquals("{\"peerId\":2}", response.getContentAsString());
+        }
+        assertEquals("{\"peerId\":1}", mvc.perform(MockMvcRequestBuilders.get("/api/messages/context/order/o")
+            .session(session("member-2"))).andReturn().getResponse().getContentAsString());
+        assertEquals(404, mvc.perform(MockMvcRequestBuilders.get("/api/messages/context/order/o")
+            .session(session("member-3"))).andReturn().getResponse().getStatus());
+        assertEquals(400, mvc.perform(MockMvcRequestBuilders.get("/api/messages/context/product/p")
+            .session(session("member-2"))).andReturn().getResponse().getStatus());
         verifyNoInteractions(messages, queries);
     }
 

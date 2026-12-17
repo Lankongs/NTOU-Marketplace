@@ -10,6 +10,7 @@ const drafts = new Map();
 let me, active, listCursor;
 let listBusy = false;
 let countVersion = 0;
+let contextRequest;
 let listChanged = false;
 let sessionExpired = false;
 let previousCounts = new Map();
@@ -354,6 +355,7 @@ async function loadHistory(chat, before) {
 }
 
 function openChat(id) {
+  contextRequest?.abort();
   // 只取消歷史查詢，已送出的 POST 和 PATCH 仍需等待後端結果。
   active?.controller.abort();
   polling.pause();
@@ -364,6 +366,8 @@ function openChat(id) {
   byId("older").hidden = byId("composer").hidden = byId("issue").hidden = true;
   byId("peer-name").textContent = "對話紀錄";
   const url = new URL(location.href);
+  url.searchParams.delete("productId");
+  url.searchParams.delete("orderId");
   if (id == null) url.searchParams.delete("peerId");
   else url.searchParams.set("peerId", id);
   history.replaceState(null, "", url);
@@ -484,8 +488,34 @@ async function init() {
   window.addEventListener("pageshow", event => {
     if (event.persisted && !document.hidden && !sessionExpired) polling.resume();
   });
+  const params = new URLSearchParams(location.search);
+  const productId = params.get("productId");
+  const orderId = params.get("orderId");
+  if (productId !== null || orderId !== null) {
+    // 驗證後回到既有會員對話，重新整理時也不依賴商品或訂單仍存在。
+    byId("chat").classList.toggle("open", true);
+    byId("composer").hidden = true;
+    status("thread-status", "正在確認聊天對象…");
+    try {
+      if (productId !== null && orderId !== null) {
+        status("thread-status", "請一次使用一個聊天入口。");
+      } else {
+        contextRequest = new AbortController();
+        const { signal } = contextRequest;
+        const { peerId } = await api.chatContext(productId !== null ? "product" : "order", productId ?? orderId, signal);
+        if (!signal.aborted) openChat(peerId);
+      }
+    } catch (error) {
+      if (!contextRequest?.signal.aborted) status("thread-status", failure(error));
+    } finally {
+      contextRequest = null;
+    }
+    if (!sessionExpired) loadList();
+    if (!active && !document.hidden && !sessionExpired) polling.resume(false);
+    return;
+  }
   loadList();
-  const peer = new URLSearchParams(location.search).get("peerId");
+  const peer = params.get("peerId");
   if (peer !== null) openChat(/^\d+$/.test(peer) ? Number(peer) : NaN);
   else if (!document.hidden && !sessionExpired) polling.resume(false);
 }

@@ -1,5 +1,10 @@
 const base = "/api/messages";
 
+// 入口只提供商品或訂單編號，由後端確認對話對象。
+export function chatContext(type, id, signal) {
+  return request(base + "/context/" + type + "/" + encodeURIComponent(id), { signal });
+}
+
 async function request(path, options = {}) {
   const controller = new AbortController();
   const cancel = () => controller.abort();
