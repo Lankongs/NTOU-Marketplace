@@ -1,5 +1,6 @@
 import * as api from "./messageApi.js";
 import { createPolling } from "./messagePolling.js";
+import { setMessageUnreadMember, updateMessageUnread } from "./messageUnread.js";
 
 const byId = id => document.getElementById(id);
 const input = byId("content");
@@ -38,6 +39,7 @@ function time(value) {
 function failure(error) {
   if (error.name === "TimeoutError") return "請求逾時，請稍後重試。";
   if (error.status === 401) {
+    setMessageUnreadMember(null);
     sessionExpired = true;
     polling.pause();
     location.replace("./login.html");
@@ -108,6 +110,7 @@ async function updateCounts() {
   try {
     const result = await api.unread();
     if (version !== countVersion) return;
+    if (!sessionExpired) updateMessageUnread(result.totalUnread);
     const counts = new Map(result.conversations.map(item => [item.peerId, item.unreadCount]));
     applyCounts(counts);
   } catch (error) {
@@ -168,6 +171,8 @@ async function sync(signal) {
   signal.throwIfAborted();
   // 已讀操作可能已發出更新的統計查詢，避免沿用較早的結果。
   if (version !== countVersion) return;
+  // 將聊天室既有統計同步給導覽列，避免同頁再查一次 API。
+  if (!sessionExpired) updateMessageUnread(result.totalUnread);
   const counts = new Map(result.conversations.map(item => [item.peerId, item.unreadCount]));
   const increased = [...counts].some(([id, count]) => count > (previousCounts.get(id) || 0));
   if (++listTicks >= 15 || increased) {
@@ -435,6 +440,7 @@ async function init() {
   byId("refresh").disabled = true;
   try {
     me = (await api.currentMember()).id;
+    setMessageUnreadMember(me);
   } catch (error) {
     status("list-status", failure(error));
     byId("refresh").disabled = false;

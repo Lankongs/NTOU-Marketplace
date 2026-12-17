@@ -1,4 +1,4 @@
-export function createPolling(sync, onError) {
+export function createPolling(sync, onError, interval = 1000) {
   const backoff = [5000, 10000, 30000];
   let timer, running;
   let enabled = false;
@@ -15,14 +15,14 @@ export function createPolling(sync, onError) {
     const controller = new AbortController();
     running = controller;
     immediate = false;
-    let delay = 1000;
+    let delay = interval;
     try {
       await sync(controller.signal);
       if (!controller.signal.aborted) failures = 0;
     } catch (error) {
       if (!controller.signal.aborted) {
         if (error.status === 401) enabled = false;
-        // 連續失敗逐步延長間隔，任一輪成功後回到一秒。
+        // 連續失敗逐步延長間隔，成功後恢復平時間隔。
         else delay = backoff[Math.min(failures++, backoff.length - 1)];
         onError(error);
       }
@@ -36,7 +36,7 @@ export function createPolling(sync, onError) {
     resume(now = true) {
       enabled = true;
       immediate = now;
-      schedule(now ? 0 : 1000);
+      schedule(now ? 0 : interval);
     },
     pause() {
       enabled = false;

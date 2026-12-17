@@ -1,4 +1,5 @@
 import { api, post } from './api.js';
+import { setMessageUnreadMember } from '../message/messageUnread.js';
 
 function setupMember() {
   const button = document.querySelector('#user-button');
@@ -23,6 +24,7 @@ function setupMember() {
       logout.hidden = false;
       message.hidden = true;
       loggedIn = true;
+      setMessageUnreadMember(user.id);
       if (user.role === 'ADMIN') {
         const li = document.createElement('div');
         li.id = 'admin-entry';
@@ -34,6 +36,7 @@ function setupMember() {
         document.querySelector('.market-actions').append(li);
       }
     } catch (error) {
+      if (error.status === 401) setMessageUnreadMember(null);
       loggedIn = false;
       window.bootstrap?.Dropdown.getInstance(button)?.hide();
       delete button.dataset.bsToggle;
@@ -48,7 +51,11 @@ function setupMember() {
   button.addEventListener('click', () => { if (!loggedIn) location.assign('./login.html'); });
   logout.addEventListener('click', async () => {
     logout.disabled = true;
-    try { await post('/api/auth/logout'); location.replace('./login.html'); }
+    try {
+      await post('/api/auth/logout');
+      setMessageUnreadMember(null);
+      location.replace('./login.html');
+    }
     catch (error) { message.textContent = error.message; message.hidden = false; logout.disabled = false; }
   });
   refreshMember();
