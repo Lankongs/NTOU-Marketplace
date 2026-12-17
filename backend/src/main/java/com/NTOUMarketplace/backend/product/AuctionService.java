@@ -2,6 +2,17 @@ package com.NTOUMarketplace.backend.product;
 
 import jakarta.annotation.PostConstruct;
 import java.time.Duration;
+import com.mongodb.MongoException;
+import java.util.concurrent.ThreadLocalRandom;
+import org.springframework.data.mongodb.MongoTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import com.NTOUMarketplace.backend.notification.Notification;
+import com.NTOUMarketplace.backend.notification.NotificationType;
+import com.NTOUMarketplace.backend.notification.OrderNotificationStream;
+import org.springframework.data.mongodb.core.BulkOperations;
 import com.NTOUMarketplace.backend.moderation.TradingGuard;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -65,8 +76,22 @@ public class AuctionService {
         this.productCatalogStreamService = productCatalogStreamService;
     }
 
+    @Autowired
+    private OrderNotificationStream noticeStream;
+
+    private TransactionTemplate settlementTx;
+
+    @Autowired
+    void configureSettlementTransactions(MongoTransactionManager manager) {
+        settlementTx = new TransactionTemplate(manager);
+    }
+
     @PostConstruct
     void ensureIndexes() {
+        mongoTemplate.indexOps(Notification.class).createIndex(new Index()
+            .on("recipientId", Sort.Direction.ASC).on("targetId", Sort.Direction.ASC)
+            .on("type", Sort.Direction.ASC).on("readAt", Sort.Direction.ASC)
+            .named("auction_notice_unread_idx"));
         mongoTemplate.indexOps(Product.class).createIndex(
             new Index()
                 .on("type", Sort.Direction.ASC)
@@ -78,7 +103,7 @@ public class AuctionService {
 
     /**
      * 競標商品出價（每次出價皆須 >= 目前價格 + 每標最低增額）。
-     * 使用 MongoDB 原子條件更新防範多人同毫秒搶價覆蓋，成功後通知賣家。
+     * 使用 MongoDB 原子條件更新防範多人同毫秒搶價覆蓋，成功後通知賣家與其他出價者。
      */
     // 截止後出價須回覆 409，但已完成的結標仍應提交。
     @org.springframework.transaction.annotation.Transactional(transactionManager = "mongoTransactionManager",
@@ -155,7 +180,7 @@ public class AuctionService {
             throwConflictWithLatestState(normalizedId, bidderId);
         }
 
-        notifySellerBidPlaced(updated);
+        notifyNewBid(updated, existing.getHighestBidderId());
         TradingGuard.afterCommit(() -> broadcastBidSafely(updated));
         return updated;
     }
@@ -164,20 +189,17 @@ public class AuctionService {
      * 若競標商品已超過結標時間且尚未結算，以原子更新轉為 sold（有得標者）或 delisted（流標）。
      * 僅搶贏原子更新的第一個執行緒會發送得標與結標通知，其餘併發請求只取得最新狀態。
      */
-    @org.springframework.transaction.annotation.Transactional(transactionManager = "mongoTransactionManager")
     public Product settleIfExpired(Product product) {
-        return settleIfExpiredInternal(product).product();
+        return settleWithRetry(product).product();
     }
 
     /**
      * 供排程定期呼叫：批次掃描已到期但尚未結算的競標商品（預設單批最多 100 筆）。
      */
-    @org.springframework.transaction.annotation.Transactional(transactionManager = "mongoTransactionManager")
     public int settleExpiredAuctions() {
         return settleExpiredAuctions(DEFAULT_SETTLEMENT_BATCH_SIZE);
     }
 
-    @org.springframework.transaction.annotation.Transactional(transactionManager = "mongoTransactionManager")
     public int settleExpiredAuctions(int batchSize) {
         int limit = Math.max(1, batchSize);
         Instant now = Instant.now();
@@ -197,11 +219,53 @@ public class AuctionService {
         List<Product> expired = mongoTemplate.find(expiredQuery, Product.class);
         int settledCount = 0;
         for (Product product : expired) {
-            if (settleIfExpiredInternal(product).settledNow()) {
+            if (settleWithRetry(product).settledNow()) {
                 settledCount++;
             }
         }
         return settledCount;
+    }
+
+    // 每件商品獨立提交。若由出價交易呼叫，沿用外層交易，不能在已失敗的交易內重試。
+    private SettlementResult settleWithRetry(Product snapshot) {
+        if (snapshot == null || snapshot.getId() == null || !"auction".equals(snapshot.getType())
+                || "sold".equals(snapshot.getStatus()) || "delisted".equals(snapshot.getStatus())
+                || snapshot.getEndTime() == null || snapshot.getEndTime().isAfter(Instant.now())) {
+            return new SettlementResult(snapshot, false);
+        }
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            return settleIfExpiredInternal(snapshot);
+        }
+
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return settlementTx.execute(status -> {
+                    // 其他請求可能已完成結標，先讀取新狀態，再決定是否寫入會員鎖與通知。
+                    Product current = productRepository.findById(snapshot.getId()).orElse(null);
+                    return current == null ? new SettlementResult(snapshot, false)
+                            : settleIfExpiredInternal(current);
+                });
+            } catch (RuntimeException failure) {
+                if (attempt >= 5 || !retryableSettlement(failure)) throw failure;
+                long delay = 10L << attempt;
+                try {
+                    Thread.sleep(ThreadLocalRandom.current().nextLong(delay, delay * 2));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw failure;
+                }
+            }
+        }
+    }
+
+    private static boolean retryableSettlement(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof MongoException mongo) {
+                if (mongo.hasErrorLabel("UnknownTransactionCommitResult")) return false;
+                if (mongo.getCode() == 112 || mongo.hasErrorLabel("TransientTransactionError")) return true;
+            }
+        }
+        return false;
     }
 
     private SettlementResult settleIfExpiredInternal(Product product) {
@@ -333,47 +397,57 @@ public class AuctionService {
         );
     }
 
-    private void notifySellerBidPlaced(Product product) {
-        if (product.getSellerId() == null || product.getSellerId() <= 0) {
-            return;
-        }
-        try {
-            notificationService.notifyBidPlaced(
-                product.getSellerId(),
-                product.getId(),
-                product.getName()
-            );
-        } catch (RuntimeException ex) {
-            log.warn("出價成功但建立賣家通知失敗: productId={}", product.getId(), ex);
-        }
+    private Set<Long> otherBidders(Product product) {
+        Set<Long> ids = new LinkedHashSet<>();
+        if (product.getParticipantIds() != null) ids.addAll(product.getParticipantIds());
+        ids.removeIf(id -> id == null || id <= 0 || id.equals(product.getSellerId())
+                || id.equals(product.getHighestBidderId()));
+        return ids;
     }
 
-    private void notifyAuctionSettled(Product settled) {
-        if ("sold".equals(settled.getStatus())
-                && settled.getHighestBidderId() != null
-                && settled.getHighestBidderId() > 0) {
-            try {
-                notificationService.notifyAuctionWon(
-                    settled.getHighestBidderId(),
-                    settled.getId(),
-                    settled.getName()
-                );
-            } catch (RuntimeException ex) {
-                log.warn("結標成功但建立得標買家通知失敗: productId={}", settled.getId(), ex);
-            }
-        }
+    private void refreshAfterCommit(Set<Long> ids) {
+        if (noticeStream != null) TradingGuard.afterCommit(() -> ids.forEach(noticeStream::auctionChanged));
+    }
 
-        if (settled.getSellerId() != null && settled.getSellerId() > 0) {
-            try {
-                notificationService.notifyAuctionEnded(
-                    settled.getSellerId(),
-                    settled.getId(),
-                    settled.getName()
-                );
-            } catch (RuntimeException ex) {
-                log.warn("結標成功但建立賣家結標通知失敗: productId={}", settled.getId(), ex);
-            }
+    // 同一商品的出價由商品文件的交易寫入序列化。只更新未讀通知，保留已讀歷史。
+    private void notifyNewBid(Product product, Long previousLeader) {
+        Set<Long> recipients = otherBidders(product);
+        recipients.add(product.getSellerId());
+        var batch = mongoTemplate.bulkOps(BulkOperations.BulkMode.ORDERED, Notification.class);
+        Instant now = Instant.now();
+        String text = "「" + product.getName() + "」有新出價";
+        String price = String.format(java.util.Locale.US, "，目前最高價 NT$ %,d。", product.getCurrentPrice());
+        for (Long id : recipients) {
+            boolean seller = id.equals(product.getSellerId());
+            String type = (seller ? NotificationType.BID_PLACED : NotificationType.BID_UPDATED).name();
+            String title = !seller && id.equals(previousLeader) ? "你的出價已被超越" : "商品有新出價";
+            Query unread = Query.query(Criteria.where("recipientId").is(id).and("type").is(type)
+                .and("targetType").is("PRODUCT").and("targetId").is(product.getId()).and("readAt").is(null));
+            batch.upsert(unread, new Update().set("title", title)
+                .set("content", text + (seller ? "。" : price)).set("createdAt", now));
         }
+        batch.execute();
+        refreshAfterCommit(recipients);
+    }
+
+    private void notifyAuctionSettled(Product product) {
+        Set<Long> recipients = otherBidders(product);
+        String name = "「" + product.getName() + "」";
+        boolean sold = "sold".equals(product.getStatus()) && product.getHighestBidderId() != null;
+        if (sold) {
+            if (!recipients.isEmpty()) {
+                Instant now = Instant.now();
+                mongoTemplate.insert(recipients.stream().map(id -> new Notification(id,
+                    NotificationType.AUCTION_LOST.name(), "競標已結束",
+                    name + "競標已結束，你未得標。", now, "PRODUCT", product.getId())).toList(), Notification.class);
+            }
+            notificationService.notifyAuctionWon(product.getHighestBidderId(), product.getId(), product.getName());
+            recipients.add(product.getHighestBidderId());
+        }
+        notificationService.createNotification(product.getSellerId(), NotificationType.AUCTION_ENDED.name(),
+            "商品競標已結束", name + (sold ? "已售出。" : "無人出價，已流標。"), "PRODUCT", product.getId());
+        recipients.add(product.getSellerId());
+        refreshAfterCommit(recipients);
     }
 
     private void broadcastBidSafely(Product updated) {

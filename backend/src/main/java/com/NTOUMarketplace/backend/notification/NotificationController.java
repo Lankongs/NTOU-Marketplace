@@ -2,6 +2,11 @@ package com.NTOUMarketplace.backend.notification;
 
 import java.util.List;
 import java.util.HashMap;
+import com.NTOUMarketplace.backend.product.AuctionAward;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import com.NTOUMarketplace.backend.order.Order;
 import com.NTOUMarketplace.backend.order.OrderRepository;
 import com.NTOUMarketplace.backend.order.OrderNotificationOutbox;
 import com.NTOUMarketplace.backend.auth.MemberRepository;
@@ -28,9 +33,11 @@ public class NotificationController {
 
     private final OrderNotificationStream orderStream;
     private final OrderRepository orders;
+    private final MongoTemplate mongo;
 
     public NotificationController(NotificationService notifications, MemberRepository members,
-            OrderNotificationStream orderStream, OrderRepository orders) {
+            OrderNotificationStream orderStream, OrderRepository orders, MongoTemplate mongo) {
+        this.mongo = mongo;
         this.orders = orders;
         this.notifications = notifications;
         this.members = members;
@@ -45,17 +52,30 @@ public class NotificationController {
                 .map(NotificationView::from).toList();
         var ids = views.stream().filter(NotificationView::needsSummary)
                 .map(NotificationView::targetId).distinct().toList();
-        if (ids.isEmpty()) return views;
+
 
         var summaries = new HashMap<String, String>();
-        for (var order : orders.findVisibleSummaries(ids, memberId)) {
+        for (var order : ids.isEmpty() ? List.<Order>of() : orders.findVisibleSummaries(ids, memberId)) {
             var items = order.getItems();
             if (items == null || items.isEmpty()) continue;
             var first = items.get(0);
             if (first == null || first.getName() == null || first.getQuantity() == null) continue;
             summaries.put(order.getId(), OrderNotificationOutbox.summarize(items));
         }
-        return views.stream().map(view -> view.withSummary(summaries.get(view.targetId()))).toList();
+        var awardedProducts = views.stream().filter(NotificationView::isAwardCheckout)
+                .map(NotificationView::targetId).distinct().toList();
+        var awardOrders = new HashMap<String, String>();
+        if (!awardedProducts.isEmpty()) {
+            var query = Query.query(Criteria.where("_id").in(awardedProducts).and("buyerId").is(memberId)
+                    .and("orderId").ne(null));
+            for (var award : mongo.find(query, AuctionAward.class)) {
+                awardOrders.put(award.id(), award.orderId());
+            }
+        }
+        return views.stream()
+                .map(view -> view.withSummary(summaries.get(view.targetId())))
+                .map(view -> view.withAwardOrder(awardOrders.get(view.targetId())))
+                .toList();
     }
 
     @GetMapping(path = "/order-stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)

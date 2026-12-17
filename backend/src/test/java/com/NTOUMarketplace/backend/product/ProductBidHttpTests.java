@@ -218,9 +218,29 @@ class ProductBidHttpTests extends MongoIntegrationTest {
         assertEquals(200, bidBResp.statusCode(), bidBResp.body());
         assertEquals(1150, json.readTree(bidBResp.body()).get("currentPrice").asInt());
         assertEquals(2, json.readTree(bidBResp.body()).get("bidCount").asInt());
+        var sellerAfter = notifications.getNotifications(sellerId);
+        assertEquals(1, sellerAfter.size());
+        assertEquals(sellerNotifs.get(0).getId(), sellerAfter.get(0).getId());
+        assertEquals("「競標螢幕」有新出價。", sellerAfter.get(0).getContent());
+        var overtaken = notifications.getNotifications(bidderAId);
+        assertEquals(1, overtaken.size());
+        assertEquals("你的出價已被超越", overtaken.get(0).getTitle());
+        assertTrue(overtaken.get(0).getContent().contains("NT$ 1,150"));
+        assertTrue(notifications.getNotifications(bidderBId).isEmpty());
+        notifications.markRead(sellerId, sellerAfter.get(0).getId());
+        assertEquals(200, postBid(clientA, "bid-auction-open", 1200, csrfA).statusCode());
+        assertEquals(2, notifications.getNotifications(sellerId).size());
 
         // 8. 壓哨階段：從未出過價的買家丙被拒（409），先前曾出過價的買家甲可反超成功（200）
         HttpClient clientC = loggedInClient("bidder-c", "BuyerC123!");
+        assertEquals(200, postBid(clientC, "bid-auction-open", 1250, csrf(clientC)).statusCode());
+        for (long id : List.of(bidderAId, bidderBId)) {
+            var updates = notifications.getNotifications(id);
+            assertEquals(1, updates.size());
+            assertTrue(updates.get(0).getContent().contains("NT$ 1,250"));
+        }
+        assertEquals(overtaken.get(0).getId(), notifications.getNotifications(bidderAId).get(0).getId());
+        assertTrue(notifications.getNotifications(members.find("bidder-c").orElseThrow().id()).isEmpty());
         assertEquals(409, postBid(clientC, "bid-auction-restricted", 650, csrf(clientC)).statusCode());
         var restrictedOk = postBid(clientA, "bid-auction-restricted", 650, csrfA);
         assertEquals(200, restrictedOk.statusCode(), restrictedOk.body());

@@ -747,6 +747,13 @@ function renderSellers() {
             </div>
         `;
 
+    if (auctionId && sellers.length) {
+        const reminder = document.createElement('p');
+        reminder.className = 'alert alert-info';
+        reminder.textContent = '請於得標後 72 小時內下單。逾時將送交管理員確認，仍可補下單。';
+        sellerContainer.prepend(reminder);
+    }
+
     // 設定所有面交時間的最小值
     updateMeetingTimeMin();
     // 使用事件委派，不影響其他賣家的表單
