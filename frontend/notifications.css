@@ -164,13 +164,15 @@
 }
 
 .ntou-notifications-main {
-  max-width: 1000px;
+  max-width: 1650px;
+}
+
+@media (max-width: 900px) {
+  .ntou-notifications-page .ocean-bar :is(.market-search, .market-filter) { display: none; }
 }
 
 .ntou-notifications-card {
-  background: #fff;
-  border: 1px solid #dee2e6;
-  border-radius: 10px;
+  min-height: 500px;
   overflow: hidden;
 }
 
@@ -180,7 +182,7 @@
   justify-content: space-between;
   align-items: center;
   gap: 16px;
-  padding: 24px;
+  padding-bottom: 16px;
   border-bottom: 1px solid #dee2e6;
 }
 
@@ -188,8 +190,13 @@
   flex-shrink: 0;
 }
 
-.ntou-notifications-toolbar h1 {
+.ntou-notifications-heading h1 {
+  font-size: 1.8rem;
   color: rgb(var(--bs-primary-rgb));
+}
+
+@media (max-width: 600px) {
+  .ntou-notifications-heading h1 { font-size: 1.5rem; }
 }
 
 .ntou-notifications-page #notification-read-all:disabled {
@@ -272,10 +279,6 @@
 }
 
 @media (max-width: 575.98px) {
-  .ntou-notifications-toolbar {
-    padding: 20px 16px;
-  }
-
   .ntou-notifications-toolbar > button {
     width: 100%;
   }

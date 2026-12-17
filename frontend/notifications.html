@@ -17,14 +17,14 @@
   <body class="ntou-notifications-page bg-light">
     <!-- 共用導覽列由 initTop.js 建立 -->
     <div id="top-navbar"></div>
-    <main class="ntou-notifications-main container py-4 py-md-5">
-      <a class="d-inline-block mb-3 text-decoration-none" href="./index.html">← 返回首頁</a>
-      <section class="ntou-notifications-card shadow-sm" aria-labelledby="notification-page-title">
+    <main class="ntou-notifications-main container-fluid py-4 px-md-5">
+      <section class="ntou-notifications-card bg-white border rounded-3 p-3 p-md-4" aria-labelledby="notification-page-title">
+        <div class="ntou-notifications-heading d-flex justify-content-between align-items-center gap-3 flex-wrap border-bottom pb-3 mb-4">
+          <h1 id="notification-page-title" class="fw-bold mb-0">通知中心</h1>
+          <a href="./index.html" class="btn btn-outline-secondary btn-sm">← 返回主頁</a>
+        </div>
         <div class="ntou-notifications-toolbar">
-          <div>
-            <h1 id="notification-page-title" class="h3 fw-bold mb-2">通知中心</h1>
-            <p id="notification-summary" class="text-secondary small mb-0">查看你的最新通知與已讀狀態</p>
-          </div>
+          <p id="notification-summary" class="text-secondary small mb-0">查看你的最新通知與已讀狀態</p>
           <button id="notification-read-all" type="button" class="btn btn-outline-primary" disabled>
             全部標記已讀
           </button>
