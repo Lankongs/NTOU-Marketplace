@@ -1,9 +1,16 @@
+/* 導覽列換行時使用實際高度，讓訊息區在剩餘空間內捲動。 */
+.ntou-chat-page {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
+}
+
 #chat {
   display: grid;
   grid-template-columns: 32% minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  height: calc(100dvh - 8rem);
-  min-height: min(22rem, 75dvh);
+  min-height: 0;
   margin-block: 1.5rem;
   padding: 0;
   background: white;
@@ -28,7 +35,8 @@
   align-items: center;
   padding: 0 1rem;
   flex: 0 0 4rem;
-  background: #eff8ff;
+  color: rgb(var(--bs-primary-rgb));
+  background: rgba(var(--bs-primary-rgb), .05);
   border-bottom: 1px solid #dee2e6;
 }
 
@@ -47,8 +55,11 @@
   text-align: left;
 }
 
-.chat-peer:hover { background: #f5faff; }
-.chat-peer[aria-current="true"] { background: #e1f2ff; box-shadow: inset 3px 0 #0d6efd; }
+.chat-peer:hover { background: rgba(var(--bs-primary-rgb), .04); }
+.chat-peer[aria-current="true"] {
+  background: rgba(var(--bs-primary-rgb), .09);
+  box-shadow: inset 3px 0 rgb(var(--bs-primary-rgb));
+}
 .chat-avatar {
   grid-row: span 2;
   display: grid;
@@ -56,8 +67,8 @@
   width: 2.6rem;
   height: 2.6rem;
   border-radius: 50%;
-  background: #d5eeff;
-  color: #105799;
+  background: rgba(var(--bs-primary-rgb), .1);
+  color: rgb(var(--bs-primary-rgb));
   font-weight: bold;
 }
 
@@ -79,8 +90,8 @@
 }
 
 .mine .chat-bubble {
-  background: #d5eeff;
-  border-color: #c5e6fd;
+  background: rgba(var(--bs-primary-rgb), .09);
+  border-color: rgba(var(--bs-primary-rgb), .18);
   border-radius: 1rem 1rem .2rem 1rem;
 }
 
@@ -88,6 +99,7 @@
 #composer {
   --chat-control-size: calc(2.25rem + 2px);
   display: flex;
+  flex-shrink: 0;
   align-items: flex-end;
   gap: .75rem;
   padding: 1rem;
@@ -112,7 +124,7 @@
 .chat-input { flex: 1; min-width: 0; }
 
 @media (max-width: 767.98px) {
-  #chat { grid-template-columns: 100%; margin-block: .5rem; height: calc(100dvh - 6rem); }
+  #chat { grid-template-columns: 100%; margin-block: .5rem; }
   #chat:not(.open) .chat-thread, #chat.open .chat-sidebar { display: none; }
   .chat-sidebar { border: 0; }
   #history, #composer { padding: .75rem; }
