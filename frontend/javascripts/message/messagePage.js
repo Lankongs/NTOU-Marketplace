@@ -1,4 +1,5 @@
 import * as api from "./messageApi.js";
+import { createPolling } from "./messagePolling.js";
 
 const byId = id => document.getElementById(id);
 const input = byId("content");
@@ -9,6 +10,12 @@ let me, active, listCursor;
 let listBusy = false;
 let countVersion = 0;
 let listChanged = false;
+let sessionExpired = false;
+let previousCounts = new Map();
+let listTicks = 0;
+const polling = createPolling(sync, error => {
+  status("list-status", failure(error) + (error.status === 401 ? "" : " 將自動重試。"));
+});
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -31,6 +38,8 @@ function time(value) {
 function failure(error) {
   if (error.name === "TimeoutError") return "請求逾時，請稍後重試。";
   if (error.status === 401) {
+    sessionExpired = true;
+    polling.pause();
     location.replace("./login.html");
     return "請重新登入。";
   }
@@ -60,6 +69,7 @@ function compare(a, b) {
 function showPeer({ peer, lastMessage, unreadCount }) {
   let row = peers.get(peer.id);
   if (row && compare(lastMessage, row.lastMessage) < 0) return;
+  if (row && compare(lastMessage, row.lastMessage) === 0 && row.name === peer.displayName) return;
   if (!row) {
     const button = element("button", "chat-peer", "");
     button.onclick = () => openChat(peer.id);
@@ -68,6 +78,7 @@ function showPeer({ peer, lastMessage, unreadCount }) {
     button.dataset.peer = peer.id;
   }
   row.lastMessage = lastMessage;
+  row.name = peer.displayName;
   const list = byId("peers");
   const next = Array.from(list.children).find(button =>
     compare(lastMessage, peers.get(Number(button.dataset.peer)).lastMessage) > 0);
@@ -76,11 +87,19 @@ function showPeer({ peer, lastMessage, unreadCount }) {
     element("span", "chat-avatar", Array.from(peer.displayName)[0] || "人"),
     element("strong", "text-truncate", peer.displayName),
     element("time", "", time(lastMessage.sentAt)),
-    element("span", "small text-secondary text-truncate", lastMessage.content),
+    element("span", "small text-secondary text-truncate",
+      lastMessage.senderId === me ? "你：" + lastMessage.content : lastMessage.content),
     row.badge
   );
   row.badge.hidden = !unreadCount;
   row.badge.textContent = unreadCount;
+}
+
+function applyCounts(counts) {
+  for (const [id, row] of peers) {
+    row.badge.textContent = counts.get(id) || 0;
+    row.badge.hidden = !counts.get(id);
+  }
 }
 
 // 未讀數量包含尚未翻到的歷史訊息，不能直接把目前對話歸零。
@@ -90,13 +109,89 @@ async function updateCounts() {
     const result = await api.unread();
     if (version !== countVersion) return;
     const counts = new Map(result.conversations.map(item => [item.peerId, item.unreadCount]));
-    for (const [id, row] of peers) {
-      row.badge.textContent = counts.get(id) || 0;
-      row.badge.hidden = !counts.get(id);
-    }
+    applyCounts(counts);
   } catch (error) {
     if (version === countVersion) status("list-status", "未讀數量更新失敗。" + failure(error));
   }
+}
+
+function mergeHistory(chat, items) {
+  const log = byId("messages");
+  const bottom = historyBox.scrollHeight - historyBox.scrollTop - historyBox.clientHeight <= 24;
+  const top = historyBox.getBoundingClientRect().top;
+  const anchor = bottom ? null : Array.from(log.children).find(node => node.getBoundingClientRect().bottom > top);
+  const position = anchor?.getBoundingClientRect().top;
+  appendMessages(chat, items);
+  if (bottom) historyBox.scrollTop = historyBox.scrollHeight;
+  else if (anchor) historyBox.scrollTop += anchor.getBoundingClientRect().top - position;
+}
+
+async function syncHistory(chat, signal) {
+  if (!chat?.peer || chat.loading) return;
+  const options = { signal };
+  // 每輪最多補四頁。游標逐頁前進，下輪接續尚未載完的資料。
+  for (let i = 0; i < 4; i++) {
+    const after = chat.after;
+    const page = await api.historyPage(chat.id, { ...options, after });
+    signal.throwIfAborted();
+    if (active !== chat) return;
+    mergeHistory(chat, page.items);
+    chat.after = page.hasMore && after ? page.nextCursor : page.latestCursor || after;
+    if (!after || !page.hasMore || !chat.after) break;
+  }
+
+  // 增量游標看不到較晚落庫的舊排序鍵，也看不到既有訊息變成已讀。
+  // 定期由最新頁往前核對，涵蓋目前已載入的範圍，每輪最多一頁。
+  if (chat.recheck || ++chat.ticks >= 5) {
+    const earliest = byId("messages").children[0];
+    const boundary = earliest && chat.messages.get(earliest.dataset.id).message;
+    const page = await api.historyPage(chat.id, { ...options, before: chat.recheck });
+    signal.throwIfAborted();
+    if (active !== chat) return;
+    // 核對已載入區間，保留由使用者控制的歷史分頁。
+    mergeHistory(chat, boundary && chat.recheck
+      ? page.items.filter(item => compare(item, boundary) >= 0) : page.items);
+    chat.recheck = boundary && page.hasMore && page.items.length && compare(page.items[0], boundary) > 0
+      ? page.nextCursor : null;
+    chat.ticks = 0;
+  }
+  if (chat.latest) showPeer({ peer: chat.peer, lastMessage: chat.latest,
+    unreadCount: Number(peers.get(chat.id)?.badge.textContent || 0) });
+}
+
+async function sync(signal) {
+  const chat = active;
+  await syncHistory(chat, signal);
+  signal.throwIfAborted();
+  const version = ++countVersion;
+  const result = await api.unread(undefined, signal);
+  signal.throwIfAborted();
+  // 已讀操作可能已發出更新的統計查詢，避免沿用較早的結果。
+  if (version !== countVersion) return;
+  const counts = new Map(result.conversations.map(item => [item.peerId, item.unreadCount]));
+  const increased = [...counts].some(([id, count]) => count > (previousCounts.get(id) || 0));
+  if (++listTicks >= 15 || increased) {
+    if (!listBusy) {
+      const page = await api.conversations(undefined, signal);
+      signal.throwIfAborted();
+      for (const item of page.items) showPeer(item);
+      // 若新對象因舊排序鍵落在清單首頁之外，直接取得該對話最新一頁。
+      const missing = [...counts.keys()].find(id => !peers.has(id));
+      if (missing !== undefined) {
+        const history = await api.historyPage(missing, { signal });
+        signal.throwIfAborted();
+        const lastMessage = history.items.at(-1);
+        if (lastMessage) showPeer({ peer: history.peer, lastMessage, unreadCount: counts.get(missing) });
+      }
+      listTicks = 0;
+      previousCounts = new Map([...counts].filter(([id]) => peers.has(id)));
+    }
+  } else {
+    previousCounts = counts;
+  }
+  if (version === countVersion) applyCounts(counts);
+  selectPeer();
+  status("list-status", peers.size ? "" : "尚無聊天紀錄");
 }
 
 async function loadList(cursor) {
@@ -228,6 +323,7 @@ async function loadHistory(chat, before) {
     // 切換後即使又選回同一會員，也只接受最新開啟的對話。
     if (active !== chat) return;
     chat.peer = page.peer;
+    if (!before) chat.after = page.latestCursor;
     chat.before = page.nextCursor;
     byId("peer-name").textContent = page.peer.displayName;
     const height = historyBox.scrollHeight;
@@ -255,6 +351,7 @@ async function loadHistory(chat, before) {
 function openChat(id) {
   // 只取消歷史查詢，已送出的 POST 和 PATCH 仍需等待後端結果。
   active?.controller.abort();
+  polling.pause();
   active?.observer.disconnect();
   active = null;
   byId("chat").classList.toggle("open", id != null);
@@ -271,13 +368,21 @@ function openChat(id) {
     status("thread-status", id === me ? "不能與自己聊天。" : "聊天對象無效。");
   } else {
     if (!drafts.has(id)) drafts.set(id, { text: "", sending: false });
-    active = { id, draft: drafts.get(id), messages: new Map(), visible: new Set(), controller: new AbortController() };
+    active = { id, draft: drafts.get(id), messages: new Map(), visible: new Set(), ticks: 0, controller: new AbortController() };
     input.value = active.draft.text;
     observeIncoming(active);
     status("thread-status", "訊息載入中…");
     loadHistory(active);
   }
   selectPeer();
+  if (!document.hidden && !sessionExpired) polling.resume(false);
+}
+
+function resizeInput() {
+  if (byId("composer").hidden) return;
+  // 先清除舊高度才能在清空或切換草稿後縮回單行，上限由 CSS 控制。
+  input.style.height = "auto";
+  input.style.height = input.scrollHeight + (input.offsetHeight - input.clientHeight) + "px";
 }
 
 function updateComposer() {
@@ -285,7 +390,8 @@ function updateComposer() {
   input.disabled = draft.sending;
   const blank = /^[\s\u001c-\u001f]*$/u.test(draft.text);
   byId("send").disabled = draft.sending || blank || draft.text.length > 2000;
-  byId("send").textContent = draft.sending ? "傳送中…" : draft.uuid ? "重新傳送" : "傳送";
+  byId("send").title = draft.sending ? "傳送中…" : draft.uuid ? "重新傳送" : "傳送訊息";
+  resizeInput();
 }
 
 async function send(event) {
@@ -340,6 +446,16 @@ async function init() {
   byId("older").onclick = () => loadHistory(active, active.before);
   byId("back").onclick = () => openChat(null);
   byId("composer").onsubmit = send;
+  let composing = false;
+  input.addEventListener("compositionstart", () => { composing = true; });
+  input.addEventListener("compositionend", () => { composing = false; });
+  input.addEventListener("blur", () => { composing = false; });
+  input.addEventListener("keydown", event => {
+    // 某些瀏覽器在選字確認時已結束組字，仍會送出 keyCode 229。
+    if (event.key !== "Enter" || event.shiftKey || composing || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    if (!event.repeat && !byId("send").disabled) byId("composer").requestSubmit();
+  });
   input.oninput = () => {
     active.draft.text = input.value;
     active.draft.uuid = null;
@@ -350,10 +466,22 @@ async function init() {
   historyBox.addEventListener("scroll", checkVisible, { passive: true });
   window.addEventListener("scroll", checkVisible, { passive: true });
   window.addEventListener("resize", checkVisible);
-  document.addEventListener("visibilitychange", checkVisible);
+  window.addEventListener("resize", resizeInput);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) polling.pause();
+    else if (!sessionExpired) {
+      checkVisible();
+      polling.resume();
+    }
+  });
+  window.addEventListener("pagehide", () => polling.pause());
+  window.addEventListener("pageshow", event => {
+    if (event.persisted && !document.hidden && !sessionExpired) polling.resume();
+  });
   loadList();
   const peer = new URLSearchParams(location.search).get("peerId");
   if (peer !== null) openChat(/^\d+$/.test(peer) ? Number(peer) : NaN);
+  else if (!document.hidden && !sessionExpired) polling.resume(false);
 }
 
 init();

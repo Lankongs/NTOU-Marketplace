@@ -85,8 +85,31 @@
 }
 
 .chat-meta { margin-top: .2rem; }
-#composer { display: flex; align-items: center; gap: .75rem; padding: 1rem; border-top: 1px solid #dee2e6; }
-#composer textarea { resize: none; }
+#composer {
+  --chat-control-size: calc(2.25rem + 2px);
+  display: flex;
+  align-items: flex-end;
+  gap: .75rem;
+  padding: 1rem;
+  border-top: 1px solid #dee2e6;
+}
+#composer textarea {
+  display: block;
+  line-height: 1.5rem;
+  min-height: var(--chat-control-size);
+  max-height: calc(6.75rem + 2px);
+  resize: none;
+  overflow-y: auto;
+}
+#composer #send {
+  display: grid;
+  place-items: center;
+  flex: 0 0 var(--chat-control-size);
+  width: var(--chat-control-size);
+  height: var(--chat-control-size);
+  padding: 0;
+}
+.chat-input { flex: 1; min-width: 0; }
 
 @media (max-width: 767.98px) {
   #chat { grid-template-columns: 100%; margin-block: .5rem; height: calc(100dvh - 6rem); }

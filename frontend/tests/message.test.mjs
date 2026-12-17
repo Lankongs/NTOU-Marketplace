@@ -50,6 +50,9 @@ test("持續 403 只重試一次，保留非 JSON 錯誤狀態", async t => {
 
 // 只模擬聊天室使用的 DOM 操作，不載入導覽列或連線實際後端。
 class NodeStub {
+  style = {};
+  clientHeight = 36;
+  offsetHeight = 38;
   children = [];
   dataset = {};
   classList = { toggle() {} };
@@ -76,7 +79,7 @@ async function page(t, handler, search = "?peerId=2") {
   const observers = [];
   const events = {};
   const redirects = [];
-  globalThis.window = { innerHeight: 800, addEventListener() {} };
+  globalThis.window = { innerHeight: 800, addEventListener(name, fn) { events[name] = fn; } };
   globalThis.document = {
     getElementById: id => nodes[id],
     createElement: () => new NodeStub(),
@@ -93,6 +96,7 @@ async function page(t, handler, search = "?peerId=2") {
     disconnect() { this.observed.clear(); }
   };
   t.after(() => {
+    events.pagehide?.();
     for (const key of ["window", "document", "location", "history", "IntersectionObserver"]) delete globalThis[key];
   });
   t.mock.method(globalThis, "fetch", async (path, options) => {
@@ -137,6 +141,98 @@ test("首則訊息驗證、防連點、失敗保留草稿及 UUID，下一筆使
   await submit();
   assert.notEqual(requests[2].clientMessageId, requests[0].clientMessageId);
   assert.equal(nodes.peers.children.length, 1);
+});
+
+test("輪詢依游標補多頁，核對既有已讀與較晚落庫的訊息，保留草稿及捲動位置", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const own = message("a", 1, 2);
+  let initial = true;
+  let afterC = 0;
+  const { nodes } = await page(t, path => {
+    if (path.endsWith("/with/2")) {
+      if (initial) {
+        initial = false;
+        return json({ peer: peer(2), items: [own], latestCursor: "a" });
+      }
+      return json({ items: [{ ...own, readAt: own.sentAt }, { ...message("0"), sentAt: "2026-12-01T09:00:00Z" }] });
+    }
+    if (path.endsWith("?after=a")) return json({ items: [message("b")], hasMore: true, nextCursor: "b" });
+    if (path.endsWith("?after=b")) return json({ items: [message("b"), message("c")], latestCursor: "c" });
+    if (path.endsWith("?after=c")) { afterC++; return json({ items: [], latestCursor: "c" }); }
+    if (path.endsWith("/unread") && !initial) return json({ conversations: [{ peerId: 3, unreadCount: 2 }] });
+    if (path.endsWith("/with/3")) return json({ peer: peer(3), items: [message("d", 3)] });
+  });
+  const original = nodes.messages.children[0];
+  nodes.history.clientHeight = 20;
+  nodes.history.scrollTop = 13;
+  type(nodes, "草稿");
+  for (let i = 0; i < 5; i++) { t.mock.timers.tick(1000); await tick(); }
+  assert.equal(afterC, 4);
+  assert.deepEqual(nodes.messages.children.map(node => node.dataset.id), ["0", "a", "b", "c"]);
+  assert.equal(nodes.messages.children[1], original);
+  assert.match(original.children[1].textContent, /^已讀/);
+  assert.equal(nodes.history.scrollTop, 13);
+  assert.equal(nodes.content.value, "草稿");
+  assert.equal(nodes.peers.children.find(node => node.dataset.peer === 2).children[3].textContent, "<b>文字</b>");
+  const newPeer = nodes.peers.children.find(node => node.dataset.peer === 3);
+  assert.equal(newPeer.children[4].textContent, 2);
+});
+
+test("慢速輪詢不重疊，切換及背景取消 GET，恢復時立即執行", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const requests = [];
+  const { nodes, events } = await page(t, (path, options) => {
+    if (path.endsWith("/conversations")) return json({ items: [{ peer: peer(3), lastMessage: message("x", 3), unreadCount: 0 }] });
+    if (path.includes("?after=")) {
+      requests.push({ path, signal: options.signal });
+      return new Promise((resolve, reject) => options.signal.addEventListener("abort", () => reject(options.signal.reason)));
+    }
+    if (path.includes("/with/")) {
+      const id = Number(path.at(-1));
+      return json({ peer: peer(id), items: [], latestCursor: "p" + id });
+    }
+  });
+  t.mock.timers.tick(1000); await tick();
+  t.mock.timers.tick(5000); await tick();
+  assert.equal(requests.length, 1);
+  nodes.peers.children[0].onclick(); await tick();
+  assert.equal(requests[0].signal.aborted, true);
+  document.hidden = true;
+  events.visibilitychange();
+  t.mock.timers.tick(8000); await tick();
+  assert.equal(requests.length, 1);
+  document.hidden = false;
+  events.visibilitychange();
+  t.mock.timers.tick(0); await tick();
+  assert.match(requests[1].path, /with\/3/);
+});
+
+test("網路錯誤退避 5、10、30 秒，成功恢復 1 秒，401 停止", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let calls = 0;
+  const { redirects } = await page(t, path => {
+    if (!path.includes("?after=")) {
+      if (path.endsWith("/with/2")) return json({ peer: peer(2), items: [], latestCursor: "a" });
+      return;
+    }
+    calls++;
+    if (calls <= 3) return Promise.reject(new TypeError("offline"));
+    if (calls === 4) return json({ items: [], latestCursor: "a" });
+    return new Response(null, { status: 401 });
+  });
+  const advance = async (delay, count) => {
+    t.mock.timers.tick(delay);
+    await tick();
+    assert.equal(calls, count);
+  };
+  await advance(1000, 1);
+  await advance(4999, 1);
+  await advance(1, 2);
+  await advance(10000, 3);
+  await advance(30000, 4);
+  await advance(1000, 5);
+  await advance(60000, 5);
+  assert.deepEqual(redirects, ["./login.html"]);
 });
 
 test("歷史前插去重，只有可見未讀收件才送 PATCH，成功後同步未讀數", async t => {
@@ -224,7 +320,52 @@ function type(nodes, value) {
   nodes.content.oninput();
 }
 
+test("初始摘要區分傳送者，鍵盤沿用表單並保護換行、選字及連按", async t => {
+  const pending = Promise.withResolvers();
+  let sends = 0;
+  const own = { ...message("a", 1, 2), content: "自己" };
+  const other = { ...message("b", 3), content: "對方" };
+  const { nodes } = await page(t, (path, options) => {
+    if (path.endsWith("/conversations")) return json({ items: [
+      { peer: peer(2), lastMessage: own, unreadCount: 0 },
+      { peer: peer(3), lastMessage: other, unreadCount: 0 }
+    ] });
+    if (options.method === "POST") { sends++; return pending.promise; }
+    if (path.endsWith("/with/2")) return json({ peer: peer(2), items: [own] });
+  });
+  const summary = id => nodes.peers.children.find(node => node.dataset.peer === id).children[3].textContent;
+  assert.equal(summary(2), "你：自己");
+  assert.equal(summary(3), "對方");
+  let submitting;
+  nodes.composer.requestSubmit = () => { submitting = submit(nodes); };
+  const enter = (options = {}) => {
+    let prevented = false;
+    nodes.content.keydown({ key: "Enter", preventDefault() { prevented = true; }, ...options });
+    return prevented;
+  };
+  type(nodes, "  ");
+  enter();
+  assert.equal(submitting, undefined);
+  type(nodes, "中文");
+  assert.equal(enter({ shiftKey: true }), false);
+  nodes.content.compositionstart();
+  assert.equal(enter(), false);
+  nodes.content.compositionend();
+  assert.equal(enter({ isComposing: true }), false);
+  assert.equal(enter({ keyCode: 229 }), false);
+  assert.equal(enter({ repeat: true }), true);
+  assert.equal(submitting, undefined);
+  enter();
+  enter();
+  await tick();
+  assert.equal(sends, 1);
+  pending.resolve(json({ ...message("z", 1, 2), content: "中文" }, 201));
+  await submitting;
+  assert.equal(summary(2), "你：中文");
+});
+
 test("POST 逾時解除鎖定，重送仍沿用原 UUID", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const bodies = [];
   const { nodes } = await page(t, (path, options) => {
     if (options.method === "POST") {
@@ -236,7 +377,6 @@ test("POST 逾時解除鎖定，重送仍沿用原 UUID", async t => {
     }
     if (path.endsWith("/with/2")) return json({ peer: peer(2), items: [] });
   });
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   type(nodes, "test");
   const first = submit(nodes);
   await tick();

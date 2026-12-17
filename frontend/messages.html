@@ -44,8 +44,11 @@
           <button id="retry" class="btn btn-sm btn-link">重試</button>
         </div>
         <form id="composer" hidden>
-          <textarea id="content" class="form-control" rows="2" maxlength="2000" aria-label="訊息內容" placeholder="輸入訊息…" required></textarea>
-          <button id="send" class="btn btn-primary text-nowrap" disabled><i class="bi bi-send me-1"></i>傳送</button>
+          <div class="chat-input">
+            <textarea id="content" class="form-control" rows="1" maxlength="2000" aria-label="訊息內容" aria-describedby="chat-keyboard-hint" placeholder="輸入訊息…" required></textarea>
+            <small id="chat-keyboard-hint" class="visually-hidden">Enter 傳送，Shift + Enter 換行</small>
+          </div>
+          <button id="send" class="btn btn-primary" type="submit" aria-label="傳送訊息" disabled><i class="bi bi-send-fill" aria-hidden="true"></i></button>
         </form>
       </section>
     </main>
