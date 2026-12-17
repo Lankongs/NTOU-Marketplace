@@ -263,6 +263,41 @@ class AuctionStreamTests extends MongoIntegrationTest {
             assertFalse(bidJson.has("highestBidderId"));
             assertFalse(bidJson.has("participantIds"));
 
+            // 2.5 賣家編輯競標商品基本資訊後，訂閱端應即時收到 updated 事件且不含敏感 ID
+            HttpClient seller = newClient();
+            login(seller, "demo", "Campus123!");
+            var sellerCsrfRes = seller.send(request("/api/auth/csrf").GET().build(), HttpResponse.BodyHandlers.ofString());
+            JsonNode sellerCsrf = json.readTree(sellerCsrfRes.body());
+            String editBody = """
+                {
+                  "name": "更新後機械鍵盤",
+                  "desc": "青軸九成新",
+                  "shipping": ["校內面交", "郵寄包裹"],
+                  "tags": ["電子", "娛樂"]
+                }
+                """;
+            var editRes = seller.send(
+                request("/api/products/" + productId)
+                    .header("Content-Type", "application/json")
+                    .header(sellerCsrf.get("headerName").asText(), sellerCsrf.get("token").asText())
+                    .PUT(HttpRequest.BodyPublishers.ofString(editBody))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, editRes.statusCode(), editRes.body());
+
+            SseFrame updatedFrame = frames.poll(5, TimeUnit.SECONDS);
+            assertNotNull(updatedFrame, "編輯競標商品後應收到 updated SSE 事件");
+            assertEquals("updated", updatedFrame.eventName());
+            JsonNode updatedJson = json.readTree(updatedFrame.data());
+            assertEquals("更新後機械鍵盤", updatedJson.get("name").asText());
+            assertEquals("青軸九成新", updatedJson.get("desc").asText());
+            assertEquals(2, updatedJson.get("shipping").size());
+            assertEquals(2, updatedJson.get("tags").size());
+            assertFalse(updatedJson.has("sellerId"));
+            assertFalse(updatedJson.has("highestBidderId"));
+            assertFalse(updatedJson.has("participantIds"));
+
             // 3. 到期結標後，訂閱端應即時收到 ended 事件且伺服器端自動移除連線
             mongo.getCollection("products").updateOne(
                 new Document("_id", productId),

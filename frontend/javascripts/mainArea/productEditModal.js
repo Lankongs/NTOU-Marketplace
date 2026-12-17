@@ -1,11 +1,37 @@
 import { updateProduct } from "../product/productApi.js";
-import { normalizeCardTags, normalizeShipping } from "../product/productFormat.js";
+import {
+  formatDateTime,
+  getCurrentLocalDateTimeString,
+  normalizeCardTags,
+  normalizeShipping,
+} from "../product/productFormat.js";
 import { uploadProductImage } from "../product/productImageUpload.js";
 
 let currentEditingProduct = null;
+let currentEditMode = "direct";
+
+function toLocalDateTimeInputValue(rawTime) {
+  if (!rawTime) return "";
+  const date = new Date(rawTime);
+  if (Number.isNaN(date.getTime())) return "";
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  const h = String(date.getHours()).padStart(2, "0");
+  const min = String(date.getMinutes()).padStart(2, "0");
+  return `${y}-${m}-${d}T${h}:${min}`;
+}
+
+function resolveEditMode(product) {
+  if (product.type === "direct") return "direct";
+  if (product.type === "auction") {
+    return product.status === "delisted" ? "auction-delisted" : "auction-selling";
+  }
+  return null;
+}
 
 /**
- * 開啟編輯商品 Modal 並依傳入的商品物件預填欄位（目前僅支援編輯直購商品）。
+ * 開啟編輯商品 Modal 並依商品類型與狀態（直購、競標中、流標）預填欄位。
  */
 export function openEditModal(product) {
   if (!product) return;
@@ -15,20 +41,42 @@ export function openEditModal(product) {
     return;
   }
 
-  if (product.type !== "direct") {
-    alert("目前僅支援編輯直購商品！");
+  const editMode = resolveEditMode(product);
+  if (!editMode) {
+    alert("不支援編輯此商品類型！");
     return;
   }
 
+  if (product.type === "auction" && product.auctionHold) {
+    alert("此競標商品目前遭停權暫停，無法編輯！");
+    return;
+  }
+
+  if (editMode === "auction-selling") {
+    const endTimeMs = product.endTime ? Date.parse(product.endTime) : NaN;
+    if (product.auctionClosed || (!Number.isNaN(endTimeMs) && endTimeMs <= Date.now())) {
+      alert("此競標商品已結束，無法編輯！");
+      return;
+    }
+  }
+
   currentEditingProduct = product;
+  currentEditMode = editMode;
 
   const idInput = document.getElementById("edit-prod-id");
   const nameInput = document.getElementById("edit-prod-name");
   const imageInput = document.getElementById("edit-prod-image");
+  const priceContainer = document.getElementById("edit-prod-price-container");
   const priceInput = document.getElementById("edit-prod-price");
   const priceLabel = document.getElementById("edit-prod-price-label");
   const qtyInput = document.getElementById("edit-prod-quantity");
   const qtyContainer = document.getElementById("edit-prod-quantity-container");
+  const auctionReadonlyContainer = document.getElementById("edit-auction-readonly-container");
+  const auctionFieldsContainer = document.getElementById("edit-auction-fields-container");
+  const startPriceInput = document.getElementById("edit-auction-start-price");
+  const bidIncrementInput = document.getElementById("edit-auction-bid-increment");
+  const endTimeInput = document.getElementById("edit-auction-end-time");
+  const restrictedInput = document.getElementById("edit-auction-restricted-minutes");
   const descInput = document.getElementById("edit-prod-desc");
   const tagsError = document.getElementById("edit-tags-error");
 
@@ -48,10 +96,61 @@ export function openEditModal(product) {
     cb.checked = currentShippings.includes(cb.value);
   });
 
-  if (priceLabel) priceLabel.textContent = "直購價格 (NT$)";
-  if (priceInput) priceInput.value = product.price ?? 0;
-  if (qtyContainer) qtyContainer.hidden = false;
-  if (qtyInput) qtyInput.value = product.quantity ?? 1;
+  const isDirect = editMode === "direct";
+  const isAuctionSelling = editMode === "auction-selling";
+  const isAuctionDelisted = editMode === "auction-delisted";
+
+  if (priceContainer) priceContainer.hidden = !isDirect;
+  if (qtyContainer) qtyContainer.hidden = !isDirect;
+  if (auctionReadonlyContainer) auctionReadonlyContainer.hidden = !isAuctionSelling;
+  if (auctionFieldsContainer) auctionFieldsContainer.hidden = !isAuctionDelisted;
+
+  if (priceInput) {
+    priceInput.required = isDirect;
+    priceInput.value = isDirect ? (product.price ?? 0) : "";
+  }
+  if (priceLabel && isDirect) priceLabel.textContent = "直購價格 (NT$)";
+  if (qtyInput) {
+    qtyInput.required = isDirect;
+    qtyInput.value = isDirect ? (product.quantity ?? 1) : 1;
+  }
+
+  if (isAuctionSelling) {
+    const roStartPrice = document.getElementById("edit-auction-ro-start-price");
+    const roIncrement = document.getElementById("edit-auction-ro-increment");
+    const roRestricted = document.getElementById("edit-auction-ro-restricted");
+    const roEndTime = document.getElementById("edit-auction-ro-endtime");
+    if (roStartPrice) roStartPrice.textContent = product.startPrice ?? 0;
+    if (roIncrement) roIncrement.textContent = product.bidIncrement ?? 1;
+    if (roRestricted) roRestricted.textContent = product.restrictedMinutes ?? 0;
+    if (roEndTime) roEndTime.textContent = formatDateTime(product.endTime);
+  }
+
+  if (startPriceInput) {
+    startPriceInput.required = isAuctionDelisted;
+    startPriceInput.value = isAuctionDelisted ? (product.startPrice ?? 0) : "";
+  }
+  if (bidIncrementInput) {
+    bidIncrementInput.required = isAuctionDelisted;
+    bidIncrementInput.value = isAuctionDelisted ? (product.bidIncrement ?? 1) : "";
+  }
+  if (endTimeInput) {
+    endTimeInput.required = isAuctionDelisted;
+    if (isAuctionDelisted) {
+      const minDateTime = getCurrentLocalDateTimeString();
+      endTimeInput.min = minDateTime;
+      const existingEndMs = product.endTime ? Date.parse(product.endTime) : NaN;
+      endTimeInput.value =
+        !Number.isNaN(existingEndMs) && existingEndMs > Date.now()
+          ? toLocalDateTimeInputValue(product.endTime)
+          : "";
+    } else {
+      endTimeInput.value = "";
+    }
+  }
+  if (restrictedInput) {
+    restrictedInput.value = isAuctionDelisted ? (product.restrictedMinutes ?? 0) : 0;
+  }
 
   const modalEl = document.getElementById("editProductModal");
   if (modalEl && window.bootstrap) {
@@ -102,20 +201,6 @@ export function initProductEditModal({ onUpdated } = {}) {
       return;
     }
 
-    const price = Number(priceInput?.value);
-    if (!Number.isInteger(price) || price < 0) {
-      alert("價格必須為 0 以上的整數！");
-      priceInput?.focus();
-      return;
-    }
-
-    const quantity = Number(qtyInput?.value);
-    if (!Number.isInteger(quantity) || quantity < 1) {
-      alert("庫存數量必須為 1 以上的整數！");
-      qtyInput?.focus();
-      return;
-    }
-
     const selectedShippings = Array.from(
       document.querySelectorAll(".edit-prod-shipping-cb:checked"),
     ).map((cb) => cb.value);
@@ -131,6 +216,77 @@ export function initProductEditModal({ onUpdated } = {}) {
       return;
     }
 
+    const payload = {
+      name,
+      desc,
+      shipping: selectedShippings,
+      tags: Array.from(new Set(checkedTags)),
+    };
+
+    if (currentEditMode === "direct") {
+      const price = Number(priceInput?.value);
+      if (!Number.isInteger(price) || price < 0) {
+        alert("價格必須為 0 以上的整數！");
+        priceInput?.focus();
+        return;
+      }
+
+      const quantity = Number(qtyInput?.value);
+      if (!Number.isInteger(quantity) || quantity < 1) {
+        alert("庫存數量必須為 1 以上的整數！");
+        qtyInput?.focus();
+        return;
+      }
+
+      payload.price = price;
+      payload.quantity = quantity;
+    } else if (currentEditMode === "auction-delisted") {
+      const startPriceInput = document.getElementById("edit-auction-start-price");
+      const bidIncrementInput = document.getElementById("edit-auction-bid-increment");
+      const endTimeInput = document.getElementById("edit-auction-end-time");
+      const restrictedInput = document.getElementById("edit-auction-restricted-minutes");
+
+      const startPrice = Number(startPriceInput?.value);
+      if (!Number.isInteger(startPrice) || startPrice < 0) {
+        alert("起標價必須為 0 以上的整數！");
+        startPriceInput?.focus();
+        return;
+      }
+
+      const bidIncrement = Number(bidIncrementInput?.value);
+      if (!Number.isInteger(bidIncrement) || bidIncrement < 1) {
+        alert("每標最低增額必須為 1 以上的整數！");
+        bidIncrementInput?.focus();
+        return;
+      }
+
+      const endTimeRaw = endTimeInput?.value?.trim();
+      const endTimeDate = endTimeRaw ? new Date(endTimeRaw) : null;
+      if (!endTimeDate || Number.isNaN(endTimeDate.getTime()) || endTimeDate.getTime() <= Date.now()) {
+        alert("競標截止時間必須晚於目前時間！");
+        endTimeInput?.focus();
+        return;
+      }
+
+      const restrictedMinutes =
+        restrictedInput?.value === "" ? 0 : Number(restrictedInput?.value);
+      if (!Number.isInteger(restrictedMinutes) || restrictedMinutes < 0) {
+        alert("壓哨限制分鐘數必須為 0 以上的整數！");
+        restrictedInput?.focus();
+        return;
+      }
+      if (restrictedMinutes > 0 && endTimeDate.getTime() - Date.now() <= restrictedMinutes * 60 * 1000) {
+        alert("壓哨出價限制時間不可大於或等於總競標時長！");
+        restrictedInput?.focus();
+        return;
+      }
+
+      payload.startPrice = startPrice;
+      payload.bidIncrement = bidIncrement;
+      payload.endTime = endTimeDate.toISOString();
+      payload.restrictedMinutes = restrictedMinutes;
+    }
+
     const selectedFile = imageInput?.files?.[0] || null;
 
     isSubmitting = true;
@@ -140,15 +296,6 @@ export function initProductEditModal({ onUpdated } = {}) {
     }
 
     try {
-      const payload = {
-        name,
-        desc,
-        shipping: selectedShippings,
-        tags: Array.from(new Set(checkedTags)),
-        price,
-        quantity,
-      };
-
       if (selectedFile) {
         payload.image = await uploadProductImage(selectedFile);
       }

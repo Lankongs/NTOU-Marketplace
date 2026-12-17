@@ -9,6 +9,7 @@ import java.util.Map;
 
 import com.NTOUMarketplace.backend.product.DirectProductStreamService;
 import com.NTOUMarketplace.backend.product.Product;
+import com.NTOUMarketplace.backend.product.ProductCatalogStreamService;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,20 +33,35 @@ public class OrderCancellationService {
     private static final Logger log = LoggerFactory.getLogger(OrderCancellationService.class);
 
     private final MongoTemplate mongoTemplate;
+    private OrderStatusNotifications updates;
+
+    @Autowired
+    void setUpdates(OrderStatusNotifications updates) {
+        this.updates = updates;
+    }
     private final DirectProductStreamService directProductStreamService;
+    private final ProductCatalogStreamService productCatalogStreamService;
 
     public OrderCancellationService(
             MongoTemplate mongoTemplate) {
-        this(mongoTemplate, null);
+        this(mongoTemplate, null, null);
+    }
+
+    public OrderCancellationService(
+            MongoTemplate mongoTemplate,
+            DirectProductStreamService directProductStreamService) {
+        this(mongoTemplate, directProductStreamService, null);
     }
 
     @Autowired
     public OrderCancellationService(
             MongoTemplate mongoTemplate,
-            DirectProductStreamService directProductStreamService) {
+            DirectProductStreamService directProductStreamService,
+            ProductCatalogStreamService productCatalogStreamService) {
 
         this.mongoTemplate = mongoTemplate;
         this.directProductStreamService = directProductStreamService;
+        this.productCatalogStreamService = productCatalogStreamService;
     }
     
     // ==========================================
@@ -168,6 +184,7 @@ public class OrderCancellationService {
         }
 
         // 此階段不恢復庫存，等待另一方同意
+        if (updates != null) updates.changed(updatedOrder, memberId, "對方申請取消訂單");
         return updatedOrder;
     }
 
@@ -394,11 +411,14 @@ public class OrderCancellationService {
         scheduleStockBroadcastAfterCommit(List.copyOf(restoredProductsById.values()));
 
         // Transaction 成功後才保留更新結果
+        if (updates != null) {
+            updates.changed(updatedOrder, memberId, approved ? "對方已同意取消訂單" : "對方已拒絕取消訂單");
+        }
         return updatedOrder;
     }
 
     private void scheduleStockBroadcastAfterCommit(List<Product> products) {
-        if (directProductStreamService == null || products.isEmpty()) {
+        if ((directProductStreamService == null && productCatalogStreamService == null) || products.isEmpty()) {
             return;
         }
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
@@ -415,10 +435,23 @@ public class OrderCancellationService {
 
     private void broadcastStockUpdatesSafely(List<Product> products) {
         for (Product product : products) {
-            try {
-                directProductStreamService.broadcastStockUpdate(product);
-            } catch (RuntimeException ex) {
-                log.warn("取消訂單恢復庫存成功但推播直購商品失敗: productId={}", product.getId(), ex);
+            if (directProductStreamService != null) {
+                try {
+                    directProductStreamService.broadcastStockUpdate(product);
+                } catch (RuntimeException ex) {
+                    log.warn("取消訂單恢復庫存成功但推播直購商品失敗: productId={}", product.getId(), ex);
+                }
+            }
+            if (productCatalogStreamService != null) {
+                try {
+                    if ("delisted".equals(product.getStatus())) {
+                        productCatalogStreamService.broadcastRemove(product);
+                    } else {
+                        productCatalogStreamService.broadcastUpsert(product);
+                    }
+                } catch (RuntimeException ex) {
+                    log.warn("取消訂單恢復庫存成功但推播公開列表更新失敗: productId={}", product.getId(), ex);
+                }
             }
         }
     }

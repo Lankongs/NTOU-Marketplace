@@ -32,6 +32,7 @@ public class ProductController {
     private final AuctionService auctionService;
     private final AuctionStreamService auctionStreamService;
     private final DirectProductStreamService directProductStreamService;
+    private final ProductCatalogStreamService productCatalogStreamService;
     private final MemberRepository members;
 
     public ProductController(
@@ -39,11 +40,13 @@ public class ProductController {
         AuctionService auctionService,
         AuctionStreamService auctionStreamService,
         DirectProductStreamService directProductStreamService,
+        ProductCatalogStreamService productCatalogStreamService,
         MemberRepository members) {
         this.productService = productService;
         this.auctionService = auctionService;
         this.auctionStreamService = auctionStreamService;
         this.directProductStreamService = directProductStreamService;
+        this.productCatalogStreamService = productCatalogStreamService;
         this.members = members;
     }
 
@@ -70,7 +73,11 @@ public class ProductController {
         String image,
         List<String> tags,
         Integer price,
-        Integer quantity
+        Integer quantity,
+        Integer startPrice,
+        Integer bidIncrement,
+        Instant endTime,
+        Integer restrictedMinutes
     ) {}
 
     public record PlaceBidRequest(Integer amount) {}
@@ -114,7 +121,7 @@ public class ProductController {
         var member = members.find(auth.getName()).orElseThrow(() ->
             new ResponseStatusException(HttpStatus.UNAUTHORIZED, "會員已不存在，請重新登入。"));
 
-        Product updated = productService.updateDirectProduct(
+        Product updated = productService.updateProduct(
             id,
             member.id(),
             body.name(),
@@ -123,7 +130,11 @@ public class ProductController {
             body.image(),
             body.tags(),
             body.price(),
-            body.quantity()
+            body.quantity(),
+            body.startPrice(),
+            body.bidIncrement(),
+            body.endTime(),
+            body.restrictedMinutes()
         );
         return ResponseEntity.ok(updated);
     }
@@ -159,6 +170,11 @@ public class ProductController {
         Product product = productService.getProductById(id, requesterId);
         product = auctionService.settleIfExpired(product);
         return ProductDetailView.from(product, requesterId, Instant.now());
+    }
+
+    @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter streamCatalog() {
+        return productCatalogStreamService.subscribe();
     }
 
     @GetMapping(value = "/{id}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)

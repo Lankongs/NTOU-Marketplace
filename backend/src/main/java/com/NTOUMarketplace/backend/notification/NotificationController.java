@@ -1,8 +1,13 @@
 package com.NTOUMarketplace.backend.notification;
 
 import java.util.List;
+import java.util.HashMap;
+import com.NTOUMarketplace.backend.order.OrderRepository;
+import com.NTOUMarketplace.backend.order.OrderNotificationOutbox;
 import com.NTOUMarketplace.backend.auth.MemberRepository;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -12,6 +17,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 // 查詢目前登入會員的通知
 @RestController
@@ -20,16 +26,44 @@ public class NotificationController {
     private final NotificationService notifications;
     private final MemberRepository members;
 
-    public NotificationController(NotificationService notifications, MemberRepository members) {
+    private final OrderNotificationStream orderStream;
+    private final OrderRepository orders;
+
+    public NotificationController(NotificationService notifications, MemberRepository members,
+            OrderNotificationStream orderStream, OrderRepository orders) {
+        this.orders = orders;
         this.notifications = notifications;
         this.members = members;
+        this.orderStream = orderStream;
     }
 
     // 只使用登入會員 ID，不接受前端指定收件人
     @GetMapping
     public List<NotificationView> getNotifications(Authentication auth) {
-        return notifications.getNotifications(memberId(auth)).stream()
-            .map(NotificationView::from).toList();
+        long memberId = memberId(auth);
+        var views = notifications.getNotifications(memberId).stream()
+                .map(NotificationView::from).toList();
+        var ids = views.stream().filter(NotificationView::needsSummary)
+                .map(NotificationView::targetId).distinct().toList();
+        if (ids.isEmpty()) return views;
+
+        var summaries = new HashMap<String, String>();
+        for (var order : orders.findVisibleSummaries(ids, memberId)) {
+            var items = order.getItems();
+            if (items == null || items.isEmpty()) continue;
+            var first = items.get(0);
+            if (first == null || first.getName() == null || first.getQuantity() == null) continue;
+            summaries.put(order.getId(), OrderNotificationOutbox.summarize(items));
+        }
+        return views.stream().map(view -> view.withSummary(summaries.get(view.targetId()))).toList();
+    }
+
+    @GetMapping(path = "/order-stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public ResponseEntity<SseEmitter> streamOrders(Authentication auth) {
+        return ResponseEntity.ok()
+                .header("Cache-Control", "no-cache, no-transform")
+                .header("X-Accel-Buffering", "no")
+                .body(orderStream.subscribe(memberId(auth)));
     }
 
     // PATCH 請求需通過登入與 CSRF 檢查

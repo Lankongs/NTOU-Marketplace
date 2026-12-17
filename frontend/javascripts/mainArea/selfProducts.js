@@ -262,10 +262,12 @@ export function renderSelfCards() {
               <i class="bi bi-pencil-square me-1"></i>編輯
             </button>
             <button type="button" class="btn ${isDelisted ? "btn-outline-success" : isSold ? "btn-outline-secondary" : "btn-outline-warning"} btn-sm flex-fill btn-toggle-status" data-id="${safeId}" data-delisted="${isDelisted}" ${isSold || closed || isStatusBusy ? `disabled title="${isSold ? "已售出商品無法切換上下架" : "處理中"}"` : ""}>
-              ${closed ? "已結束，請重新刊登" : isStatusBusy ? "處理中…" : `<i class="bi ${isDelisted ? "bi-arrow-up-circle" : isSold ? "bi-check-circle" : "bi-arrow-down-circle"} me-1"></i>${isDelisted ? "重新上架" : isSold ? "已售出" : "下架"}`}
+              ${closed ? "已結束，請重新刊登" : isStatusBusy ? "處理中…" : `<svg class="status-symbol" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="${isDelisted ? 'M2 12Q6 4 12 4T22 12Q18 20 12 20T2 12Z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0' : isSold ? 'M4 12l5 5L20 6' : 'M3 3l18 18M9 4.5Q17 2 22 12q-1 2-3 4M6 6.5Q3.5 9 2 12q5 10 14 7M10 10a3 3 0 0 0 4 4'}"/>
+              </svg>${isDelisted ? "重新上架" : isSold ? "已售出" : "下架"}`}
             </button>
             <button type="button" class="btn btn-outline-danger btn-sm btn-delete" data-id="${safeId}" title="刪除商品">
-              <i class="bi bi-trash"></i>
+              刪除
             </button>
           </div>
         </div>

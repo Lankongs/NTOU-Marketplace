@@ -2,6 +2,8 @@
 package com.NTOUMarketplace.backend.order;
 
 import com.NTOUMarketplace.backend.notification.NotificationService;
+import com.NTOUMarketplace.backend.notification.OrderNotificationStream;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import org.springframework.stereotype.Component;
 
@@ -12,11 +14,20 @@ public class OrderNotificationSenderImpl
 
     private final NotificationService notificationService;
 
+    private final OrderNotificationStream stream;
+
     // 由 Spring Boot 自動提供通知服務
     public OrderNotificationSenderImpl(
             NotificationService notificationService) {
 
+        this(notificationService, null);
+    }
+
+    @Autowired
+    public OrderNotificationSenderImpl(
+            NotificationService notificationService, OrderNotificationStream stream) {
         this.notificationService = notificationService;
+        this.stream = stream;
     }
 
     // 將通知事件送交團隊原本的通知系統
@@ -45,11 +56,15 @@ public class OrderNotificationSenderImpl
 
         // 呼叫原本的 NotificationService
         // 依據訂單 ID 防止重複建立通知
+        String summary = event.getOrderSummary();
         notificationService.notifyOrderPlacedOnce(
                 event.getSellerId(),
                 event.getOrderId(),
                 event.getProductId(),
-                event.getProductName()
+                summary == null ? event.getProductName() : summary
         );
+        if (stream != null) {
+            stream.notifySeller(event.getSellerId());
+        }
     }
 }

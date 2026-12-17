@@ -1,10 +1,12 @@
 
 package com.NTOUMarketplace.backend.order;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import org.springframework.data.mongodb.core.MongoTemplate;
 
@@ -35,6 +37,24 @@ public class OrderNotificationSchedulingConfig {
                 sender,
                 completionService
         );
+    }
+
+    @Bean
+    public OrderNotificationFastDispatcher orderNotificationFastDispatcher(
+            OrderNotificationDispatcher dispatcher,
+            @Qualifier("orderNotificationExecutor")
+            ThreadPoolTaskExecutor orderNotificationExecutor) {
+        return new OrderNotificationFastDispatcher(dispatcher, orderNotificationExecutor);
+    }
+
+    @Bean(defaultCandidate = false)
+    public ThreadPoolTaskExecutor orderNotificationExecutor() {
+        var executor = new ThreadPoolTaskExecutor();
+        executor.setThreadNamePrefix("order-notification-");
+        executor.setCorePoolSize(4);
+        executor.setMaxPoolSize(4);
+        executor.setQueueCapacity(64);
+        return executor;
     }
 
     // 建立負責定期搜尋通知的 Worker

@@ -49,6 +49,28 @@ public class AuctionStreamService {
         }
     }
 
+    public record AuctionUpdatedEvent(
+            String productId,
+            String name,
+            String desc,
+            List<String> shipping,
+            String image,
+            List<String> tags,
+            Instant serverTime) {
+
+        public static AuctionUpdatedEvent from(Product product, Instant serverTime) {
+            return new AuctionUpdatedEvent(
+                product.getId(),
+                product.getName(),
+                product.getDesc(),
+                product.getShipping(),
+                product.getImage(),
+                product.getTags(),
+                serverTime
+            );
+        }
+    }
+
     public SseEmitter subscribe(Product product) {
         SseEmitter emitter = new SseEmitter(DEFAULT_TIMEOUT_MS);
         AuctionStreamEvent snapshot = AuctionStreamEvent.from(product, Instant.now());
@@ -103,6 +125,27 @@ public class AuctionStreamService {
             try {
                 emitter.send(SseEmitter.event()
                     .name("bid")
+                    .data(payload, MediaType.APPLICATION_JSON));
+            } catch (IOException | IllegalStateException ex) {
+                removeEmitter(product.getId(), emitter);
+                completeSafely(emitter);
+            }
+        }
+    }
+
+    public void broadcastUpdated(Product product) {
+        if (product == null || product.getId() == null) {
+            return;
+        }
+        List<SseEmitter> emitters = emittersByProduct.get(product.getId());
+        if (emitters == null || emitters.isEmpty()) {
+            return;
+        }
+        AuctionUpdatedEvent payload = AuctionUpdatedEvent.from(product, Instant.now());
+        for (SseEmitter emitter : emitters) {
+            try {
+                emitter.send(SseEmitter.event()
+                    .name("updated")
                     .data(payload, MediaType.APPLICATION_JSON));
             } catch (IOException | IllegalStateException ex) {
                 removeEmitter(product.getId(), emitter);

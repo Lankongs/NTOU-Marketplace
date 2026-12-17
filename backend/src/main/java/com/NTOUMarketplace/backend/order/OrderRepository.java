@@ -10,6 +10,11 @@ import org.springframework.data.mongodb.repository.Query;
 public interface OrderRepository
         extends MongoRepository<Order, String> {
 
+    // 批次補齊歷史通知，只讀取登入會員參與的訂單及摘要所需欄位。
+    @Query(value = "{ '_id': { '$in': ?0 }, '$or': [{ 'buyerId': ?1 }, { 'sellerId': ?1 }] }",
+            fields = "{ '_id': 1, 'items.name': 1, 'items.quantity': 1 }")
+    List<Order> findVisibleSummaries(List<String> ids, Long memberId);
+
     // 查詢某位買家的所有訂單，最新訂單排最前面
     List<Order> findByBuyerIdOrderByCreatedAtDesc(Long buyerId);
 

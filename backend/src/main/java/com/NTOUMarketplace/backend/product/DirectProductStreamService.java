@@ -27,6 +27,11 @@ public class DirectProductStreamService {
 
     public record DirectStreamEvent(
             String productId,
+            String name,
+            String desc,
+            List<String> shipping,
+            String image,
+            List<String> tags,
             Integer price,
             Integer quantity,
             String status,
@@ -36,6 +41,11 @@ public class DirectProductStreamService {
             int qty = product.getQuantity() != null ? Math.max(0, product.getQuantity()) : 0;
             return new DirectStreamEvent(
                 product.getId(),
+                product.getName(),
+                product.getDesc(),
+                product.getShipping(),
+                product.getImage(),
+                product.getTags(),
                 product.getPrice(),
                 qty,
                 product.getStatus(),

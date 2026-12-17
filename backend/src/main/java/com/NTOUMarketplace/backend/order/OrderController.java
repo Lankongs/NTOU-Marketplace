@@ -2,6 +2,8 @@
 package com.NTOUMarketplace.backend.order;
 
 import java.util.List;
+import java.util.Map;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import java.util.ArrayList;
 
 import com.NTOUMarketplace.backend.auth.MemberRepository;
@@ -283,6 +285,11 @@ public class OrderController {
         try {
             return orderCreationService.createOrders(request, buyer.id(), buyerName, requestKey);
         } catch (ResponseStatusException ex) {
+            if (ex.getStatusCode().value() == 409) {
+                // 建單交易已回滾，註銷成功後才通知買家可以重新確認。
+                orderCreationService.cancelDeniedAttempt(buyer.id(), requestKey);
+                throw new CheckoutConflict(requestKey, ex);
+            }
             if (ex.getStatusCode().value() == 403) {
                 orderCreationService.cancelDeniedAttempt(buyer.id(), requestKey);
             }
@@ -292,6 +299,23 @@ public class OrderController {
 
 
     // ==========================================
+    private static class CheckoutConflict extends ResponseStatusException {
+        private final String requestKey;
+
+        CheckoutConflict(String requestKey, ResponseStatusException cause) {
+            super(HttpStatus.CONFLICT, cause.getReason(), cause);
+            this.requestKey = requestKey;
+        }
+    }
+
+    @ExceptionHandler(CheckoutConflict.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public Map<String, String> checkoutConflict(CheckoutConflict conflict) {
+        return Map.of("message", conflict.getReason() == null
+                ? "商品資料已變更，請重新確認訂單" : conflict.getReason(),
+                "cancelledRequestKey", conflict.requestKey);
+    }
+
     // 原有功能：查詢購買訂單
     // GET /api/orders/purchases
     // ==========================================
