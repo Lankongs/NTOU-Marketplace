@@ -260,6 +260,9 @@ public class OrderStatusServiceTest {
                 "shipped",
                 setFields.getString("shipmentStatus")
         );
+        assertEquals("completed",setFields.getString("status"));
+        assertEquals(setFields.get("shippedAt"),setFields.get("completedAt"));
+        assertFalse(setFields.containsKey("autoCompleteAt"));
 
         assertNotNull(
                 setFields.get("shippedAt")
@@ -355,6 +358,8 @@ public class OrderStatusServiceTest {
                 "shipped",
                 setFields.getString("shipmentStatus")
         );
+        assertFalse(setFields.containsKey("status"));
+        assertFalse(setFields.containsKey("completedAt"));
 
         assertEquals(
                 "TRACK123456",

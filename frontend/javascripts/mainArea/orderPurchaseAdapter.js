@@ -146,6 +146,12 @@ function normalizeOrder(order) {
 
         // 標記資料來源，避免執行模擬操作
         source: "backend",
+        shippingCode,
+        arrivalNotifiedAt: order.arrivalNotifiedAt ?? null,
+        autoCompleteAt: order.autoCompleteAt ?? null,
+        receiptPausedAt: order.receiptPausedAt ?? null,
+        receiptBlocked: order.receiptBlocked === true,
+        completedAutomatically: order.completedAutomatically === true,
 
         status: order.status ?? "processing",
 

@@ -49,6 +49,17 @@ public class Order {
     private String shipmentStatus;
     private String tracingNumber;
     private Instant shippedAt;
+    private Instant arrivalNotifiedAt;
+    private Instant autoCompleteAt;
+    private Instant receiptPausedAt;
+    private boolean receiptBlocked;
+    private boolean completedAutomatically;
+    public boolean isCompletedAutomatically() { return completedAutomatically; }
+
+    public Instant getArrivalNotifiedAt() { return arrivalNotifiedAt; }
+    public Instant getAutoCompleteAt() { return autoCompleteAt; }
+    public Instant getReceiptPausedAt() { return receiptPausedAt; }
+    public boolean isReceiptBlocked() { return receiptBlocked; }
 
     // 訂單狀態
     private String status = "processing";

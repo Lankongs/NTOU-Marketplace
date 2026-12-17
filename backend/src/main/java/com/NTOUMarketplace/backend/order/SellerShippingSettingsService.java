@@ -24,11 +24,20 @@ public class SellerShippingSettingsService {
     }
 
     // 查詢指定賣家的運費設定
-    // 沒有設定時回傳空 Map，不代表免運費
+    private static final Map<String, Integer> DEFAULTS =
+            Map.of("meet", 0, "seven", 36, "family", 36, "post", 90);
+
+    private Map<String, Integer> effective(Map<String, Integer> fees) {
+        var merged = new java.util.HashMap<>(DEFAULTS);
+        merged.putAll(fees);
+        merged.put("meet", 0);
+        return Map.copyOf(merged);
+    }
+
     public Map<String, Integer> getFees(Long sellerId) {
         return repository.findById(sellerId)
                 .map(SellerShippingSettings::getFees)
-                .orElseGet(Map::of);
+                .map(this::effective).orElse(DEFAULTS);
     }
 
     // 儲存賣家的運費設定
@@ -70,7 +79,7 @@ public class SellerShippingSettingsService {
 
         // 驗證通過後，才交由 Repository 儲存
         SellerShippingSettings settings =
-                new SellerShippingSettings(sellerId, fees);
+                new SellerShippingSettings(sellerId, effective(fees));
 
         return repository.save(settings);
     }

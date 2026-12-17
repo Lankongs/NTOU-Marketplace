@@ -194,11 +194,10 @@ public class OrderStatusMongoTest {
                 afterShipment.get("shippedAt")
         );
 
-        // 第三步：買家確認交易完成
-        statusService.completeOrder(
-                ORDER_ID,
-                BUYER_ID
-        );
+        assertEquals("completed", afterShipment.getString("status"));
+        assertEquals(afterShipment.get("shippedAt"), afterShipment.get("completedAt"));
+        assertThrows(ResponseStatusException.class, () -> statusService.completeOrder(ORDER_ID, BUYER_ID));
+        assertThrows(ResponseStatusException.class, () -> statusService.shipOrder(ORDER_ID, SELLER_ID, null));
 
         Document completed = getSavedOrder();
 

@@ -226,10 +226,11 @@ export function applyPreviewAction(orderId, role, action, options={}) {
     order.paymentStatus='paid'; order.paymentConfirmedAt=timestamp;
   } else if (action==='ship' && role==='seller') {
     if (pending || shipped) throw new Error('目前無法標記出貨');
-    if (!meet && order.paymentStatus!=='paid') throw new Error('必須先確認匯款');
+    if (order.paymentStatus!=='paid') throw new Error('必須先確認收款');
     if (!meet && !String(options.trackingNumber||'').trim()) throw new Error('請填寫寄件編號');
     order.trackingNumber=meet?'':String(options.trackingNumber).trim();
     order.shipmentStatus='shipped'; order.shippedAt=timestamp;
+    if (meet) { order.status='completed'; order.completedAt=timestamp; }
   } else if (action==='complete' && role==='buyer') {
     if (pending || !shipped || order.paymentStatus!=='paid') throw new Error('付款與交付狀態尚未符合完成條件');
     if (options.confirmReceived!==true) throw new Error('請先確認已實際收到商品');
