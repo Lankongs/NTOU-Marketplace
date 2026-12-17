@@ -1,3 +1,4 @@
+import { deliverySummary } from '../mainArea/deliverySummary.js';
 import { api, post } from '../auth/api.js';
 import { methods, fields, labels, request } from './awardFields.mjs';
 
@@ -56,6 +57,12 @@ export async function renderAward(section, product) {
       try {
         const values = Object.fromEntries([...inputs.querySelectorAll('input')].map(i => [i.name, i.value]));
         const body = request(quote, method.value, values);
+        const total = body.confirmedUnitPrice + body.confirmedShippingFee;
+        if (!window.confirm(['請確認得標訂單', ...deliverySummary(body),
+          '運費：NT$ ' + body.confirmedShippingFee, '應付總額：NT$ ' + total].join('\n'))) {
+          submit.disabled = false;
+          return;
+        }
         const order = await post(path + '/orders', body);
         done(order.id);
       } catch (error) {

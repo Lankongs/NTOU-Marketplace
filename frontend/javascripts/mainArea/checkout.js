@@ -1,3 +1,4 @@
+import { deliverySummary } from './deliverySummary.js';
 import { createPreviewOrders } from './orderPreviewStore.js';
 import {
     buildCreateOrderRequest,
@@ -85,9 +86,9 @@ const demo = {
     sellerFees: {
         'demo-a': {
             meet: 0,
-            seven: 60,
-            family: 60,
-            post: 80
+            seven: 36,
+            family: 36,
+            post: 90
         }
     }
 };
@@ -1937,6 +1938,14 @@ submit.addEventListener('click', async () => {
             );
         }
 
+        const shippingDetails = collectCheckoutDrafts().map(draft => {
+            const lines = deliverySummary(draft).map(escapeHTML);
+            return `<div class="rounded-3 bg-light p-2 mb-2 text-break">
+                <strong>配送方式：${lines[0]}</strong>
+                ${lines.slice(1).map(text => `<div>${text}</div>`).join('')}
+            </div>`;
+        });
+
         // 顯示後端正式預覽中的商品明細
         const officialItemDetails = isDemo
             ? ''
@@ -1972,6 +1981,7 @@ submit.addEventListener('click', async () => {
                 return `
                     <div class="mb-3">
                         <strong>${sellerName}</strong>
+                        ${shippingDetails[groupIndex]}
                         <ul class="mb-1">
                             ${itemLines}
                         </ul>
@@ -2002,11 +2012,11 @@ submit.addEventListener('click', async () => {
 
             ${isDemo ? `
                 <ul>
-                    ${sellers.map(group => `
+                    ${sellers.map((group, index) => `
                         <li>
                             ${escapeHTML(group.name)}：
-                            ${METHODS[group.method]}，
                             運費 ${money(group.fees[group.method])}
+                            ${shippingDetails[index]}
                         </li>
                     `).join('')}
                 </ul>

@@ -232,8 +232,8 @@ class TradingMongoTest {
         assertThrows(ResponseStatusException.class, () -> tx.execute(t -> awards.checkout(buyer,id,request)));
         var lifecycle = new OrderStatusService(db);
         lifecycle.confirmPayment(order.getId(),3L);
-        lifecycle.shipOrder(order.getId(),3L,null);
-        assertEquals("completed",lifecycle.completeOrder(order.getId(),2L).getStatus());
+        assertEquals("completed", lifecycle.shipOrder(order.getId(),3L,null).getStatus());
+        assertThrows(ResponseStatusException.class, () -> lifecycle.completeOrder(order.getId(),2L));
     }
 
     @Test void lateAwardAndLegacySoldCannotBypassSuspension() {

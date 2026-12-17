@@ -104,31 +104,16 @@ public class SellerShippingSettingsServiceTest {
         assertEquals(60, fee);
     }
 
-    // 測試 5：沒有設定運費時，必須拒絕結帳
-    @Test
-    void missingShippingFeeShouldFail() {
-
-        when(repository.findById(1001L))
-                .thenReturn(Optional.empty());
-
-        ResponseStatusException exception = assertThrows(
-                ResponseStatusException.class,
-                () -> service.getShippingFee(1001L, "seven")
-        );
-
-        assertEquals(HttpStatus.CONFLICT,
-                exception.getStatusCode());
+    @Test void defaultsApplyWithoutWritingSettings() {
+        when(repository.findById(1001L)).thenReturn(Optional.empty());
+        assertEquals(Map.of("meet",0,"seven",36,"family",36,"post",90), service.getFees(1001L));
+        assertEquals(36, service.getShippingFee(1001L, "seven"));
+        verify(repository, never()).save(any(SellerShippingSettings.class));
     }
 
-    // 測試 6：沒有設定運費時，查詢結果應為空 Map
-    @Test
-    void missingSettingsShouldReturnEmptyMap() {
-
-        when(repository.findById(1001L))
-                .thenReturn(Optional.empty());
-
-        Map<String, Integer> fees = service.getFees(1001L);
-
-        assertTrue(fees.isEmpty());
+    @Test void partialSettingsKeepCustomAndFreeShipping() {
+        when(repository.findById(1001L)).thenReturn(Optional.of(
+                new SellerShippingSettings(1001L, Map.of("seven",0,"family",50,"meet",10))));
+        assertEquals(Map.of("meet",0,"seven",0,"family",50,"post",90),service.getFees(1001L));
     }
 }
