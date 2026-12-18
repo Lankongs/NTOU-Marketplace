@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
+import com.NTOUMarketplace.backend.auth.AsyncDiagSupport;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -15,9 +16,23 @@ public class OrderNotificationStream {
 
     public SseEmitter subscribe(long memberId) {
         var emitter = new SseEmitter(120_000L);
-        emitter.onCompletion(() -> remove(memberId, emitter));
-        emitter.onTimeout(emitter::complete);
-        emitter.onError(error -> remove(memberId, emitter));
+        String sseId = AsyncDiagSupport.nextSseId();
+        long startNanos = System.nanoTime();
+        String sessionHash = AsyncDiagSupport.currentSessionHash();
+        boolean authenticated = AsyncDiagSupport.isCurrentAuthenticated();
+        AsyncDiagSupport.logSse("open", sseId, "authenticated=" + authenticated + " sessionHash=" + sessionHash);
+        emitter.onCompletion(() -> {
+            AsyncDiagSupport.logSse("onCompletion", sseId, "elapsedMs=" + ((System.nanoTime() - startNanos) / 1_000_000L) + " sessionHash=" + sessionHash);
+            remove(memberId, emitter);
+        });
+        emitter.onTimeout(() -> {
+            AsyncDiagSupport.logSse("onTimeout", sseId, "elapsedMs=" + ((System.nanoTime() - startNanos) / 1_000_000L) + " sessionHash=" + sessionHash);
+            emitter.complete();
+        });
+        emitter.onError(error -> {
+            AsyncDiagSupport.logSse("onError", sseId, "elapsedMs=" + ((System.nanoTime() - startNanos) / 1_000_000L) + " error=" + (error == null ? "null" : error.getClass().getSimpleName()) + " sessionHash=" + sessionHash);
+            remove(memberId, emitter);
+        });
 
         subscribers.compute(memberId, (id, connections) -> {
             var active = connections == null ? new CopyOnWriteArrayList<SseEmitter>() : connections;
