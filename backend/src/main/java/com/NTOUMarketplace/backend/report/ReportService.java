@@ -1,6 +1,7 @@
 package com.NTOUMarketplace.backend.report;
 
 import java.time.Instant;
+import com.NTOUMarketplace.backend.order.ReceiptHolds;
 import java.util.List;
 import java.util.UUID;
 import jakarta.annotation.PostConstruct;
@@ -39,6 +40,8 @@ public class ReportService {
         db.indexOps(Report.class).createIndex(new Index().on("reporterId", ASC).on("orderId", ASC)
                 .on("productId", ASC).unique().partial(PartialIndexFilter.of(where("status").is("PENDING")))
                 .named("one_pending_per_relation"));
+        db.indexOps(Report.class).createIndex(new Index().on("orderId", ASC).on("status", ASC)
+                .named("receipt_cases"));
         db.indexOps(Report.class).createIndex(new Index().on("status", ASC).on("createdAt", DESC));
         db.indexOps(DisciplinaryAction.class).createIndex(new Index().on("memberId", ASC).on("createdAt", DESC));
         db.indexOps(TradingStatus.class).createIndex(new Index().on("status", ASC).on("updatedAt", DESC));
@@ -71,6 +74,7 @@ public class ReportService {
                 body.productId() == null ? null : relation.reference(),
                 body.orderId() == null ? null : relation.reference(), body.description().strip(), body.evidenceText().strip(),
                 relation.snapshot(), Instant.now(), "PENDING", null, null, null, null));
+        ReceiptHolds.sync(db, r);
         for (var role : db.find(query(where("role").is("ADMIN")), MemberRepository.Role.class)) {
             notifyMember(role.id(), "REPORT_RECEIVED", "新舉報待審核", "請至案件詳情查閱交易資料與文字證據。", r.id());
         }
@@ -95,6 +99,7 @@ public class ReportService {
                 org.springframework.data.mongodb.core.FindAndModifyOptions.options().returnNew(true), Report.class);
         if (r == null) throw new ResponseStatusException(CONFLICT, "案件已處理或不存在");
         if (r.reporterId() == admin || r.reportedMemberId() == admin) throw new ResponseStatusException(FORBIDDEN);
+        ReceiptHolds.sync(db, r);
         if (!reject) change(r.reportedMemberId(), admin, r.id(), body.decision().name(), r.reviewReason(), now, null);
         if (r.reporterId() > 0) notifyMember(r.reporterId(), reject ? "REPORT_REJECTED" : "REPORT_CONFIRMED",
                 reject ? "舉報已駁回" : "舉報成立", reject ? r.reviewReason() : "案件已由管理員處理。", id);

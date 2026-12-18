@@ -120,10 +120,22 @@ public class OrderStatusController {
     }
 
     // ==========================================
-    // 買家確認交易完成
-    // POST /api/orders/{orderId}/complete
+    // 賣家已自行確認取件或簽收後，通知買家
     // ==========================================
 
+    public record ArrivalRequest(boolean receiptVerified) {}
+
+    @PostMapping("/{orderId}/notify-arrival")
+    public Order notifyArrival(Authentication auth, @PathVariable String orderId,
+                               @RequestBody ArrivalRequest request) {
+        Long sellerId = getCurrentMemberId(auth);
+        if (request == null || !request.receiptVerified()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "請先確認物流已取件或簽收");
+        }
+        return statusService.notifyArrival(orderId, sellerId);
+    }
+
+    // 買家仍可主動確認收貨
     @PostMapping("/{orderId}/complete")
     public Order completeOrder(
             Authentication auth,

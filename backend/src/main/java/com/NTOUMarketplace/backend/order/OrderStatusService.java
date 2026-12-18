@@ -119,9 +119,15 @@ public class OrderStatusService {
                         .and("inventoryRestored").is(false)
         );
 
+        // 同一筆條件更新寫入面交與完成狀態，避免中間狀態及重複結案。
+        query.addCriteria(Criteria.where("shippingCode").is(order.getShippingCode()));
+        Instant handedOverAt = Instant.now();
         Update update = new Update()
                 .set("shipmentStatus", "shipped")
-                .set("shippedAt", Instant.now());
+                .set("shippedAt", handedOverAt);
+        if (isMeetup) {
+            update.set("status", "completed").set("completedAt", handedOverAt);
+        }
 
         // 面交且沒有追蹤碼時，不儲存空字串
         if (!tracking.isBlank()) {
@@ -129,7 +135,8 @@ public class OrderStatusService {
         }
 
         Order updated = updateOrder(query, update);
-        if (updates != null) updates.changed(updated, sellerId, isMeetup ? "賣家已交付商品" : "賣家已出貨");
+        if (isMeetup) return afterCompletion(updated);
+        if (updates != null) updates.changed(updated, sellerId, "賣家已出貨");
         return updated;
     }
 
@@ -163,13 +170,65 @@ public class OrderStatusService {
                 .set("status", "completed")
                 .set("completedAt", Instant.now());
 
-        Order completed = updateOrder(query, update);
+        return afterCompletion(updateOrder(query, update));
+    }
+
+    @Transactional(transactionManager = "mongoTransactionManager")
+    public Order notifyArrival(String orderId, Long sellerId) {
+        validateInput(orderId, sellerId);
+        Order existing = findMemberOrder(orderId, "sellerId", sellerId);
+        if (existing.getArrivalNotifiedAt() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "此訂單已通知到貨，不能重設期限");
+        }
+        if (ReceiptHolds.hasOpenOrConfirmed(mongoTemplate, orderId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "此訂單有待審或成立的舉報，無法啟動倒數");
+        }
+        Instant now = Instant.now();
+        Query request = Query.query(deliveredParcel().and("_id").is(orderId)
+                .and("sellerId").is(sellerId).and("arrivalNotifiedAt").is(null)
+                .and("autoCompleteAt").is(null));
+        Order order = updateOrder(request, new Update().set("arrivalNotifiedAt", now)
+                .set("autoCompleteAt", now.plus(java.time.Duration.ofDays(7))));
+        updates.changed(order, sellerId, "賣家已通知到貨，7 天內如未收貨請至訂單舉報，逾期將自動完成");
+        return order;
+    }
+
+    private static Criteria deliveredParcel() {
+        return Criteria.where("status").is("processing").and("paymentStatus").is("paid")
+                .and("shipmentStatus").is("shipped").and("shippingCode").in("seven","family","post")
+                .and("tracingNumber").regex("\\S")
+                .and("cancelStatus").in(null,"none","rejected")
+                .and("inventoryAdjusted").is(true).and("inventoryRestored").is(false)
+                .and("receiptPausedAt").is(null).and("receiptBlocked").ne(true);
+    }
+
+    static Criteria due(Instant now) {
+        return deliveredParcel().and("arrivalNotifiedAt").lte(now.minus(java.time.Duration.ofDays(7)))
+                .and("autoCompleteAt").lte(now);
+    }
+
+    // 與買家手動完成、舉報共用訂單文件，最後寫入時重新檢查所有條件。
+    public boolean completeIfDue(String orderId) {
+        Instant now = Instant.now();
+        Order completed = mongoTemplate.findAndModify(Query.query(due(now).and("_id").is(orderId)),
+                new Update().set("status","completed").set("completedAt",now)
+                        .set("completedAutomatically", true),
+                FindAndModifyOptions.options().returnNew(true), Order.class);
+        if (completed == null) return false;
+        afterCompletion(completed);
+        return true;
+    }
+
+    private Order afterCompletion(Order completed) {
+        String orderId = completed.getId();
+        String title = completed.isCompletedAutomatically() ? "訂單已自動完成"
+                : "meet".equals(completed.getShippingCode()) ? "面交已完成" : "交易已完成";
         // 只在狀態成功轉換後通知，個別通知失敗不影響已完成的訂單。
         for (Long member : new Long[]{completed.getBuyerId(), completed.getSellerId()}) {
             if (member == null) continue;
             try {
                 mongoTemplate.insert(new Notification("review-open:" + orderId + ":" + member,
-                        member, "REVIEW_OPEN", "交易已完成", "歡迎在訂單完成後 30 天內留下評價。",
+                        member, "REVIEW_OPEN", title, "歡迎在訂單完成後 30 天內留下評價。",
                         Instant.now(), "REVIEW", "pending"));
             } catch (RuntimeException ex) {
                 org.slf4j.LoggerFactory.getLogger(OrderStatusService.class).warn("評價提醒發送失敗", ex);

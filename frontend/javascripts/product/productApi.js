@@ -138,6 +138,18 @@ export async function relistProduct(id) {
 }
 
 /**
+ * 刪除商品（DELETE /api/products/{id}）。
+ */
+export async function deleteProduct(id) {
+  if (typeof id !== "string" || !id.trim()) {
+    throw new Error("缺少商品 ID。");
+  }
+  return requestWithCsrf(`${PRODUCTS_PATH}/${encodeURIComponent(id.trim())}`, {
+    method: "DELETE",
+  });
+}
+
+/**
  * 對競標商品送出出價（POST /api/products/{id}/bids）。
  */
 export async function placeBid(id, amount) {

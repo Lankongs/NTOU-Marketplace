@@ -292,3 +292,8 @@ export async function completeOrder(orderId) {
         `${ORDERS_PATH}/${encodeURIComponent(validId)}/complete`
     );
 }
+
+export function notifyArrival(orderId) {
+    const id = validateOrderId(orderId);
+    return post(`${ORDERS_PATH}/${encodeURIComponent(id)}/notify-arrival`, { receiptVerified: true });
+}

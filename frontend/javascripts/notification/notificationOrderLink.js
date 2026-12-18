@@ -29,7 +29,7 @@ export function getNotificationOrderId(notification) {
     if (
         !notification ||
         typeof notification !== "object" ||
-        ![ORDER_NOTIFICATION_TYPE, "PURCHASE_UPDATED", "SALE_UPDATED"].includes(notification.type)
+        ![ORDER_NOTIFICATION_TYPE, "PURCHASE_UPDATED", "SALE_UPDATED", "AUCTION_WON"].includes(notification.type)
     ) {
         return null;
     }
@@ -51,6 +51,7 @@ export function getNotificationOrderId(notification) {
     //
     // 僅接受後端目前使用的 PRODUCT 格式。
     if (
+        notification.type === ORDER_NOTIFICATION_TYPE &&
         notification.targetType === "PRODUCT" &&
         typeof notification.id === "string" &&
         notification.id.startsWith(ORDER_ID_PREFIX)
@@ -72,7 +73,7 @@ export function getNotificationOrderId(notification) {
  */
 export function canOpenNotificationOrder(notification) {
 
-    return Boolean(winnerUrl(notification)) || notification?.targetType === "REVIEW" || Boolean(reportUrl(notification)) || getNotificationOrderId(notification) !== null;
+    return Boolean(auctionProductUrl(notification)) || Boolean(winnerUrl(notification)) || notification?.targetType === "REVIEW" || Boolean(reportUrl(notification)) || getNotificationOrderId(notification) !== null;
 }
 
 /**
@@ -83,6 +84,7 @@ export function canOpenNotificationOrder(notification) {
  */
 export function getNotificationOrderUrl(notification) {
 
+    if (auctionProductUrl(notification)) return auctionProductUrl(notification);
     if (winnerUrl(notification)) return winnerUrl(notification);
     const report = reportUrl(notification);
     if (report) return report;
@@ -105,7 +107,7 @@ export function getNotificationOrderUrl(notification) {
 
     url.searchParams.set(
         "view",
-        notification.type === "PURCHASE_UPDATED" ? "purchase" : "sales"
+        ["PURCHASE_UPDATED", "AUCTION_WON"].includes(notification.type) ? "purchase" : "sales"
     );
 
     url.searchParams.set(
@@ -144,6 +146,13 @@ function reportUrl(notification) {
     return notification?.targetType === "REPORT" ? "./myReports.html" : null;
 }
 
+function auctionProductUrl(notification) {
+    const id = notification?.targetId;
+    if (notification?.targetType !== "PRODUCT" || typeof id !== "string" || !id.trim()) return null;
+    return ["BID_PLACED", "BID_UPDATED", "AUCTION_LOST", "AUCTION_ENDED"].includes(notification.type)
+        ? "./cardInfo.html?id=" + encodeURIComponent(id.trim()) : null;
+}
+
 function winnerUrl(notification) {
     return notification?.type === "AUCTION_WON" && notification.targetType === "PRODUCT" && notification.targetId
         ? "./checkout.html?auction=" + encodeURIComponent(notification.targetId)
@@ -155,7 +164,14 @@ export function orderNoticeText(notification, compact = false) {
     const id = getNotificationOrderId(notification);
     const content = notification.content || '';
     const title = notification.title || '通知';
-    if (!id) return { title, content };
+    if (winnerUrl(notification)) {
+        const message = content.replace(/，請直接前往結帳填寫配送資料。$/u, "。");
+        return { title, content: message + "請於得標後 72 小時內下單，逾時將送交管理員確認，仍可補下單。" };
+    }
+    if (notification.type === "BID_PLACED") {
+        return { title, content: content.replace(/^你的商品「(.*)」有新的出價，請直接前往結帳填寫配送資料。$/su, "「$1」有新出價。") };
+    }
+    if (!id || notification.type === "AUCTION_WON") return { title, content };
 
     const actor = notification.type === 'PURCHASE_UPDATED' ? '賣家' : '買家';
     const number = compact ? '#' + id.slice(-8).toUpperCase() : id;

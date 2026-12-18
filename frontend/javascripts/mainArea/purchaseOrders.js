@@ -1,3 +1,4 @@
+import { receiptNotice } from './receipt.js';
 import { ORDER_NOTIFICATIONS_CHANGED } from '../notification/notificationMenu.js';
 import { getPreviewOrders, applyPreviewAction, hasRequestedCancellation, PREVIEW_EVENT } from './orderPreviewStore.js';
 import {
@@ -143,6 +144,7 @@ function renderOrder(order) {
     <div class="purchase-order-detail border-top pt-3 mt-3" id="detail-${order.id}">
       ${order.isSharedDemo ? '' : `<a class="btn btn-outline-danger btn-sm mb-3" href="./myReports.html?orderId=${encodeURIComponent(order.id)}">舉報賣家</a>`}
       ${order.source === 'backend' && !order.isSharedDemo ? `<a class="btn btn-outline-secondary btn-sm mb-3" href="./messages.html?orderId=${encodeURIComponent(order.id)}">聯絡賣家</a>` : ''}
+      ${receiptNotice(order)}
       <h5 class="h6 fw-bold">商品明細</h5>
       ${items}
       <h5 class="h6 fw-bold mt-4">運送與付款資訊</h5>

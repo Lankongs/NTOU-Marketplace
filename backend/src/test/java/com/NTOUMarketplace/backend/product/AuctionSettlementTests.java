@@ -101,7 +101,7 @@ class AuctionSettlementTests extends MongoIntegrationTest {
                 .append("bidIncrement", 50)
                 .append("highestBidderId", winnerId)
                 .append("bidCount", 2)
-                .append("participantIds", List.of(winnerId))
+                .append("participantIds", List.of(winnerId, 900000001L, 900000001L))
                 .append("endTime", Instant.now().minus(Duration.ofMinutes(1))),
 
             new Document("_id", "settle-no-bids")
@@ -134,6 +134,9 @@ class AuctionSettlementTests extends MongoIntegrationTest {
         assertEquals("delisted", productRepository.findById("settle-no-bids").orElseThrow().getStatus());
         assertEquals("selling", productRepository.findById("settle-still-open").orElseThrow().getStatus());
 
+        var loserNotifs = notifications.getNotifications(900000001L);
+        assertEquals(1, loserNotifs.size());
+        assertEquals("AUCTION_LOST", loserNotifs.get(0).getType());
         var winnerNotifs = notifications.getNotifications(winnerId);
         assertEquals(1, winnerNotifs.size());
         assertEquals(NotificationType.AUCTION_WON.name(), winnerNotifs.get(0).getType());

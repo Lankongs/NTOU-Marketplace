@@ -111,6 +111,11 @@ export function normalizeSalesOrder(order) {
     return {
         // 標記來源，避免與前端模擬交易混淆
         source: "backend",
+        arrivalNotifiedAt: order.arrivalNotifiedAt ?? null,
+        autoCompleteAt: order.autoCompleteAt ?? null,
+        receiptPausedAt: order.receiptPausedAt ?? null,
+        receiptBlocked: order.receiptBlocked === true,
+        completedAutomatically: order.completedAutomatically === true,
 
         id: order.id,
         buyerId: order.buyerId,

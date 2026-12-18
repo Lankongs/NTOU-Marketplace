@@ -30,6 +30,12 @@ export function initShippingSettings() {
     );
 
     let currentFees = {};
+    const hint = document.querySelector('#shipping-settings-form .small.text-muted');
+    if (hint) hint.textContent = '預設運費：面交 0 元、超商 36 元、郵寄 90 元。面交固定免運，其餘可自行修改。';
+    for (const [code, amount] of Object.entries({seven:36, family:36, post:90})) {
+        const field = document.getElementById('shipping-fee-' + code);
+        if (field) field.placeholder = '預設 ' + amount + ' 元';
+    }
 
     // ======================================
     // 顯示操作結果

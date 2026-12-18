@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -49,6 +50,8 @@ class NotificationHttpTests {
     static class TestConfig {
         @Bean MemberRepository memberRepository() { return mock(MemberRepository.class); }
         @Bean OrderRepository orders() { return mock(OrderRepository.class); }
+        // 新版通知會補查得標訂單，仍以 Mock 隔離資料庫。
+        @Bean MongoTemplate mongoTemplate() { return mock(MongoTemplate.class); }
         @Bean NotificationRepository notifications() { return mock(NotificationRepository.class); }
     }
 

@@ -34,6 +34,10 @@ public class OrderNotificationStream {
         broadcast(sellerId, "order-placed");
     }
 
+    public void auctionChanged(long memberId) {
+        broadcast(memberId, "auction-changed");
+    }
+
     public void orderChanged(long memberId) {
         broadcast(memberId, "order-changed");
     }

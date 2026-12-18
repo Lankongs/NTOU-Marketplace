@@ -1,6 +1,7 @@
 
 package com.NTOUMarketplace.backend.order;
 
+import com.NTOUMarketplace.backend.product.AuctionAward;
 import com.NTOUMarketplace.backend.product.Product;
 
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -32,6 +33,15 @@ public class OrderInventoryService {
                 FindAndModifyOptions.options().returnNew(true), Product.class);
         if (p == null) throw new ResponseStatusException(HttpStatus.CONFLICT,"得標商品已下單或狀態變更");
         return p;
+    }
+
+    public void markAwardOrdered(String productId, Long buyerId, String orderId) {
+        if (productId == null || buyerId == null || orderId == null) return;
+        mongoTemplate.updateFirst(
+            Query.query(Criteria.where("_id").is(productId).and("buyerId").is(buyerId).and("orderId").is(null)),
+            new Update().set("orderId", orderId),
+            AuctionAward.class
+        );
     }
 
     // 安全扣除指定商品的庫存

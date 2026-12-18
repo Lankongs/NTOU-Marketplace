@@ -98,6 +98,9 @@ public class AwardCheckout {
         var result = db.updateFirst(query(where("_id").is(a.id()).and("orderId").is(null)
                 .and("buyerId").is(buyer.id())), new Update().set("orderId", order.getId()), AuctionAward.class);
         if (result.getModifiedCount() != 1) throw new ResponseStatusException(CONFLICT, "資格已使用");
+        var productClaim = db.updateFirst(query(where("_id").is(p.getId()).and("auctionOrdered").ne(true)),
+                new Update().set("auctionOrdered", true), Product.class);
+        if (productClaim.getModifiedCount() != 1) throw new ResponseStatusException(CONFLICT, "得標商品已下單");
         db.insert(OrderNotificationOutbox.create(order.getId(), seller.id(), p.getId(), p.getName()));
         return order;
     }

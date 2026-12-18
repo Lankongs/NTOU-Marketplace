@@ -1,5 +1,10 @@
 import { api } from '../auth/api.js';
-import { delistProduct, fetchMyProducts, relistProduct } from "../product/productApi.js";
+import {
+  deleteProduct as deleteProductApi,
+  delistProduct,
+  fetchMyProducts,
+  relistProduct,
+} from "../product/productApi.js";
 import {
   escapeHTML,
   formatDateTime,
@@ -16,6 +21,7 @@ let requestVersion = 0;
 let isLoading = false;
 let loadError = null;
 const pendingStatusIds = new Set();
+const pendingDeleteIds = new Set();
 
 function showListStatus(message, { isError = false, showRetry = false } = {}) {
   const cardsArea = document.getElementById("self-cards-area");
@@ -153,12 +159,66 @@ async function toggleProductStatus(productId, buttonEl) {
   }
 }
 
-// TODO：待串接後端刪除商品 API
-function deleteProduct(productId) {
-  const target = myProducts.find((c) => String(c.id) === String(productId));
+/**
+ * 串接後端刪除商品 API（DELETE /api/products/{id}），僅允許刪除已下架或已售出商品，
+ * 並於送出前進行兩次確認。
+ */
+async function deleteProduct(productId, buttonEl) {
+  const idKey = String(productId);
+  if (pendingDeleteIds.has(idKey)) return;
+
+  const target = myProducts.find((c) => String(c.id) === idKey);
   if (!target) return;
 
-  alert("商品刪除 API 尚未串接。");
+  if (!isSoldProduct(target) && target.status !== "delisted") {
+    alert("販售中的商品不可刪除，請先下架。");
+    return;
+  }
+
+  const productName = target.name || "此商品";
+  if (!confirm(`確定要刪除商品「${productName}」嗎？`)) return;
+  if (!confirm(`再次確認：刪除「${productName}」後將無法復原，確定要永久刪除嗎？`)) return;
+
+  pendingDeleteIds.add(idKey);
+  if (buttonEl) {
+    buttonEl.disabled = true;
+    buttonEl.textContent = "刪除中…";
+  }
+
+  let shouldReload = false;
+  let redirected = false;
+  try {
+    await deleteProductApi(target.id);
+    myProducts = myProducts.filter((p) => String(p.id) !== idKey);
+  } catch (error) {
+    if (error?.status === 401) {
+      redirected = true;
+      alert("請先登入後再刪除商品。");
+      window.location.assign("./login.html");
+      return;
+    }
+    if (error?.status === 409) {
+      alert(error.message || "目前無法刪除此商品，將重新載入最新列表。");
+      shouldReload = true;
+    } else if (error?.status === 404) {
+      alert(error.message || "此商品已不存在，將重新載入最新列表。");
+      shouldReload = true;
+    } else {
+      const message =
+        error instanceof TypeError
+          ? "無法連線至伺服器，請確認 Spring Boot 後端仍在執行。"
+          : error.message || "刪除商品失敗，請稍後再試。";
+      alert(message);
+    }
+  } finally {
+    pendingDeleteIds.delete(idKey);
+    if (redirected) return;
+    if (shouldReload) {
+      loadMyProducts();
+    } else {
+      renderSelfCards();
+    }
+  }
 }
 
 /**
@@ -208,8 +268,10 @@ export function renderSelfCards() {
   filtered.forEach((product) => {
     const isSold = isSoldProduct(product);
     const isDelisted = !isSold && product.status === "delisted";
+    const isSelling = !isSold && !isDelisted;
     const closed = isDelisted && product.type === "auction" && (product.auctionClosed || product.highestBidderId || Date.parse(product.endTime) <= Date.now());
     const isStatusBusy = pendingStatusIds.has(String(product.id));
+    const isDeleteBusy = pendingDeleteIds.has(String(product.id));
 
     const col = document.createElement("div");
     col.className = "col";
@@ -266,8 +328,8 @@ export function renderSelfCards() {
                 <path d="${isDelisted ? 'M2 12Q6 4 12 4T22 12Q18 20 12 20T2 12Z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0' : isSold ? 'M4 12l5 5L20 6' : 'M3 3l18 18M9 4.5Q17 2 22 12q-1 2-3 4M6 6.5Q3.5 9 2 12q5 10 14 7M10 10a3 3 0 0 0 4 4'}"/>
               </svg>${isDelisted ? "重新上架" : isSold ? "已售出" : "下架"}`}
             </button>
-            <button type="button" class="btn btn-outline-danger btn-sm btn-delete" data-id="${safeId}" title="刪除商品">
-              刪除
+            <button type="button" class="btn btn-outline-danger btn-sm btn-delete" data-id="${safeId}" ${isSelling || isDeleteBusy ? `disabled title="${isSelling ? "販售中商品無法刪除，請先下架" : "處理中"}"` : 'title="刪除商品"'}>
+              ${isDeleteBusy ? "刪除中…" : "刪除"}
             </button>
           </div>
         </div>
@@ -279,7 +341,8 @@ export function renderSelfCards() {
     col.querySelector(".btn-edit").addEventListener("click", () => openEditModal(product));
     const toggleBtn = col.querySelector(".btn-toggle-status");
     toggleBtn.addEventListener("click", () => toggleProductStatus(product.id, toggleBtn));
-    col.querySelector(".btn-delete").addEventListener("click", () => deleteProduct(product.id));
+    const deleteBtn = col.querySelector(".btn-delete");
+    deleteBtn.addEventListener("click", () => deleteProduct(product.id, deleteBtn));
 
     cardsArea.appendChild(col);
   });

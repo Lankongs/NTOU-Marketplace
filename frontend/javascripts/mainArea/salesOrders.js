@@ -1,3 +1,4 @@
+import { receiptNotice, canNotifyArrival } from './receipt.js';
 
 import {
     getPreviewOrders,
@@ -11,6 +12,7 @@ import {
     fetchSalesOrders,
     confirmOrderPayment,
     shipOrder,
+    notifyArrival,
     cancelOrder,
     respondOrderCancellation
 } from './orderApi.js';
@@ -166,7 +168,7 @@ const money = value =>
     `NT$${Number(value || 0).toLocaleString('zh-TW')}`;
 
 function isMeet(order) {
-    return order.shippingMethod === '校內面交';
+    return order.shippingCode === 'meet' || order.shippingMethod === '校內面交';
 }
 
 function subtotal(order) {
@@ -497,12 +499,16 @@ function details(order) {
                 );
             }
 
+            if (canNotifyArrival(order)) {
+                buttons += actionButton(order, 'arrival', '通知到貨', 'btn-primary');
+            }
+
             if (!shippingDone) {
                 buttons += actionButton(
                     order,
                     'ship',
                     isMeet(order)
-                        ? '確認已交付'
+                        ? '確認交付並完成訂單'
                         : '確認已寄出',
                     'btn-primary',
                     !paymentDone
@@ -581,6 +587,7 @@ function details(order) {
             id="sales-detail-${escapeHtml(order.id)}">
       ${order.isSharedDemo ? '' : `<a class="btn btn-outline-danger btn-sm mb-3" href="./myReports.html?orderId=${encodeURIComponent(order.id)}">舉報買家</a>`}
       ${order.source === 'backend' && !order.isSharedDemo ? `<a class="btn btn-outline-secondary btn-sm mb-3" href="./messages.html?orderId=${encodeURIComponent(order.id)}">聯絡買家</a>` : ''}
+      ${receiptNotice(order)}
 
             <h5 class="h6 fw-bold">
                 商品明細
@@ -918,7 +925,7 @@ function openConfirm(order, action) {
 
         if (order.paymentStatus !== 'paid') {
             return notice(
-                '請先確認收到匯款。',
+                '請先確認已收款。',
                 true
             );
         }
@@ -937,7 +944,7 @@ function openConfirm(order, action) {
         }
 
         description = isMeet(order)
-            ? '請確認已實際將商品交給買家。確認後無法透過一般流程取消。'
+            ? '請確認已收款，且已當面將商品交給買家。確認後訂單會立即完成，雙方可開始評價，無法再透過一般流程取消。'
             : `請確認商品已寄出，寄件編號為「${tracking}」。確認後無法透過一般流程取消。`;
 
     } else if (action === 'request-cancel') {
@@ -996,6 +1003,7 @@ function openConfirm(order, action) {
         'sales-action-confirm'
     );
 
+    button.textContent = action === 'ship' && isMeet(order) ? '確認交付並完成訂單' : '確認';
     button.className =
         `btn ${
             action === 'approve' ||
@@ -1122,7 +1130,9 @@ async function handleBackendSalesAction(order, action) {
                 true
             );
         } else {
-            notice('訂單狀態已更新。');
+            notice(action === 'ship' && isMeet(order)
+                ? '面交已完成，請至「已完成」查看訂單。'
+                : '訂單狀態已更新。');
         }
 
     } catch (error) {
@@ -1240,6 +1250,10 @@ function completeAction(event) {
         }
 
         order.shipmentStatus = 'shipped';
+        if (isMeet(order)) {
+            order.status = 'completed';
+            order.completedAt = order.shippedAt = new Date().toISOString();
+        }
 
         order.trackingNumber = isMeet(order)
             ? ''
@@ -1393,7 +1407,7 @@ function init() {
 
     // 訂單展開與操作按鈕
     document.getElementById('sales-order-list')
-        ?.addEventListener('click', event => {
+        ?.addEventListener('click', async event => {
 
             const toggle = event.target.closest(
                 '[data-sales-toggle]'
@@ -1426,6 +1440,27 @@ function init() {
 
             
             if (order && !backendActionBusy) {
+                if (button.dataset.salesAction === 'arrival') {
+                    if (!canNotifyArrival(order)) return;
+                    const message = '請先查詢物流，確認買家已取件或簽收。僅送達超商不算取件。\n' +
+                        '送出後將通知買家，7 天後若無異議將自動完成訂單。無法重複通知。\n' +
+                        '已確認買家取件或簽收，確定通知到貨？';
+                    if (!window.confirm(message)) return;
+                    backendActionBusy = true;
+                    button.disabled = true;
+                    try {
+                        await notifyArrival(order.id);
+                        await loadBackendOrders();
+                        notice('已通知買家，7 天倒數已開始。');
+                    } catch (error) {
+                        await loadBackendOrders(true);
+                        notice(error.message || '通知失敗，請重新確認訂單狀態。', true);
+                    } finally {
+                        backendActionBusy = false;
+                        button.disabled = false;
+                    }
+                    return;
+                }
                 openConfirm(
                     order,
                     button.dataset.salesAction
