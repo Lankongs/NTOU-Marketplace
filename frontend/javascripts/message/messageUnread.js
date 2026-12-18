@@ -37,11 +37,8 @@ export function initMessageUnread(chatButton, chatPage) {
     if (document.hidden) polling.pause();
     else resume();
   });
-  window.addEventListener("pagehide", () => polling.pause());
-  // 從瀏覽器快取返回時，等會員模組重新確認 Session 再開始查詢。
-  window.addEventListener("pageshow", event => {
-    if (event.persisted) setMessageUnreadMember(null);
-  });
+  // 快取返回前先清除紅點及舊查詢，避免 visibilitychange 提前恢復輪詢。
+  window.addEventListener("pagehide", () => setMessageUnreadMember(null));
   resume();
 }
 

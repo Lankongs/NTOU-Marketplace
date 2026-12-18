@@ -8,11 +8,14 @@ function setupMember() {
   const logout = document.querySelector('#logout-button');
   const message = document.querySelector('#auth-message');
   let loggedIn = false;
+  let revision = 0;
   async function refreshMember() {
+    const version = ++revision;
     const admin = document.getElementById('admin-entry');
     admin?.remove();
     try {
-      const { user } = await api('/api/auth/me');
+      const { user } = await api('/api/auth/me', { cache: 'no-store' });
+      if (version !== revision) return;
       const account = document.createElement('span');
       const nickname = document.createElement('span');
       account.textContent = account.title = '帳號　' + user.account;
@@ -36,6 +39,7 @@ function setupMember() {
         document.querySelector('.market-actions').append(li);
       }
     } catch (error) {
+      if (version !== revision) return;
       if (error.status === 401) setMessageUnreadMember(null);
       loggedIn = false;
       window.bootstrap?.Dropdown.getInstance(button)?.hide();
@@ -59,6 +63,16 @@ function setupMember() {
     catch (error) { message.textContent = error.message; message.hidden = false; logout.disabled = false; }
   });
   refreshMember();
+  // 舊的會員查詢不能在快取返回後更新登入狀態。
+  window.addEventListener('pagehide', () => {
+    revision++;
+    loggedIn = false;
+    label.textContent = '登入';
+    logout.hidden = true;
+    delete button.dataset.bsToggle;
+    button.classList.remove('dropdown-toggle');
+    document.getElementById('admin-entry')?.remove();
+  });
   window.addEventListener('pageshow', event => { if (event.persisted) refreshMember(); });
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setupMember);

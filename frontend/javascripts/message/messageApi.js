@@ -35,10 +35,13 @@ async function request(path, options = {}) {
 }
 
 // Session 變更時重新取得 CSRF，重試仍沿用同一份訊息。
-async function write(path, method, data) {
+async function write(path, method, data, canWrite = () => true) {
   const body = JSON.stringify(data);
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (!canWrite()) throw new DOMException("登入狀態待確認", "AbortError");
     const csrf = await request("/api/auth/csrf");
+    // 離開頁面後不可使用新 Session 的 CSRF 重送原帳號的請求。
+    if (!canWrite()) throw new DOMException("登入狀態待確認", "AbortError");
     try {
       return await request(path, {
         method, body,
@@ -65,10 +68,10 @@ export function unread(peerId, signal) {
   return request(base + "/unread" + (peerId ? "?" + new URLSearchParams({ peerId }) : ""), { signal });
 }
 
-export function sendMessage(peerId, data) {
-  return write(base + "/with/" + peerId, "POST", data);
+export function sendMessage(peerId, data, canWrite) {
+  return write(base + "/with/" + peerId, "POST", data, canWrite);
 }
 
-export function markRead(peerId, messageIds) {
-  return write(base + "/with/" + peerId + "/read", "PATCH", { messageIds });
+export function markRead(peerId, messageIds, canWrite) {
+  return write(base + "/with/" + peerId + "/read", "PATCH", { messageIds }, canWrite);
 }

@@ -48,6 +48,17 @@ test("持續 403 只重試一次，保留非 JSON 錯誤狀態", async t => {
   assert.equal(calls.mock.callCount(), 4);
 });
 
+test("舊傳送取得 CSRF 時已離開頁面，不再送出 POST", async t => {
+  let active = true;
+  const calls = t.mock.method(globalThis, "fetch", async path => {
+    assert.equal(path, "/api/auth/csrf");
+    active = false;
+    return json(csrf);
+  });
+  await assert.rejects(api.sendMessage(2, { content: "舊草稿" }, () => active), { name: "AbortError" });
+  assert.equal(calls.mock.callCount(), 1);
+});
+
 // 只模擬聊天室使用的 DOM 操作，不載入導覽列或連線實際後端。
 class NodeStub {
   style = {};
@@ -129,6 +140,98 @@ test("商品與訂單入口使用後端確認的對象，首次及既有對話�
   nodes.peers.children[0].onclick();
   await tick();
   assert.equal(paths.filter(path => path === "/api/messages/with/2").length, 2);
+});
+
+test("BFCache 同帳號須先驗證，保留草稿、訊息與捲動，輪詢只恢復一次", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const check = Promise.withResolvers();
+  let auth = 0, reads = 0;
+  const { nodes, events } = await page(t, path => {
+    if (path === "/api/auth/me") return ++auth === 1 ? json({ user: { id: 1 } }) : check.promise;
+    if (path.endsWith("/with/2")) return json({ peer: peer(2), items: [message("a")], latestCursor: "a" });
+    if (path.endsWith("?after=a")) { reads++; return json({ items: [], latestCursor: "a" }); }
+  });
+  type(nodes, "草稿");
+  nodes.history.scrollTop = 42;
+  const original = nodes.messages.children[0];
+  events.pagehide({ persisted: true });
+  assert.equal(nodes.chat.style.visibility, "hidden");
+  assert.equal(nodes.chat.inert, true);
+  events.visibilitychange();
+  events.pageshow({ persisted: true });
+  events.pageshow({ persisted: true });
+  t.mock.timers.tick(1000); await tick();
+  assert.equal(auth, 2);
+  assert.equal(reads, 0);
+  check.resolve(json({ user: { id: 1 } })); await tick();
+  assert.equal(nodes.chat.inert, false);
+  assert.equal(nodes.content.value, "草稿");
+  assert.equal(nodes.messages.children[0], original);
+  assert.equal(nodes.history.scrollTop, 42);
+  t.mock.timers.tick(0); await tick();
+  assert.equal(reads, 1);
+});
+
+test("BFCache 改帳號清空舊資料及入口，延遲 POST 不污染新頁", async t => {
+  let auth = 0;
+  const pending = Promise.withResolvers();
+  const { nodes, events, redirects } = await page(t, (path, options) => {
+    if (path === "/api/auth/me") return json({ user: { id: ++auth === 1 ? 1 : 3 } });
+    if (path.endsWith("/with/2") && options.method === "POST") return pending.promise;
+    if (path.endsWith("/with/2")) return json({ peer: peer(2), items: [message("old")] });
+  });
+  type(nodes, "舊草稿");
+  const sending = submit(nodes);
+  await tick();
+  events.pagehide({ persisted: true });
+  events.pageshow({ persisted: true });
+  await tick();
+  assert.deepEqual(redirects, ["./messages.html"]);
+  assert.equal(nodes.content.value, "");
+  assert.equal(nodes.messages.children.length, 0);
+  assert.equal(nodes.peers.children.length, 0);
+  pending.resolve(json(message("late", 1, 2), 201));
+  await sending;
+  assert.equal(nodes.messages.children.length, 0);
+  assert.equal(nodes.chat.inert, true);
+});
+
+test("BFCache Session 失效清除舊資料並前往登入", async t => {
+  let auth = 0;
+  const { nodes, events, redirects } = await page(t, path => {
+    if (path === "/api/auth/me") return ++auth === 1 ? json({ user: { id: 1 } }) : json({}, 401);
+    if (path.endsWith("/with/2")) return json({ peer: peer(2), items: [message("old")] });
+  });
+  type(nodes, "草稿");
+  events.pagehide({ persisted: true });
+  events.pageshow({ persisted: true });
+  await tick();
+  assert.equal(nodes.content.value, "");
+  assert.equal(nodes.messages.children.length, 0);
+  assert.deepEqual(redirects, ["./login.html"]);
+});
+
+test("BFCache 驗證網路失敗保持鎖定，可再次驗證後恢復", async t => {
+  let auth = 0, posts = 0;
+  const { nodes, events } = await page(t, (path, options) => {
+    if (path === "/api/auth/me") {
+      if (++auth === 2) return Promise.reject(new TypeError("offline"));
+      return json({ user: { id: 1 } });
+    }
+    if (options.method === "POST") posts++;
+    if (path.endsWith("/with/2")) return json({ peer: peer(2), items: [] });
+  });
+  type(nodes, "草稿");
+  events.pagehide({ persisted: true });
+  events.pageshow({ persisted: true });
+  await tick();
+  assert.equal(nodes.chat.style.visibility, "hidden");
+  assert.equal(nodes["chat-session-retry"].hidden, false);
+  await submit(nodes);
+  assert.equal(posts, 0);
+  await nodes["chat-session-retry"].onclick();
+  assert.equal(nodes.chat.style.visibility, "");
+  assert.equal(nodes.content.value, "草稿");
 });
 
 test("商品入口可開啟既有紀錄，開啟時不自動傳送", async t => {

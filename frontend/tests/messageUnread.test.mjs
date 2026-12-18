@@ -57,6 +57,9 @@ test("登入才同步，背景暫停，返回頁面重新查詢，登出後清�
   fire("visibilitychange");
   assert.equal(await advance(), 2);
   fire("pagehide");
+  assert.equal(dot.hidden, true);
+  fire("visibilitychange");
+  assert.equal(await advance(5000), 2);
   fire("pageshow", { persisted: true });
   assert.equal(await advance(5000), 2);
   module.setMessageUnreadMember(1);

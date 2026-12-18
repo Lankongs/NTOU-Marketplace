@@ -172,6 +172,7 @@ export function initNotificationMenu() {
     let pending = null;
     let disposed = false;
     let revision = 0;
+    let lifecycle = 0;
 
     // ======================================
     // 3. 關閉通知小選單
@@ -488,9 +489,10 @@ export function initNotificationMenu() {
         }
 
         orderStream = new EventSource('/api/notifications/order-stream');
+        const stream = orderStream;
         for (const eventName of ['ready', 'order-placed', 'order-changed', 'auction-changed', 'chat-message']) {
             orderStream.addEventListener(eventName, () => {
-                if (disposed) return;
+                if (disposed || !pageActive || stream !== orderStream) return;
 
                 // 聊天事件只刷新通知，避免訂單頁也重新查詢。
                 window.dispatchEvent(new Event(eventName === 'chat-message'
@@ -508,6 +510,7 @@ export function initNotificationMenu() {
     }
 
     async function refresh(quiet = false) {
+        if (!pageActive) return;
 
         // 前一次請求尚未完成時，
         // 不重複送出請求。
@@ -524,6 +527,7 @@ export function initNotificationMenu() {
         }
 
         const requestRevision = revision;
+        const requestLifecycle = lifecycle;
 
         pending = (async () => {
 
@@ -534,6 +538,7 @@ export function initNotificationMenu() {
 
                 if (
                     !disposed &&
+                    pageActive &&
                     button.isConnected &&
                     requestRevision === revision
                 ) {
@@ -576,7 +581,8 @@ export function initNotificationMenu() {
                 }
 
             } finally {
-
+                // 跨頁返回後，舊查詢不可解除新查詢的鎖定。
+                if (requestLifecycle !== lifecycle) return;
                 body.removeAttribute(
                     'aria-busy'
                 );
@@ -677,7 +683,15 @@ export function initNotificationMenu() {
 
     window.addEventListener('pagehide', () => {
         pageActive = false;
+        revision++;
+        lifecycle++;
+        pending = null;
+        liveRefreshQueued = false;
         closeOrderStream();
+        close();
+        badge.hidden = true;
+        button.setAttribute('aria-label', '通知');
+        showMessage('正在確認登入狀態…');
     }, options);
 
     window.addEventListener(
@@ -687,6 +701,7 @@ export function initNotificationMenu() {
 
             if (event.persisted) {
                 close();
+                // GET 通知本身驗證目前 Session 成功後才重新建立 SSE。
                 refresh();
             }
 
@@ -703,6 +718,7 @@ export function initNotificationMenu() {
         button,
 
         update(notifications) {
+            if (!pageActive) return;
 
             // 忽略較早的 API 結果
             revision++;

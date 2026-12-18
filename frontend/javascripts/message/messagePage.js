@@ -15,6 +15,11 @@ let listChanged = false;
 let sessionExpired = false;
 let previousCounts = new Map();
 let listTicks = 0;
+let locked = false;
+let generation = 0;
+let verifying = false;
+let listRequest;
+let listLoaded = false;
 const polling = createPolling(sync, error => {
   status("list-status", failure(error) + (error.status === 401 ? "" : " 將自動重試。"));
 });
@@ -40,6 +45,8 @@ function time(value) {
 function failure(error) {
   if (error.name === "TimeoutError") return "請求逾時，請稍後重試。";
   if (error.status === 401) {
+    lockSession();
+    clearSession();
     setMessageUnreadMember(null);
     sessionExpired = true;
     polling.pause();
@@ -48,6 +55,89 @@ function failure(error) {
   }
   if (error.status === 403) return "驗證失敗，請重新整理頁面。";
   return error.status ? error.message : "連線失敗，請稍後重試。";
+}
+
+function allowed(version = generation) {
+  return !locked && !sessionExpired && version === generation;
+}
+
+// 離開前隱藏私人資料，避免瀏覽器快取在重新驗證前顯示舊畫面。
+function lockSession() {
+  locked = true;
+  verifying = false;
+  generation++;
+  countVersion++;
+  polling.pause();
+  listRequest?.abort();
+  contextRequest?.abort();
+  active?.controller.abort();
+  if (active) active.loading = false;
+  listBusy = false;
+  byId("chat").inert = true;
+  byId("chat").style.visibility = "hidden";
+  byId("chat-session-status").hidden = false;
+  status("chat-session-text", "正在確認登入狀態…");
+  byId("chat-session-retry").hidden = true;
+  setMessageUnreadMember(null);
+}
+
+function clearSession() {
+  active?.observer.disconnect();
+  active = null;
+  peers.clear();
+  drafts.clear();
+  previousCounts.clear();
+  listCursor = null;
+  byId("peers").replaceChildren();
+  byId("messages").replaceChildren();
+  input.value = "";
+  byId("composer").hidden = true;
+  byId("peer-name").textContent = "對話紀錄";
+  updateMessageUnread(0);
+}
+
+async function restoreSession() {
+  if (!locked || verifying || sessionExpired) return;
+  verifying = true;
+  const version = generation;
+  byId("chat-session-retry").hidden = true;
+  try {
+    const user = await api.currentMember();
+    if (version !== generation) return;
+    if (user.id !== me) {
+      clearSession();
+      sessionExpired = true;
+      // 不把原帳號的 peerId 或交易入口帶入新帳號。
+      location.replace("./messages.html");
+      return;
+    }
+    if (!active && (new URLSearchParams(location.search).has("productId")
+        || new URLSearchParams(location.search).has("orderId"))) {
+      // 尚未解析完成的入口仍需以同一帳號重新驗證。
+      location.replace(location.href);
+      return;
+    }
+    locked = false;
+    setMessageUnreadMember(me);
+    byId("chat").inert = false;
+    byId("chat").style.visibility = "";
+    byId("chat-session-status").hidden = true;
+    byId("refresh").disabled = byId("more").disabled = byId("older").disabled = false;
+    if (active) {
+      active.controller = new AbortController();
+      if (!active.peer) loadHistory(active);
+      else updateComposer();
+    }
+    if (!listLoaded) loadList();
+    if (active) readVisible(active);
+    if (!document.hidden) polling.resume();
+  } catch (error) {
+    if (version !== generation) return;
+    status("chat-session-text", failure(error));
+    byId("chat-session-retry").hidden = sessionExpired;
+  } finally {
+    if (version === generation) verifying = false;
+  }
 }
 
 function issue(chat, text, retry) {
@@ -107,6 +197,7 @@ function applyCounts(counts) {
 
 // 未讀數量包含尚未翻到的歷史訊息，不能直接把目前對話歸零。
 async function updateCounts() {
+  if (!allowed()) return;
   const version = ++countVersion;
   try {
     const result = await api.unread();
@@ -201,13 +292,16 @@ async function sync(signal) {
 }
 
 async function loadList(cursor) {
-  if (listBusy) return;
+  if (listBusy || !allowed()) return;
+  const version = generation;
+  listRequest = new AbortController();
   listBusy = true;
   listChanged = false;
   byId("refresh").disabled = byId("more").disabled = true;
   status("list-status", "載入中…");
   try {
-    const page = await api.conversations(cursor);
+    const page = await api.conversations(cursor, listRequest.signal);
+    if (!allowed(version)) return;
     // 請求期間若剛送出訊息，舊清單可能還沒有這筆對話。
     if (listChanged) return;
     if (!cursor) {
@@ -217,15 +311,19 @@ async function loadList(cursor) {
     for (const item of page.items) showPeer(item);
     selectPeer();
     listCursor = page.nextCursor;
+    listLoaded = true;
     byId("more").hidden = !page.hasMore;
     status("list-status", peers.size ? "" : "尚無聊天紀錄");
     await updateCounts();
   } catch (error) {
+    if (!allowed(version)) return;
     status("list-status", failure(error) + " 請重新載入清單。");
   } finally {
-    listBusy = false;
-    byId("refresh").disabled = byId("more").disabled = false;
-    if (listChanged) loadList(cursor);
+    if (allowed(version)) {
+      listBusy = false;
+      byId("refresh").disabled = byId("more").disabled = false;
+      if (listChanged) loadList(cursor);
+    }
   }
 }
 
@@ -257,12 +355,14 @@ function stopWatching(chat, row) {
 }
 
 async function readVisible(chat) {
-  if (active !== chat || document.hidden || chat.reading || !chat.visible.size) return;
+  if (!allowed() || active !== chat || document.hidden || chat.reading || !chat.visible.size) return;
+  const version = generation;
   const nodes = [...chat.visible].filter(visibleEnough).slice(0, 100);
   if (!nodes.length) return;
   chat.reading = true;
   try {
-    await api.markRead(chat.id, nodes.map(node => node.dataset.id));
+    await api.markRead(chat.id, nodes.map(node => node.dataset.id), () => allowed(version));
+    if (!allowed(version)) return;
     for (const node of nodes) {
       stopWatching(chat, chat.messages.get(node.dataset.id));
       if (active !== chat && active?.id === chat.id) {
@@ -272,7 +372,7 @@ async function readVisible(chat) {
     }
     updateCounts();
   } catch (error) {
-    if (active !== chat) return;
+    if (!allowed(version) || active !== chat) return;
     issue(chat, "已讀更新失敗。" + failure(error), () => {
       issue(chat, "");
       readVisible(chat);
@@ -320,14 +420,15 @@ function appendMessages(chat, items) {
 }
 
 async function loadHistory(chat, before) {
-  if (chat.loading || chat !== active) return;
+  if (!allowed() || chat.loading || chat !== active) return;
+  const version = generation;
   chat.loading = true;
   byId("older").disabled = true;
   issue(chat, "");
   try {
     const page = await api.historyPage(chat.id, { before, signal: chat.controller.signal });
     // 切換後即使又選回同一會員，也只接受最新開啟的對話。
-    if (active !== chat) return;
+    if (!allowed(version) || active !== chat) return;
     chat.peer = page.peer;
     if (!before) chat.after = page.latestCursor;
     chat.before = page.nextCursor;
@@ -344,17 +445,20 @@ async function loadHistory(chat, before) {
     else historyBox.scrollTop = historyBox.scrollHeight;
     updateComposer();
   } catch (error) {
-    if (active !== chat) return;
+    if (!allowed(version) || active !== chat) return;
     const text = failure(error);
     if (!before) status("thread-status", "");
     issue(chat, text, () => loadHistory(chat, before));
   } finally {
-    chat.loading = false;
-    if (active === chat) byId("older").disabled = false;
+    if (allowed(version)) {
+      chat.loading = false;
+      if (active === chat) byId("older").disabled = false;
+    }
   }
 }
 
 function openChat(id) {
+  if (!allowed()) return;
   contextRequest?.abort();
   // 只取消歷史查詢，已送出的 POST 和 PATCH 仍需等待後端結果。
   active?.controller.abort();
@@ -405,7 +509,8 @@ function updateComposer() {
 
 async function send(event) {
   event.preventDefault();
-  if (!active?.peer || byId("send").disabled) return;
+  if (!allowed() || !active?.peer || byId("send").disabled) return;
+  const version = generation;
   const chat = active;
   const { draft, id, peer } = chat;
   draft.sending = true;
@@ -414,7 +519,8 @@ async function send(event) {
   try {
     // 逾時不代表後端沒有收到，未修改的草稿重送時保留原 UUID。
     draft.uuid ??= crypto.randomUUID();
-    const message = await api.sendMessage(id, { clientMessageId: draft.uuid, content: draft.text });
+    const message = await api.sendMessage(id, { clientMessageId: draft.uuid, content: draft.text }, () => allowed(version));
+    if (!allowed(version)) return;
     draft.text = "";
     draft.uuid = null;
     // 深連結可能開啟清單尚未載入的會員，重送時也要比較已取得的歷史紀錄。
@@ -431,21 +537,25 @@ async function send(event) {
       if (active === chat && lastMessage === message) historyBox.scrollTop = historyBox.scrollHeight;
     }
   } catch (error) {
-    if (active !== chat) return;
+    if (!allowed(version) || active !== chat) return;
     const text = crypto.randomUUID ? failure(error) : "請使用 HTTPS 或 localhost 開啟聊天室。";
     issue(active, error.name === "TimeoutError" ? "傳送逾時，結果尚未確認。可用原訊息重新傳送。" : "傳送失敗。" + text);
   } finally {
     draft.sending = false;
-    if (active?.id === id) updateComposer();
+    if (allowed() && active?.draft === draft) updateComposer();
   }
 }
 
 async function init() {
+  const initialVersion = generation;
   byId("refresh").disabled = true;
   try {
-    me = (await api.currentMember()).id;
+    const user = await api.currentMember();
+    if (!allowed(initialVersion)) return;
+    me = user.id;
     setMessageUnreadMember(me);
   } catch (error) {
+    if (!allowed(initialVersion)) return;
     status("list-status", failure(error));
     byId("refresh").disabled = false;
     byId("refresh").onclick = init;
@@ -467,6 +577,7 @@ async function init() {
     if (!event.repeat && !byId("send").disabled) byId("composer").requestSubmit();
   });
   input.oninput = () => {
+    if (!allowed() || !active) return;
     active.draft.text = input.value;
     active.draft.uuid = null;
     updateComposer();
@@ -479,16 +590,13 @@ async function init() {
   window.addEventListener("resize", resizeInput);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) polling.pause();
-    else if (!sessionExpired) {
+    else if (allowed()) {
       checkVisible();
       polling.resume();
     }
   });
-  window.addEventListener("pagehide", () => polling.pause());
-  window.addEventListener("pageshow", event => {
-    if (event.persisted && !document.hidden && !sessionExpired) polling.resume();
-  });
   const params = new URLSearchParams(location.search);
+  const version = generation;
   const productId = params.get("productId");
   const orderId = params.get("orderId");
   if (productId !== null || orderId !== null) {
@@ -503,14 +611,15 @@ async function init() {
         contextRequest = new AbortController();
         const { signal } = contextRequest;
         const { peerId } = await api.chatContext(productId !== null ? "product" : "order", productId ?? orderId, signal);
-        if (!signal.aborted) openChat(peerId);
+        if (!signal.aborted && allowed(version)) openChat(peerId);
       }
     } catch (error) {
-      if (!contextRequest?.signal.aborted) status("thread-status", failure(error));
+      if (allowed(version) && !contextRequest?.signal.aborted) status("thread-status", failure(error));
     } finally {
       contextRequest = null;
     }
-    if (!sessionExpired) loadList();
+    if (!allowed(version)) return;
+    loadList();
     if (!active && !document.hidden && !sessionExpired) polling.resume(false);
     return;
   }
@@ -520,4 +629,10 @@ async function init() {
   else if (!document.hidden && !sessionExpired) polling.resume(false);
 }
 
+// 初次會員查詢尚未完成時也可能進入 BFCache，因此先綁定生命週期。
+window.addEventListener("pagehide", lockSession);
+byId("chat-session-retry").onclick = restoreSession;
+window.addEventListener("pageshow", event => {
+  if (event.persisted) restoreSession();
+});
 init();
