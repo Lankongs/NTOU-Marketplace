@@ -70,6 +70,8 @@ class AuctionCheckoutTest {
         assertTrue(item.isAuction());
         assertEquals(350,item.getUnitPrice());
         verify(stock).claimAuction("a",10L,350);
+        // 得標結帳後須連結正式訂單，且不能有其他庫存操作。
+        verify(stock).markAwardOrdered("a",10L,"order1");
         verifyNoMoreInteractions(stock);
         verifyNoInteractions(cart);
     }

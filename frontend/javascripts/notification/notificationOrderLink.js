@@ -73,7 +73,7 @@ export function getNotificationOrderId(notification) {
  */
 export function canOpenNotificationOrder(notification) {
 
-    return Boolean(auctionProductUrl(notification)) || Boolean(winnerUrl(notification)) || notification?.targetType === "REVIEW" || Boolean(reportUrl(notification)) || getNotificationOrderId(notification) !== null;
+    return Boolean(chatUrl(notification)) || Boolean(auctionProductUrl(notification)) || Boolean(winnerUrl(notification)) || notification?.targetType === "REVIEW" || Boolean(reportUrl(notification)) || getNotificationOrderId(notification) !== null;
 }
 
 /**
@@ -84,6 +84,7 @@ export function canOpenNotificationOrder(notification) {
  */
 export function getNotificationOrderUrl(notification) {
 
+    if (chatUrl(notification)) return chatUrl(notification);
     if (auctionProductUrl(notification)) return auctionProductUrl(notification);
     if (winnerUrl(notification)) return winnerUrl(notification);
     const report = reportUrl(notification);
@@ -116,6 +117,14 @@ export function getNotificationOrderUrl(notification) {
     );
 
     return url.href;
+}
+
+// 聊天通知只接受會員 ID，直接開啟原本的一對一對話。
+function chatUrl(notification) {
+    const id = notification?.targetId;
+    if (notification?.type !== "CHAT_MESSAGE" || notification.targetType !== "CHAT"
+        || typeof id !== "string" || !/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) return null;
+    return "./messages.html?peerId=" + encodeURIComponent(id);
 }
 
 /**

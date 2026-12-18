@@ -7,7 +7,8 @@ import {
 
 import {
     syncNotificationMenu,
-    ORDER_NOTIFICATIONS_CHANGED
+    ORDER_NOTIFICATIONS_CHANGED,
+    CHAT_NOTIFICATIONS_CHANGED
 } from './notificationMenu.js';
 
 import {
@@ -79,6 +80,7 @@ function initNotificationPage() {
     let liveReloadQueued = false;
     let noticeTimer = null;
     let pageVisible = true;
+    let lifecycle = 0;
 
     // 保存通知對應的畫面節點
     const notificationNodes = new Map();
@@ -278,6 +280,7 @@ function initNotificationPage() {
                 const openButton = element(
                     'button',
                     'btn btn-sm btn-outline-primary',
+                    notification.type === 'CHAT_MESSAGE' ? '前往聊天室' :
                     notification.type === 'AUCTION_WON' && notification.targetType === 'PRODUCT' ? '前往結帳' :
                     ['BID_PLACED', 'BID_UPDATED', 'AUCTION_LOST', 'AUCTION_ENDED'].includes(notification.type) ? '前往商品頁面' :
                     ['REPORT', 'ADMIN_REPORT'].includes(notification.targetType) ? '查看紀錄' :
@@ -338,6 +341,7 @@ function initNotificationPage() {
     // ======================================
 
     async function load(quiet) {
+        const version = lifecycle;
         if (!quiet) available = false;
 
         if (!notifications.length) {
@@ -349,7 +353,9 @@ function initNotificationPage() {
         updateButtons();
 
         try {
-            notifications = await getNotifications();
+            const result = await getNotifications();
+            if (!pageVisible || version !== lifecycle) return false;
+            notifications = result;
 
             available = true;
 
@@ -361,6 +367,7 @@ function initNotificationPage() {
             return true;
 
         } catch (error) {
+            if (!pageVisible || version !== lifecycle) return false;
             if (error.status === 401) {
                 available = false;
                 showNotice('');
@@ -395,6 +402,8 @@ function initNotificationPage() {
     }
 
     async function reload(quiet = false) {
+        if (!pageVisible) return;
+        const version = lifecycle;
         if (busy) {
             if (quiet) liveReloadQueued = true;
             return;
@@ -406,7 +415,7 @@ function initNotificationPage() {
         try {
             await load(quiet);
         } finally {
-            finishRequest();
+            if (version === lifecycle) finishRequest();
         }
     }
 
@@ -460,21 +469,24 @@ function initNotificationPage() {
         id,
         all = false
     ) {
-        if (busy || !available) {
+        if (!pageVisible || busy || !available) {
             return;
         }
 
         busy = true;
+        const version = lifecycle;
+        const canWrite = () => pageVisible && version === lifecycle;
         showNotice('');
         updateButtons();
 
         try {
             if (all) {
-                await markAllNotificationsRead();
+                await markAllNotificationsRead(canWrite);
             } else {
-                await markNotificationRead(id);
+                await markNotificationRead(id, canWrite);
             }
 
+            if (!canWrite()) return;
             updateReadState(id, all);
 
             status.hidden = true;
@@ -488,6 +500,7 @@ function initNotificationPage() {
             }
 
         } catch (error) {
+            if (!canWrite()) return;
             if (error.status === 401) {
                 available = false;
 
@@ -528,7 +541,7 @@ function initNotificationPage() {
             }
 
         } finally {
-            finishRequest();
+            if (version === lifecycle) finishRequest();
         }
     }
 
@@ -549,12 +562,24 @@ function initNotificationPage() {
     window.addEventListener(ORDER_NOTIFICATIONS_CHANGED, () => {
         if (pageVisible) reload(true);
     });
+    window.addEventListener(CHAT_NOTIFICATIONS_CHANGED, () => {
+        if (pageVisible) reload(true);
+    });
 
     window.addEventListener(
         'pagehide',
         () => {
             showNotice('');
             pageVisible = false;
+            // 離開前移除私人通知，返回時只接受新 Session 查詢結果。
+            lifecycle++;
+            busy = available = liveReloadQueued = false;
+            notifications = [];
+            notificationNodes.clear();
+            list.replaceChildren();
+            summary.textContent = '正在確認登入狀態…';
+            showStatus('正在確認登入狀態…');
+            updateButtons();
         }
     );
 

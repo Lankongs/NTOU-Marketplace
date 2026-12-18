@@ -29,9 +29,12 @@ export async function getNotifications() {
 }
 
 // 每次 PATCH 先取得 CSRF，403 最多重新取得並重試一次
-async function patch(path) {
+async function patch(path, canWrite = () => true) {
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (!canWrite()) throw new DOMException('登入狀態待確認', 'AbortError');
     const csrf = await request('/api/auth/csrf');
+    // 不將舊頁面的操作以重新取得的 Session 憑證重送。
+    if (!canWrite()) throw new DOMException('登入狀態待確認', 'AbortError');
     if (typeof csrf?.headerName !== 'string' || typeof csrf?.token !== 'string') {
       throw new Error('無法取得 CSRF 驗證資料');
     }
@@ -47,11 +50,11 @@ async function patch(path) {
   }
 }
 
-export function markNotificationRead(id) {
+export function markNotificationRead(id, canWrite) {
   if (typeof id !== 'string' || !id.trim()) throw new Error('缺少通知 ID');
-  return patch(`${NOTIFICATION_PATH}/${encodeURIComponent(id)}/read`);
+    return patch(`${NOTIFICATION_PATH}/${encodeURIComponent(id)}/read`, canWrite);
 }
 
-export function markAllNotificationsRead() {
-  return patch(`${NOTIFICATION_PATH}/read-all`);
+export function markAllNotificationsRead(canWrite) {
+  return patch(`${NOTIFICATION_PATH}/read-all`, canWrite);
 }
