@@ -7,8 +7,22 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import com.NTOUMarketplace.backend.product.Product;
 import com.NTOUMarketplace.backend.product.ProductService;
+import com.NTOUMarketplace.backend.notification.Notification;
+import com.NTOUMarketplace.backend.notification.NotificationRepository;
+import com.NTOUMarketplace.backend.notification.NotificationService;
+import com.NTOUMarketplace.backend.notification.OrderNotificationStream;
+import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;
@@ -23,6 +37,9 @@ class MessageServiceTests {
     private MessageMemberQueryRepository members;
     private ProductService products;
     private MessageService service;
+    private NotificationRepository notifications;
+    private OrderNotificationStream stream;
+    private PlatformTransactionManager transactions;
 
     @BeforeEach
     void setUp() {
@@ -30,7 +47,13 @@ class MessageServiceTests {
         queries = mock(MessageQueryRepository.class);
         members = mock(MessageMemberQueryRepository.class);
         products = mock(ProductService.class);
-        service = new MessageService(messages, queries, members, products);
+        notifications = mock(NotificationRepository.class);
+        stream = mock(OrderNotificationStream.class);
+        transactions = mock(PlatformTransactionManager.class);
+        when(transactions.getTransaction(any(TransactionDefinition.class)))
+            .thenAnswer(call -> new SimpleTransactionStatus());
+        service = new MessageService(messages, queries, members, products,
+            new NotificationService(notifications), stream, transactions);
         when(members.find(2L)).thenReturn(Optional.of(new MessageView.Peer(2L, "會員乙")));
         when(messages.insert(any(Message.class))).thenAnswer(call -> call.getArgument(0));
     }
@@ -49,6 +72,20 @@ class MessageServiceTests {
         assertFalse(result.message().sentAt().isAfter(Instant.now()));
         assertEquals(7, Message.class.getDeclaredFields().length);
         verifyNoInteractions(products);
+        var notice = ArgumentCaptor.forClass(Notification.class);
+        verify(notifications).insert(notice.capture());
+        assertEquals("chat-message:" + ID, notice.getValue().getId());
+        assertEquals(2L, notice.getValue().getRecipientId());
+        assertEquals("CHAT_MESSAGE", notice.getValue().getType());
+        assertEquals("CHAT", notice.getValue().getTargetType());
+        assertEquals("1", notice.getValue().getTargetId());
+        assertFalse(notice.getValue().getContent().contains("你好"));
+        var order = inOrder(messages, notifications, transactions, stream);
+        order.verify(messages).insert(any(Message.class));
+        order.verify(notifications).insert(any(Notification.class));
+        order.verify(transactions).commit(any());
+        order.verify(stream).chatChanged(2L);
+        verifyNoMoreInteractions(stream);
     }
 
     @Test
@@ -59,6 +96,7 @@ class MessageServiceTests {
         assertEquals(original.getSentAt(), service.send(1, 2, UUID, "你好", null).message().sentAt());
         assertStatus(409, () -> service.send(1, 2, UUID, "不同內容", null));
         verify(messages, never()).insert(any(Message.class));
+        verifyNoInteractions(notifications, stream);
     }
 
     @Test
@@ -66,6 +104,41 @@ class MessageServiceTests {
         when(messages.findById(ID)).thenReturn(Optional.empty(), Optional.of(message(ID, "你好", Instant.now())));
         when(messages.insert(any(Message.class))).thenThrow(new DuplicateKeyException("duplicate"));
         assertFalse(service.send(1, 2, UUID, "你好", null).created());
+        verify(transactions).rollback(any());
+        verifyNoInteractions(notifications, stream);
+    }
+
+    @Test
+    void simultaneousRequestsOnlyCreateOneNotification() throws Exception {
+        // 兩個請求都先查無紀錄，模擬唯一鍵由其中一筆交易先提交。
+        var initial = new CountDownLatch(2);
+        var committed = new CountDownLatch(1);
+        var calls = new AtomicInteger();
+        var stored = new AtomicReference<Message>();
+        when(messages.findById(ID)).thenAnswer(call -> {
+            if (calls.incrementAndGet() <= 2) {
+                initial.countDown();
+                assertTrue(initial.await(5, TimeUnit.SECONDS));
+                return Optional.empty();
+            }
+            return Optional.ofNullable(stored.get());
+        });
+        when(messages.insert(any(Message.class))).thenAnswer(call -> {
+            Message candidate = call.getArgument(0);
+            if (stored.compareAndSet(null, candidate)) return candidate;
+            assertTrue(committed.await(5, TimeUnit.SECONDS));
+            throw new DuplicateKeyException("duplicate");
+        });
+        doAnswer(call -> { committed.countDown(); return null; }).when(transactions).commit(any());
+        var first = CompletableFuture.supplyAsync(() -> service.send(1, 2, UUID, "你好", null));
+        var second = CompletableFuture.supplyAsync(() -> service.send(1, 2, UUID, "你好", null));
+        var a = first.get(10, TimeUnit.SECONDS);
+        var b = second.get(10, TimeUnit.SECONDS);
+        assertNotEquals(a.created(), b.created());
+        assertEquals(a.message(), b.message());
+        verify(notifications, times(1)).insert(any(Notification.class));
+        verify(stream, times(1)).chatChanged(2L);
+        verify(transactions, times(1)).rollback(any());
     }
 
     @Test
@@ -77,6 +150,38 @@ class MessageServiceTests {
         assertStatus(400, () -> service.send(1, 2, UUID, " ", null));
         assertStatus(400, () -> service.send(1, 2, UUID, "a".repeat(2001), null));
         verify(messages, never()).insert(any(Message.class));
+        verifyNoInteractions(notifications, stream);
+    }
+
+    @Test
+    void notificationFailureRollsBackAndSameUuidCanRetry() {
+        // 模擬通知寫入失敗，驗證交易回滾及重試仍使用同一訊息 ID。
+        when(notifications.insert(any(Notification.class)))
+            .thenThrow(new DataAccessResourceFailureException("unavailable"))
+            .thenAnswer(call -> call.getArgument(0));
+        assertThrows(DataAccessResourceFailureException.class,
+            () -> service.send(1, 2, UUID, "你好", null));
+        verify(transactions).rollback(any());
+        verify(transactions, never()).commit(any());
+        verifyNoInteractions(stream);
+        var retry = service.send(1, 2, UUID, "你好", null);
+        assertTrue(retry.created());
+        assertEquals(ID, retry.message().id());
+        verify(transactions).commit(any());
+        verify(stream).chatChanged(2L);
+        var notices = ArgumentCaptor.forClass(Notification.class);
+        verify(notifications, times(2)).insert(notices.capture());
+        assertEquals("chat-message:" + ID, notices.getAllValues().get(0).getId());
+        assertEquals(notices.getAllValues().get(0).getId(), notices.getAllValues().get(1).getId());
+    }
+
+    @Test
+    void streamFailureDoesNotChangeCommittedSendResult() {
+        doThrow(new IllegalStateException("stream unavailable")).when(stream).chatChanged(2L);
+        assertTrue(service.send(1, 2, UUID, "你好", null).created());
+        verify(transactions).commit(any());
+        verify(transactions, never()).rollback(any());
+        verify(notifications).insert(any(Notification.class));
     }
 
     @Test

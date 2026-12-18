@@ -38,6 +38,11 @@ public class OrderNotificationStream {
         broadcast(memberId, "auction-changed");
     }
 
+    // 共用既有 SSE 連線，只提醒收件會員重新查詢通知。
+    public void chatChanged(long memberId) {
+        broadcast(memberId, "chat-message");
+    }
+
     public void orderChanged(long memberId) {
         broadcast(memberId, "order-changed");
     }

@@ -12,6 +12,11 @@ import com.NTOUMarketplace.backend.product.ProductService;
 import com.NTOUMarketplace.backend.product.Product;
 import com.NTOUMarketplace.backend.order.Order;
 import com.NTOUMarketplace.backend.order.OrderRepository;
+import com.NTOUMarketplace.backend.notification.NotificationService;
+import com.NTOUMarketplace.backend.notification.OrderNotificationStream;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 import jakarta.servlet.Filter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,6 +62,14 @@ class MessageHttpTests {
         @Bean MessageMemberQueryRepository peers() { return mock(MessageMemberQueryRepository.class); }
         @Bean ProductService products() { return mock(ProductService.class); }
         @Bean OrderRepository orders() { return mock(OrderRepository.class); }
+        @Bean NotificationService notifications() { return mock(NotificationService.class); }
+        @Bean OrderNotificationStream noticeStream() { return mock(OrderNotificationStream.class); }
+        @Bean PlatformTransactionManager mongoTransactionManager() {
+            var manager = mock(PlatformTransactionManager.class);
+            when(manager.getTransaction(any(TransactionDefinition.class)))
+                .thenAnswer(call -> new SimpleTransactionStatus());
+            return manager;
+        }
     }
 
     @RestController
@@ -155,6 +168,19 @@ class MessageHttpTests {
         assertEquals(400, mvc.perform(MockMvcRequestBuilders.get("/api/messages/context/product/p")
             .session(session("member-2"))).andReturn().getResponse().getStatus());
         verifyNoInteractions(messages, queries);
+    }
+
+    @Test
+    void notificationWriteFailureReturnsRetryableServiceUnavailable() throws Exception {
+        var notifications = context.getBean(NotificationService.class);
+        when(notifications.notifyChatMessage(2L, 1L, "msg:1:" + UUID))
+            .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("unavailable"));
+        String body = "{\"clientMessageId\":\"" + UUID + "\",\"content\":\"hello\"}";
+        var response = mvc.perform(write("POST", "/api/messages/with/2", session("member-1"), body))
+            .andReturn().getResponse();
+        assertEquals(503, response.getStatus());
+        verify(context.getBean(PlatformTransactionManager.class)).rollback(any());
+        verifyNoInteractions(context.getBean(OrderNotificationStream.class));
     }
 
     @Test

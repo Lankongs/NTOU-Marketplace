@@ -7,7 +7,8 @@ import {
 
 import {
     syncNotificationMenu,
-    ORDER_NOTIFICATIONS_CHANGED
+    ORDER_NOTIFICATIONS_CHANGED,
+    CHAT_NOTIFICATIONS_CHANGED
 } from './notificationMenu.js';
 
 import {
@@ -278,6 +279,7 @@ function initNotificationPage() {
                 const openButton = element(
                     'button',
                     'btn btn-sm btn-outline-primary',
+                    notification.type === 'CHAT_MESSAGE' ? '前往聊天室' :
                     notification.type === 'AUCTION_WON' && notification.targetType === 'PRODUCT' ? '前往結帳' :
                     ['BID_PLACED', 'BID_UPDATED', 'AUCTION_LOST', 'AUCTION_ENDED'].includes(notification.type) ? '前往商品頁面' :
                     ['REPORT', 'ADMIN_REPORT'].includes(notification.targetType) ? '查看紀錄' :
@@ -547,6 +549,9 @@ function initNotificationPage() {
     );
 
     window.addEventListener(ORDER_NOTIFICATIONS_CHANGED, () => {
+        if (pageVisible) reload(true);
+    });
+    window.addEventListener(CHAT_NOTIFICATIONS_CHANGED, () => {
         if (pageVisible) reload(true);
     });
 

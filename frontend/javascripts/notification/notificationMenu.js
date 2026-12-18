@@ -12,6 +12,7 @@ import {
 let currentMenu = null;
 
 export const ORDER_NOTIFICATIONS_CHANGED = 'ntou-order-notifications-changed';
+export const CHAT_NOTIFICATIONS_CHANGED = 'ntou-chat-notifications-changed';
 
 const STYLE_ID = 'ntou-notification-styles';
 
@@ -409,6 +410,7 @@ export function initNotificationMenu() {
                 const openButton = element(
                     'button',
                     'btn btn-sm btn-outline-primary mt-2',
+                    notification.type === 'CHAT_MESSAGE' ? '前往聊天室' :
                     notification.type === 'AUCTION_WON' && notification.targetType === 'PRODUCT' ? '前往結帳' :
                     ['BID_PLACED', 'BID_UPDATED', 'AUCTION_LOST', 'AUCTION_ENDED'].includes(notification.type) ? '前往商品頁面' :
                     ['REPORT', 'ADMIN_REPORT'].includes(notification.targetType) ? '查看紀錄' :
@@ -486,11 +488,13 @@ export function initNotificationMenu() {
         }
 
         orderStream = new EventSource('/api/notifications/order-stream');
-        for (const eventName of ['ready', 'order-placed', 'order-changed', 'auction-changed']) {
+        for (const eventName of ['ready', 'order-placed', 'order-changed', 'auction-changed', 'chat-message']) {
             orderStream.addEventListener(eventName, () => {
                 if (disposed) return;
 
-                window.dispatchEvent(new Event(ORDER_NOTIFICATIONS_CHANGED));
+                // 聊天事件只刷新通知，避免訂單頁也重新查詢。
+                window.dispatchEvent(new Event(eventName === 'chat-message'
+                    ? CHAT_NOTIFICATIONS_CHANGED : ORDER_NOTIFICATIONS_CHANGED));
                 if (!document.getElementById('notification-page-list')) {
                     refresh(true);
                 }

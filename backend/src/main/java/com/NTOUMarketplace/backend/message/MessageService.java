@@ -11,25 +11,42 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import com.NTOUMarketplace.backend.product.ProductService;
+import com.NTOUMarketplace.backend.notification.NotificationService;
+import com.NTOUMarketplace.backend.notification.OrderNotificationStream;
+import com.NTOUMarketplace.backend.moderation.TradingGuard;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
-// 聊天核心只處理訊息，通知派送留待後續整合
+// 處理會員間訊息，建立成功後同步通知收件人
 @Service
 public class MessageService {
+    private static final Logger log = LoggerFactory.getLogger(MessageService.class);
     private final MessageRepository messages;
     private final MessageQueryRepository queries;
     private final MessageMemberQueryRepository members;
     private final ProductService products;
+    private final NotificationService notifications;
+    private final OrderNotificationStream noticeStream;
+    private final TransactionTemplate transactions;
 
     public MessageService(MessageRepository messages, MessageQueryRepository queries,
-            MessageMemberQueryRepository members, ProductService products) {
+            MessageMemberQueryRepository members, ProductService products,
+            NotificationService notifications, OrderNotificationStream noticeStream,
+            @Qualifier("mongoTransactionManager") PlatformTransactionManager transactionManager) {
         this.messages = messages;
         this.queries = queries;
         this.members = members;
         this.products = products;
+        this.notifications = notifications;
+        this.noticeStream = noticeStream;
+        this.transactions = new TransactionTemplate(transactionManager);
     }
 
     public record SendResult(MessageView message, boolean created) {}
@@ -70,12 +87,29 @@ public class MessageService {
         Message message = new Message(id, me, peerId, validProduct, validContent,
             Instant.now().truncatedTo(ChronoUnit.MILLIS));
         try {
-            return new SendResult(MessageView.from(messages.insert(message)), true);
+            // 兩個 Collection 同時提交；即使通知寫入失敗，也不留下沒有通知的新訊息。
+            Message saved = transactions.execute(status -> {
+                Message inserted = messages.insert(message);
+                notifications.notifyChatMessage(peerId, me, inserted.getId());
+                return inserted;
+            });
+            // 提交成功才發送即時事件，避免通知頁讀到尚未提交的資料。
+            TradingGuard.afterCommit(() -> broadcastChatSafely(peerId));
+            return new SendResult(MessageView.from(saved), true);
         } catch (DuplicateKeyException exception) {
-            // 兩個重試同時到達時，由唯一 ID 擋住重複寫入
+            // 交易回滾後才查原訊息，避免在已中止的交易內繼續查詢。
             Message saved = messages.findById(id).orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "訊息暫時無法儲存，請沿用原識別碼重試。"));
             return replay(saved, me, peerId, validContent, validProduct);
+        }
+    }
+
+    // 即時連線失敗不影響已提交的訊息與通知，重連時可重新查詢。
+    private void broadcastChatSafely(long recipientId) {
+        try {
+            noticeStream.chatChanged(recipientId);
+        } catch (RuntimeException exception) {
+            log.warn("聊天通知即時更新失敗", exception);
         }
     }
 

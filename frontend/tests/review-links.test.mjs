@@ -1,6 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { orderNoticeText, canOpenNotificationOrder, getNotificationOrderUrl } from '../javascripts/notification/notificationOrderLink.js';
+import { orderNoticeText, canOpenNotificationOrder, getNotificationOrderUrl, openNotificationOrder } from '../javascripts/notification/notificationOrderLink.js';
+
+test('聊天通知直接開啟傳送者對話，拒絕不合法的聊天目標', () => {
+    const notice = { type: 'CHAT_MESSAGE', targetType: 'CHAT', targetId: '2', content: '收到新訊息' };
+    assert.ok(canOpenNotificationOrder(notice));
+    assert.equal(getNotificationOrderUrl(notice), './messages.html?peerId=2');
+    assert.equal(orderNoticeText(notice).content, notice.content);
+    for (const targetId of ['0', '-1', '2&peerId=3', '9007199254740992', '']) {
+        assert.equal(canOpenNotificationOrder({ ...notice, targetId }), false);
+    }
+    const paths = [];
+    globalThis.window = { location: { assign: path => paths.push(path) } };
+    try {
+        assert.equal(openNotificationOrder(notice), true);
+        assert.deepEqual(paths, ['./messages.html?peerId=2']);
+    } finally {
+        delete globalThis.window;
+    }
+});
 
 test('得標通知直接結帳，不進購物車', () => {
     const won = { type: 'AUCTION_WON', targetType: 'PRODUCT', targetId: 'a&b' };
