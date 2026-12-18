@@ -13,6 +13,22 @@ import org.mockito.ArgumentCaptor;
 // 使用 Mock Repository 檢查通知建立與查詢，不連線資料庫
 class NotificationServiceTests {
     @Test
+    void chatNotificationHasDeterministicIdAndCannotNotifySender() {
+        var repository = mock(NotificationRepository.class);
+        var service = new NotificationService(repository);
+        when(repository.insert(any(Notification.class))).thenAnswer(call -> call.getArgument(0));
+        var notice = service.notifyChatMessage(2L, 1L, "msg:1:test");
+        assertEquals("chat-message:msg:1:test", notice.getId());
+        assertEquals(2L, notice.getRecipientId());
+        assertEquals("CHAT_MESSAGE", notice.getType());
+        assertEquals("CHAT", notice.getTargetType());
+        assertEquals("1", notice.getTargetId());
+        assertNull(notice.getReadAt());
+        assertThrows(IllegalArgumentException.class,
+            () -> service.notifyChatMessage(1L, 1L, "msg:1:test"));
+        verify(repository, times(1)).insert(any(Notification.class));
+    }
+    @Test
     void convenienceMethodsUseSharedTypesAndProductInformation() {
         var repository = mock(NotificationRepository.class);
         var service = new NotificationService(repository);

@@ -55,6 +55,11 @@ async function loadProduct() {
 
 // 渲染商品基本資訊（名稱、照片、分類標籤、運送方式、描述）
 function renderBasicInfo(product) {
+  const contact = document.getElementById("contact-seller");
+  if (contact) {
+    contact.hidden = !product.id || product.ownedByRequester === true;
+    if (product.id) contact.href = "./messages.html?productId=" + encodeURIComponent(product.id);
+  }
   document.title = `${product.name || "商品詳細資訊"} - 商品詳細資訊`;
   const nameEl = document.getElementById("detail-name");
   if (nameEl) nameEl.textContent = product.name || "未命名商品";
@@ -189,7 +194,7 @@ function renderProductDetails(product) {
     detail.textContent = "逾時將送交管理員確認，仍可補下單。";
     reminder.append(deadline, detail);
     row.append(btn, reminder);
-    document.getElementById("review-summary")?.after(row);
+    document.getElementById("product-seller-actions")?.after(row);
   }
   void setupTrackButtons(product.id);
 }

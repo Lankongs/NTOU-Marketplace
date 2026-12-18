@@ -1,5 +1,6 @@
 import { api } from '../auth/api.js';
 import { initNotificationMenu } from '../notification/notificationMenu.js';
+import { initMessageUnread } from '../message/messageUnread.js';
 import { buildFilterNavigationUrl } from '../product/browseFilters.mjs';
 
 const CURRENT_CATEGORY = "last_page";
@@ -41,7 +42,7 @@ const NAV_HTML = `
           </ul>
         </div>
     <div class="market-actions">
-      <button type="button" id="chat-button" aria-label="聊天室" title="聊天室"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 11a9 8 0 0 1-12 7.6L3 21l1.6-5A9 8 0 1 1 21 11M8 11h.2M12 11h.2M16 11h.2"/></svg><span>聊天室</span></button>
+      <button type="button" id="chat-button" aria-label="聊天室" title="聊天室"><i class="position-relative d-inline-flex" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 11a9 8 0 0 1-12 7.6L3 21l1.6-5A9 8 0 1 1 21 11M8 11h.2M12 11h.2M16 11h.2"/></svg><i data-message-unread class="position-absolute top-0 start-100 translate-middle rounded-circle bg-danger p-1" hidden></i></i><span>聊天室</span></button>
       <button type="button" id="notify-button" aria-label="通知" title="通知"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 18H20L18 14V9A6 6 0 0 0 6 9V14ZM10 21H14"/></svg></button>
       <button type="button" id="shopping-cart-button" aria-label="購物車"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 3H5L8 16H19L22 7H6M9 20H10M18 20H19"/></svg><span>購物車</span></button>
       <button type="button" id="list-products-button">＋ 刊登商品</button>
@@ -180,10 +181,11 @@ function bindNavEvents() {
     });
   }
 
-  // 頂層「聊天」、「設定」、「通知」按鈕：非登入時跳轉至 login.html
+  // 聊天室頁統一處理 Session 失效，入口不需另外查登入狀態。
   const chatButton = document.getElementById("chat-button");
   if (chatButton) {
     chatButton.addEventListener("click", () => {
+      window.location.assign("./messages.html");
     });
   }
 
@@ -202,8 +204,8 @@ function bindNavEvents() {
 
 async function checkAuth() {
   const path = window.location.pathname;
-  // 通知頁自行顯示未登入與連線失敗提示
-  if (path.endsWith("/notifications.html")) return;
+  // 通知及聊天室自行處理登入與連線錯誤。
+  if (path.endsWith("/notifications.html") || path.endsWith("/messages.html")) return;
   // 檢查是否為公開頁面（index、cardInfo 或網站首頁根目錄）
   const isPublicPage =
     path.endsWith("/index.html") ||
@@ -228,6 +230,7 @@ async function checkAuth() {
 function init() {
   renderTopNav();
   bindNavEvents();
+  initMessageUnread(document.getElementById("chat-button"), window.location.pathname.endsWith("/messages.html"));
 
   import('../auth/member.js');
   initNotificationMenu();

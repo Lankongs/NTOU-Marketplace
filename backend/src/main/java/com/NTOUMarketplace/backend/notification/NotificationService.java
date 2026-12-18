@@ -26,6 +26,25 @@ public class NotificationService {
                 .findByRecipientIdOrderByCreatedAtDescIdDesc(recipientId);
     }
 
+    // 與訊息共用交易及固定識別碼，通知失敗時讓呼叫端回滾整筆傳送。
+    public Notification notifyChatMessage(Long recipientId, Long senderId, String messageId) {
+        validateRecipient(recipientId);
+        validateRecipient(senderId);
+        if (recipientId.equals(senderId)) {
+            throw new IllegalArgumentException("不能通知自己傳送的訊息");
+        }
+        return notifications.insert(new Notification(
+                "chat-message:" + required(messageId, "messageId"),
+                recipientId,
+                NotificationType.CHAT_MESSAGE.name(),
+                "收到新訊息",
+                "你收到一則新的聊天訊息，請前往聊天室查看。",
+                Instant.now(),
+                "CHAT",
+                senderId.toString()
+        ));
+    }
+
     // 原本建立一般通知的方法：保留不變
     public Notification createNotification(
             Long recipientId,

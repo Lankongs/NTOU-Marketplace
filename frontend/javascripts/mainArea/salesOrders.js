@@ -470,13 +470,6 @@ function details(order) {
         buttons += `
             <div class="d-flex flex-wrap gap-2 mt-3">
 
-                <button
-                    type="button"
-                    class="btn btn-sm btn-outline-secondary"
-                    disabled
-                    title="聊天室由其他組員開發">
-                    聯絡買家（開發中）
-                </button>
         `;
 
         if (
@@ -593,6 +586,7 @@ function details(order) {
             class="purchase-order-detail border-top pt-3 mt-3"
             id="sales-detail-${escapeHtml(order.id)}">
       ${order.isSharedDemo ? '' : `<a class="btn btn-outline-danger btn-sm mb-3" href="./myReports.html?orderId=${encodeURIComponent(order.id)}">舉報買家</a>`}
+      ${order.source === 'backend' && !order.isSharedDemo ? `<a class="btn btn-outline-secondary btn-sm mb-3" href="./messages.html?orderId=${encodeURIComponent(order.id)}">聯絡買家</a>` : ''}
       ${receiptNotice(order)}
 
             <h5 class="h6 fw-bold">

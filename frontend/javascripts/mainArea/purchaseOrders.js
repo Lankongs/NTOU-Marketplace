@@ -143,6 +143,7 @@ function renderOrder(order) {
   const detail = expanded ? `
     <div class="purchase-order-detail border-top pt-3 mt-3" id="detail-${order.id}">
       ${order.isSharedDemo ? '' : `<a class="btn btn-outline-danger btn-sm mb-3" href="./myReports.html?orderId=${encodeURIComponent(order.id)}">舉報賣家</a>`}
+      ${order.source === 'backend' && !order.isSharedDemo ? `<a class="btn btn-outline-secondary btn-sm mb-3" href="./messages.html?orderId=${encodeURIComponent(order.id)}">聯絡賣家</a>` : ''}
       ${receiptNotice(order)}
       <h5 class="h6 fw-bold">商品明細</h5>
       ${items}
@@ -161,7 +162,6 @@ function renderOrder(order) {
       ${renderCancelDetail(order)}
       ${order.status === 'processing' ? `
         <div class="d-flex flex-wrap gap-2 mt-4">
-          <button type="button" class="btn btn-outline-secondary btn-sm" disabled title="等待聊天室開發">聯絡賣家（開發中）</button>
           ${(order.source === 'checkout-preview' || order.source === 'backend') ? `
             ${order.cancelStatus==='pending' && order.requestedBy==='seller' ? `
               <button type="button" class="btn btn-outline-danger btn-sm" data-purchase-action="approve" data-order-id="${escapeHtml(order.id)}">同意取消</button>
