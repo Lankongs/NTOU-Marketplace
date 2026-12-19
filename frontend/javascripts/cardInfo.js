@@ -1,3 +1,4 @@
+import { post } from "./auth/api.js";
 import { setupTrackButtons } from "./product/productTracking.js";
 import { fetchProductById } from "./product/productApi.js";
 import { isSafeImageUrl, normalizeProduct } from "./product/productFormat.js";
@@ -217,6 +218,10 @@ async function init() {
     const product = await loadProduct();
     if (product) {
       renderProductDetails(product);
+      // 僅記錄首次載入，不因競標更新而重複寫入。
+      void post("/api/me/history/products/" + encodeURIComponent(product.id)).catch((error) => {
+        if (error.status !== 401) console.warn("無法儲存瀏覽紀錄", error);
+      });
     }
   } catch (error) {
     if (error?.status === 404) {
