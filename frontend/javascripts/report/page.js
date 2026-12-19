@@ -197,7 +197,7 @@ function appendProductRow(parent, label, value) {
 function renderRelatedProduct(container, p) {
   const cardEl = add(container, 'article', '', 'border rounded p-3 mb-3 bg-white');
   if (p.deleted) {
-    add(cardEl, 'div', '此商品已從資料庫刪除，以下為交易快照資訊。', 'alert alert-warning py-2 px-3 small mb-3');
+    add(cardEl, 'div', '此商品已刪除，以下為保留的歷史資料。', 'alert alert-warning py-2 px-3 small mb-3');
   }
   if (p.image && /^(\/|https?:\/\/)/.test(p.image)) {
     const img = document.createElement('img');

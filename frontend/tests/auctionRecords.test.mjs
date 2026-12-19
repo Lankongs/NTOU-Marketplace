@@ -21,7 +21,7 @@ test("降價與出價通知連到商品，得標通知仍前往下單", () => {
   assert.equal(getNotificationOrderUrl({ ...target, type: "AUCTION_WON" }), "./checkout.html?auction=a%2Fb");
 });
 
-test("我的競標紀錄依狀態切換，已刪除的場次只提供摘要", async t => {
+test("我的競標紀錄依狀態切換，已刪除的場次連結至原始封存紀錄", async t => {
   const node = tag => ({
     tag, children: [],
     append(...nodes) { this.children.push(...nodes); },
@@ -38,7 +38,7 @@ test("我的競標紀錄依狀態切換，已刪除的場次只提供摘要", as
   t.mock.method(globalThis, "fetch", async path => {
     assert.equal(path, "/api/me/auctions");
     return Response.json(["active", "won", "lost"].map(state => ({
-      state, name: "<書>", id: "a/b", available: state !== "lost", price: 10
+      state, name: "<書>", id: "a/b", available: state !== "lost", archiveId: state === "lost" ? "old&1" : null, price: 10
     })));
   });
   await loadMyBids();
@@ -50,6 +50,6 @@ test("我的競標紀錄依狀態切換，已刪除的場次只提供摘要", as
     const [info, badge] = list.children[0].children;
     assert.equal(badge.textContent, label);
     assert.equal(info.children[0].textContent, "<書>");
-    assert.equal(info.children[0].href, state === "lost" ? undefined : "./cardInfo.html?id=a%2Fb");
+    assert.equal(info.children[0].href, state === "lost" ? "./cardInfo.html?id=a%2Fb&archive=old%261" : "./cardInfo.html?id=a%2Fb");
   }
 });

@@ -173,6 +173,16 @@ class TradingMongoTest {
         assertEquals("lost", past.get(0).state());
         assertFalse(past.get(0).available());
         assertEquals(110, past.get(0).price());
+        var details = new ProductHistoryController(db, members);
+        var archive = past.get(0).archiveId();
+        assertNotNull(archive);
+        db.remove(query(where("_id").is(ProductFollow.key(2, id))), ProductFollow.class);
+        assertEquals(110, details.read(id, archive, buyer).currentPrice());
+        assertEquals("會員3", details.read(id, archive, admin).sellerName());
+        assertEquals("已刪除", details.read(id, archive, new UsernamePasswordAuthenticationToken("u3", null)).result());
+        assertThrows(ResponseStatusException.class, () -> details.read("other", archive, buyer));
+        assertThrows(ResponseStatusException.class, () -> details.read(id, archive,
+                new UsernamePasswordAuthenticationToken("u4", null)));
     }
 
     @Test void historyOnlyShowsParticipationAndUsesOfficialAward() {
@@ -208,6 +218,32 @@ class TradingMongoTest {
         db.remove(query(where("_id").is(key)), ProductFollow.class);
         tx.execute(t -> auctions.placeBid(id, 2L, 130));
         assertNull(db.findById(key, ProductFollow.class));
+    }
+
+    @Test void republishOnceWithIndependentIdAndRollback() {
+        var old = auction(3).getId();
+        follow(2, old);
+        var end = Instant.now().plusSeconds(3600);
+        var valid = new ProductController.CreateProductRequest("auction", "新版", "說明", List.of("meet"),
+                "/api/products/images/fixture", List.of("書"), "selling", null, null, 100, 10, end, 0);
+        var invalid = new ProductController.CreateProductRequest("auction", "新版", "", List.of("meet"),
+                "/api/products/images/fixture", List.of("書"), "selling", null, null, 100, 10, end, 0);
+        assertThrows(ResponseStatusException.class, () -> tx.execute(t -> products.republish(old, 3L, valid)));
+        assertEquals("delisted", expire(old).getStatus());
+        var details = new ProductHistoryController(db, members);
+        assertEquals("書", details.read(old, null, buyer).name());
+        assertThrows(ResponseStatusException.class, () -> tx.execute(t -> products.republish(old, 2L, valid)));
+        assertThrows(ResponseStatusException.class, () -> tx.execute(t -> products.republish(old, 3L, invalid)));
+        assertFalse(db.findById(old, Product.class).isRepublished());
+        var copy = tx.execute(t -> products.republish(old, 3L, valid));
+        assertNotEquals(old, copy.getId());
+        assertEquals(0, copy.getRestrictedMinutes());
+        assertTrue(db.findById(old, Product.class).isRepublished());
+        assertNotNull(db.findById(ProductFollow.key(2, old), ProductFollow.class));
+        assertNull(db.findById(ProductFollow.key(2, copy.getId()), ProductFollow.class));
+        assertThrows(ResponseStatusException.class, () -> tx.execute(t -> products.republish(old, 3L, valid)));
+        assertThrows(ResponseStatusException.class, () -> tx.execute(t ->
+                products.changeStatus(old, 3L, "delisted", "selling")));
     }
 
     private Product auction(long seller) {

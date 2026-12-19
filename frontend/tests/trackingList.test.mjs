@@ -54,3 +54,19 @@ test("empty list offers a link to browse", async () => {
   await loadTrackingList();
   assert.equal(list.children[1].href, "./index.html");
 });
+
+test("追蹤保留已售、暫停、下架及已刪除競標，舊場次不導向新商品", async () => {
+  const { list } = setup([
+    {productId:"d", product:{type:"direct", name:"書", status:"sold"}},
+    {productId:"a", product:{type:"auction", name:"筆", status:"delisted"}, held:true},
+    {productId:"b", product:{type:"direct", name:"杯", status:"delisted"}},
+    {productId:"c", product:{type:"auction", name:"桌", status:"sold"}, archiveId:"old"},
+    {productId:"e", product:{type:"auction", name:"燈", status:"sold"}}
+  ]);
+  await loadTrackingList();
+  const links = list.children.map(row => row.children[0]);
+  assert.deepEqual(links.map(link => link.children[1].children[1].textContent),
+    ["已售出", "競標暫停中", "已下架", "已刪除", "已結標 · 已售出"]);
+  assert.equal(links[1].href, "./cardInfo.html?id=a&history=1");
+  assert.equal(links[3].href, "./cardInfo.html?id=c&archive=old");
+});

@@ -12,10 +12,14 @@ function element(tag, classes, text) {
   return node;
 }
 
-function renderItem({ productId, product, createdAt }) {
+function renderItem({ productId, product, createdAt, held, archiveId }) {
   const row = element("article", "d-flex flex-wrap align-items-center gap-3 border-top py-3");
   const link = element(product ? "a" : "div", "d-flex flex-grow-1 align-items-center gap-3 text-decoration-none text-dark");
-  if (product) link.href = "./cardInfo.html?id=" + encodeURIComponent(productId);
+  if (product) {
+    link.href = "./cardInfo.html?id=" + encodeURIComponent(productId);
+    if (archiveId) link.href += "&archive=" + encodeURIComponent(archiveId);
+    else if (product.status === "delisted") link.href += "&history=1";
+  }
   const thumb = element("div", "rounded bg-light d-flex align-items-center justify-content-center flex-shrink-0");
   thumb.style.cssText = "width:80px;height:80px";
   thumb.append(element("i", "bi bi-image text-secondary fs-3"));
@@ -36,7 +40,10 @@ function renderItem({ productId, product, createdAt }) {
     const soldOut =
       product.status === "sold" ||
       (!auction && product.quantity != null && Number(product.quantity) <= 0);
-    const status = soldOut ? "已售出" : ended ? "已結標" : auction ? "目前出價" : "直購";
+    const status = archiveId ? "已刪除" : held ? "競標暫停中" :
+      product.status === "delisted" ? (ended ? "已結束 · 已下架" : "已下架") :
+      soldOut ? (auction ? "已結標 · 已售出" : "已售出") :
+      ended ? "等待結標" : auction ? "競標中" : "直購 · 販售中";
     info.append(element("div", "fw-semibold", status + (price == null ? "" : " · NT$" + price.toLocaleString("zh-TW"))));
   }
   info.append(element("div", "small text-muted mt-1", "追蹤於 " + formatDateTime(createdAt)));

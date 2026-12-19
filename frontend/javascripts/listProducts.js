@@ -1,5 +1,5 @@
 import { restrictNew } from './auth/trading.js';
-import { createProduct } from "./product/productApi.js";
+import { createProduct, fetchMyProducts, requestWithCsrf } from "./product/productApi.js";
 import { getCurrentLocalDateTimeString } from "./product/productFormat.js";
 import { uploadProductImage } from "./product/productImageUpload.js";
 
@@ -160,10 +160,60 @@ function initProductForm(formArea) {
   const submitButton = form.querySelector('button[type="submit"]');
   restrictNew(submitButton);
   let isSubmitting = false;
+  const source = new URLSearchParams(location.search).get("republish");
+  let originalImage = "";
+  let ready = !source;
+  if (source) {
+    form.hidden = true;
+    typeRadios.forEach(radio => {
+      radio.checked = radio.value === "auction";
+      radio.disabled = true;
+    });
+    renderDynamicFields("auction");
+    const notice = document.createElement("div");
+    notice.className = "alert alert-info";
+    notice.textContent = "正在載入原場次…";
+    form.before(notice);
+    fetchMyProducts().then(products => {
+      const p = products.find(item => item.id === source);
+      if (!p || p.type !== "auction" || p.status !== "delisted" || p.auctionHold ||
+          p.auctionOrdered || p.republished) throw new Error("此場次無法重新刊登。");
+      const set = (id, value) => { document.getElementById(id).value = String(value ?? ""); };
+      set("prod-name", p.name);
+      set("prod-desc", p.desc);
+      set("auction-start-price", p.startPrice);
+      set("auction-bid-increment", p.bidIncrement);
+      set("auction-restricted-minutes", p.restrictedMinutes ?? 30);
+      set("auction-end-time", "");
+      tagCheckboxes.forEach(cb => { cb.checked = !!p.tags?.includes(cb.value); });
+      form.querySelectorAll(".prod-shipping-cb").forEach(cb => {
+        cb.checked = !!p.shipping?.includes(cb.value);
+      });
+      const input = document.getElementById("prod-image");
+      if (/^\/api\/products\/images\/[A-Za-z0-9_-]+$/.test(p.image)) {
+        originalImage = p.image;
+        input.required = false;
+        const preview = document.createElement("img");
+        preview.width = 120;
+        preview.alt = "原商品圖片";
+        preview.className = "my-2 rounded";
+        preview.src = originalImage;
+        input.after(preview);
+        input.addEventListener("change", () => { preview.hidden = !!input.files.length; });
+      }
+      notice.textContent = "重新刊登將建立新商品，不沿用追蹤者和出價。請重設結標時間並確認內容。" +
+        (originalImage ? "未選擇新圖片時沿用原圖。" : "請重新上傳圖片。");
+      ready = true;
+      form.hidden = false;
+    }).catch(error => {
+      notice.className = "alert alert-warning";
+      notice.textContent = error.message || "無法取得原商品，請返回個人賣場。";
+    });
+  }
 
   form.addEventListener("submit", async function (event) {
     event.preventDefault();
-    if (isSubmitting) return;
+    if (isSubmitting || !ready) return;
 
     const checkedTags = Array.from(
       formArea.querySelectorAll('input[name="prodTags"]:checked'),
@@ -201,7 +251,7 @@ function initProductForm(formArea) {
 
     const imageInput = document.getElementById("prod-image");
     const selectedFile = imageInput?.files?.[0] || null;
-    if (!selectedFile) {
+    if (!selectedFile && !originalImage) {
       alert("請上傳商品圖片！");
       imageInput?.focus();
       return;
@@ -220,7 +270,7 @@ function initProductForm(formArea) {
     }
 
     try {
-      let imageUrl = "";
+      let imageUrl = originalImage;
       if (selectedFile) {
         imageUrl = await uploadProductImage(selectedFile);
       }
@@ -236,7 +286,11 @@ function initProductForm(formArea) {
         ...modeFields,
       };
 
-      await createProduct(productData);
+      if (source) {
+        await requestWithCsrf("/api/products/" + encodeURIComponent(source) + "/republish", { body: productData });
+      } else {
+        await createProduct(productData);
+      }
       alert("商品上架成功！");
       window.location.assign("./index.html");
     } catch (error) {
