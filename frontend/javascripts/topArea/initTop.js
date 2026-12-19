@@ -74,23 +74,9 @@ function renderTopNav() {
       document.head.append(css);
     }
     container.innerHTML = NAV_HTML;
-    const title = document.getElementById("category-title");
-    if (title) {
-      let row = title.closest(".market-heading");
-      if (!row) {
-        row = document.createElement("div");
-        row.className = "market-heading";
-        title.before(row);
-        row.append(title);
-      }
-      row.querySelector(".market-filter")?.remove();
-      row.append(container.querySelector(".market-filter"));
-    }
-    const checkoutFilters = document.getElementById("checkout-filter-items");
-    if (checkoutFilters) {
-      container.querySelector('[aria-labelledby="filterDropdown"]').replaceChildren(
-        checkoutFilters.content.cloneNode(true)
-      );
+    // 只有首頁商品列表提供篩選，保留導覽列中搜尋框右側的位置。
+    if (!document.querySelector("#main-area #cards-lists-area")) {
+      container.querySelector(".market-filter")?.remove();
     }
   }
 }
