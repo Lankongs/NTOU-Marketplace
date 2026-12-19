@@ -413,7 +413,7 @@ export function initNotificationMenu() {
                     'btn btn-sm btn-outline-primary mt-2',
                     notification.type === 'CHAT_MESSAGE' ? '前往聊天室' :
                     notification.type === 'AUCTION_WON' && notification.targetType === 'PRODUCT' ? '前往結帳' :
-                    ['BID_PLACED', 'BID_UPDATED', 'AUCTION_LOST', 'AUCTION_ENDED'].includes(notification.type) ? '前往商品頁面' :
+                    ['BID_PLACED', 'BID_UPDATED', 'PRICE_DROP', 'AUCTION_LOST', 'AUCTION_ENDED'].includes(notification.type) ? '前往商品頁面' :
                     ['REPORT', 'ADMIN_REPORT'].includes(notification.targetType) ? '查看紀錄' :
                     notification.targetType === 'REVIEW' ? '查看評價' : '查看訂單'
                 );

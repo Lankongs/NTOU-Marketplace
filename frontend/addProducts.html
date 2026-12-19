@@ -20,6 +20,16 @@
     <script type="module" src="./javascripts/topArea/initTop.js"></script>
     <script type="module" src="./javascripts/auth/member.js"></script>
     <script type="module" src="./javascripts/listProducts.js"></script>
+    <style>
+  #auction-desc-required {
+    display: none;
+  }
+
+  #product-form-area:has(#type-auction:checked)
+  #auction-desc-required {
+    display: inline;
+  }
+</style>
   </head>
   <body>
     <!--頂層欄位（由 initTop.js 動態渲染）-->
@@ -56,12 +66,12 @@
               </div>
 
               <div class="mb-3">
-                <label for="prod-image" class="form-label">商品照片</label>
-                <input type="file" class="form-control" id="prod-image" accept="image/*">
+                <label for="prod-image" class="form-label">商品照片 <span class="text-danger">*</span></label>
+                <input type="file" class="form-control" id="prod-image" required accept="image/*">
               </div>
 
               <div class="mb-3">
-                <label for="prod-desc" class="form-label">商品介紹</label>
+                <label for="prod-desc" class="form-label">商品介紹 <span class="text-danger" id="auction-desc-required">*</span></label>
                 <textarea class="form-control" id="prod-desc" rows="3" placeholder="請填寫詳細介紹"></textarea>
               </div>
 

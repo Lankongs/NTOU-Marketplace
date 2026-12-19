@@ -52,6 +52,9 @@ public class ProductDeletionService {
         if (!Objects.equals(product.getSellerId(), sellerId)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "您無權刪除此商品。");
         }
+        if (product.isAuctionHold()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "競標暫停中，須待管理員處理後才能刪除。");
+        }
         if (!isDeletable(product)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "販售中的商品不可刪除，請先下架。");
         }
@@ -81,6 +84,7 @@ public class ProductDeletionService {
         Query deleteQuery = Query.query(
             Criteria.where("_id").is(product.getId())
                 .and("sellerId").is(sellerId)
+                .and("auctionHold").ne(true)
                 .orOperator(
                     Criteria.where("status").in("delisted", "sold"),
                     Criteria.where("type").is("direct").and("quantity").lte(0)
@@ -91,6 +95,7 @@ public class ProductDeletionService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "商品狀態已變動，無法刪除。");
         }
 
+        AuctionArchive.preserve(mongoTemplate, deleted);
         scheduleBroadcastAfterCommit(deleted);
     }
 

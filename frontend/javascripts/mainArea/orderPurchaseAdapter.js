@@ -143,6 +143,7 @@ function normalizeOrder(order) {
 
     return {
         id: order.id,
+        isAuction: Boolean(order.auctionAwardId),
 
         // 標記資料來源，避免執行模擬操作
         source: "backend",

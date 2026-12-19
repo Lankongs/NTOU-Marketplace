@@ -127,6 +127,7 @@ export function openEditModal(product) {
   }
 
   if (startPriceInput) {
+    startPriceInput.min = product.strictListing ? "1" : "0";
     startPriceInput.required = isAuctionDelisted;
     startPriceInput.value = isAuctionDelisted ? (product.startPrice ?? 0) : "";
   }
@@ -210,6 +211,11 @@ export function initProductEditModal({ onUpdated } = {}) {
     }
 
     const desc = descInput?.value.trim() || "";
+    if (currentEditingProduct.strictListing && currentEditingProduct.type === "auction" && !desc) {
+      alert("請填寫競標商品介紹！");
+      descInput?.focus();
+      return;
+    }
     if (desc.length > 2000) {
       alert("商品介紹不可超過 2000 字！");
       descInput?.focus();
@@ -247,8 +253,9 @@ export function initProductEditModal({ onUpdated } = {}) {
       const restrictedInput = document.getElementById("edit-auction-restricted-minutes");
 
       const startPrice = Number(startPriceInput?.value);
-      if (!Number.isInteger(startPrice) || startPrice < 0) {
-        alert("起標價必須為 0 以上的整數！");
+      const minimum = currentEditingProduct.strictListing ? 1 : 0;
+      if (!Number.isInteger(startPrice) || startPrice < minimum) {
+        alert(`起標價必須為 ${minimum} 以上的整數！`);
         startPriceInput?.focus();
         return;
       }
@@ -269,7 +276,7 @@ export function initProductEditModal({ onUpdated } = {}) {
       }
 
       const restrictedMinutes =
-        restrictedInput?.value === "" ? 0 : Number(restrictedInput?.value);
+        restrictedInput?.value === "" ? (currentEditingProduct.restrictedMinutes ?? 0) : Number(restrictedInput?.value);
       if (!Number.isInteger(restrictedMinutes) || restrictedMinutes < 0) {
         alert("壓哨限制分鐘數必須為 0 以上的整數！");
         restrictedInput?.focus();

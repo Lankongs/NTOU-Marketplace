@@ -118,6 +118,7 @@ export function normalizeSalesOrder(order) {
         completedAutomatically: order.completedAutomatically === true,
 
         id: order.id,
+        isAuction: Boolean(order.auctionAwardId),
         buyerId: order.buyerId,
         sellerId: order.sellerId,
 

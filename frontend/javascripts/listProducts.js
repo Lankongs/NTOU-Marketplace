@@ -37,10 +37,10 @@ function collectModeSpecificFields(selectedType) {
     const bidIncrement = Number(bidIncrementInput.value);
     const endTimeValue = endTimeInput ? endTimeInput.value : "";
     const endTimeMs = new Date(endTimeValue).getTime();
-    const restrictedMinutes = Number(restrictedInput?.value || 0);
+    const restrictedMinutes = Number(restrictedInput?.value || 30);
 
-    if (!Number.isInteger(startPrice) || startPrice < 0) {
-      alert("起標價必須為 0 以上的整數！");
+    if (!Number.isInteger(startPrice) || startPrice < 1) {
+      alert("起標價必須為 1 以上的整數！");
       startPriceInput.focus();
       return null;
     }
@@ -106,7 +106,7 @@ function renderDynamicFields(type) {
           <div class="row">
             <div class="col-md-6 mb-3">
               <label for="auction-start-price" class="form-label">起標價 <span class="text-danger">*</span></label>
-              <input type="number" class="form-control" id="auction-start-price" placeholder="NT$" min="0" required>
+              <input type="number" class="form-control" id="auction-start-price" placeholder="NT$" min="1" required>
             </div>
             <div class="col-md-6 mb-3">
               <label for="auction-bid-increment" class="form-label">每標最低增額 <span class="text-danger">*</span></label>
@@ -121,7 +121,7 @@ function renderDynamicFields(type) {
                 <label for="auction-restricted-minutes" class="form-label">
                   壓哨出價限制 (分鐘)
                 </label>
-                <input type="number" class="form-control" id="auction-restricted-minutes" placeholder="如：5" min="0" value="0">
+                <input type="number" class="form-control" id="auction-restricted-minutes" placeholder="預設 30" min="0" value="30">
                 <div class="form-text text-muted">
                   結標前最後幾分鐘僅限「已有出價紀錄者」可繼續出價（輸入 0 表示不限制，且不可大於或等於總競標時間）。
                 </div>
@@ -201,6 +201,16 @@ function initProductForm(formArea) {
 
     const imageInput = document.getElementById("prod-image");
     const selectedFile = imageInput?.files?.[0] || null;
+    if (!selectedFile) {
+      alert("請上傳商品圖片！");
+      imageInput?.focus();
+      return;
+    }
+    if (selectedType === "auction" && !desc) {
+      alert("請填寫競標商品介紹！");
+      document.getElementById("prod-desc").focus();
+      return;
+    }
     const allTags = Array.from(new Set(checkedTags));
 
     isSubmitting = true;
