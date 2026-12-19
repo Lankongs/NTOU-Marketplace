@@ -8,7 +8,8 @@ import {
 import {
     syncNotificationMenu,
     ORDER_NOTIFICATIONS_CHANGED,
-    CHAT_NOTIFICATIONS_CHANGED
+    CHAT_NOTIFICATIONS_CHANGED,
+    NOTIFICATION_READ
 } from './notificationMenu.js';
 
 import {
@@ -292,7 +293,11 @@ function initNotificationPage() {
                 openButton.addEventListener(
                     'click',
                     () => {
-                        openNotificationOrder(notification);
+                        if (notification.readAt == null) {
+                            changeReadState(notification.id, false, notification);
+                        } else if (pageVisible && !busy && available) {
+                            openNotificationOrder(notification);
+                        }
                     }
                 );
 
@@ -423,7 +428,7 @@ function initNotificationPage() {
     // 7. 更新通知已讀狀態
     // ======================================
 
-    function updateReadState(id, all) {
+    function updateReadState(id, all, syncMenu = true) {
         const readAt = new Date().toISOString();
 
         for (const notification of notifications) {
@@ -462,12 +467,14 @@ function initNotificationPage() {
 
         updateSummary();
 
-        syncNotificationMenu(notifications);
+        if (syncMenu) syncNotificationMenu(notifications);
+        updateButtons();
     }
 
     async function changeReadState(
         id,
-        all = false
+        all = false,
+        destination = null
     ) {
         if (!pageVisible || busy || !available) {
             return;
@@ -490,6 +497,11 @@ function initNotificationPage() {
             updateReadState(id, all);
 
             status.hidden = true;
+
+            // 等待後端確認已讀並同步畫面，才離開通知中心。
+            if (destination) {
+                openNotificationOrder(destination);
+            }
 
             if (all) {
                 showNotice(
@@ -564,6 +576,9 @@ function initNotificationPage() {
     });
     window.addEventListener(CHAT_NOTIFICATIONS_CHANGED, () => {
         if (pageVisible) reload(true);
+    });
+    window.addEventListener(NOTIFICATION_READ, event => {
+        if (pageVisible && available) updateReadState(event.detail, false, false);
     });
 
     window.addEventListener(
