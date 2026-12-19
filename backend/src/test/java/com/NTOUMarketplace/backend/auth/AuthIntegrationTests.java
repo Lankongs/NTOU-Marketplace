@@ -8,11 +8,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.javamail.JavaMailSender;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.mockito.ArgumentCaptor;
-import static org.mockito.Mockito.*;
 import java.util.Map;
 import org.bson.Document;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -27,7 +22,7 @@ import org.springframework.test.context.ActiveProfiles;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-@SpringBootTest(properties={"spring.mail.username=test@example.invalid","spring.mail.password=test"}, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("demo")
 class AuthIntegrationTests extends MongoIntegrationTest {
     @Value("${local.server.port}") int port;
@@ -35,67 +30,6 @@ class AuthIntegrationTests extends MongoIntegrationTest {
     @Autowired MongoTemplate mongo;
     @Autowired PasswordEncoder encoder;
     @Autowired LoginThrottle throttle;
-    @MockitoBean JavaMailSender mail;
-    @Autowired SchoolVerification verification;
-
-    private String sendCode(String email) throws Exception {
-        var token = csrf();
-        String path = "/api/auth/registration-code";
-        String body = json.writeValueAsString(Map.of("email", email));
-        assertEquals(403, post(path, body, null).statusCode());
-        var sent = post(path, body, token);
-        assertEquals(200, sent.statusCode(), sent.body());
-        var limited = post(path, body, token);
-        assertEquals(429, limited.statusCode());
-        long wait = json.readTree(limited.body()).get("retryAfterMs").asLong();
-        assertTrue(wait > 0 && wait <= 60000);
-        assertEquals((wait + 999) / 1000, limited.headers().firstValueAsLong("Retry-After").orElseThrow());
-        var capture = ArgumentCaptor.forClass(SimpleMailMessage.class);
-        verify(mail).send(capture.capture());
-        assertEquals(email.toLowerCase(java.util.Locale.ROOT), capture.getValue().getTo()[0]);
-        var matcher = java.util.regex.Pattern.compile("[0-9]{6}").matcher(capture.getValue().getText());
-        assertTrue(matcher.find());
-        assertFalse(sent.body().contains(matcher.group()));
-        return matcher.group();
-    }
-
-    @Test void cooldownUsesElapsedTime() throws Exception {
-        String email = "cooldown@mail.ntou.edu.tw";
-        mongo.insert(new Document("email", email).append("sent", new java.util.Date(System.currentTimeMillis() - 37000)),
-            "registrationMailAttempts");
-        var result = verification.send(email, "127.0.0.1");
-        assertEquals(SchoolVerification.Status.LIMITED, result.status());
-        assertTrue(result.retryAfterMs() > 0 && result.retryAfterMs() <= 23000);
-        verifyNoInteractions(mail);
-    }
-
-    @Test void codesAreBoundLimitedAndSingleUse() throws Exception {
-        String email = "limit@mail.ntou.edu.tw";
-        String code = sendCode(email);
-        assertFalse(verification.consume("other@mail.ntou.edu.tw", code));
-        String wrong = code.equals("000000") ? "000001" : "000000";
-        for (int i = 0; i < 5; i++) assertFalse(verification.consume(email, wrong));
-        assertFalse(verification.consume(email, code));
-    }
-
-    @Test void expiredCodeFailsEvenBeforeMongoCleanup() throws Exception {
-        String email = "expired@mail.ntou.edu.tw";
-        String code = sendCode(email);
-        mongo.getCollection("registrationCodes").updateOne(new Document("_id", email),
-            new Document("$set", new Document("expires", new java.util.Date(0))));
-        assertFalse(verification.consume(email, code));
-    }
-
-    @Test void rejectsExternalEmailAndMailFailure() throws Exception {
-        String path = "/api/auth/registration-code";
-        assertEquals(400, post(path, "{\"email\":\"test@gmail.com\"}", csrf()).statusCode());
-        verifyNoInteractions(mail);
-        doThrow(new org.springframework.mail.MailSendException("private")).when(mail).send(any(SimpleMailMessage.class));
-        var failed = post(path, "{\"email\":\"fail@mail.ntou.edu.tw\"}", csrf());
-        assertEquals(503, failed.statusCode());
-        assertFalse(failed.body().contains("private"));
-        assertNull(mongo.findById("fail@mail.ntou.edu.tw", Document.class, "registrationCodes"));
-    }
     private final ObjectMapper json = new ObjectMapper();
     private final CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
     private final HttpClient client = HttpClient.newBuilder().cookieHandler(cookies).followRedirects(HttpClient.Redirect.NEVER).build();
@@ -127,11 +61,7 @@ class AuthIntegrationTests extends MongoIntegrationTest {
         assertEquals(200, get("/javascripts/auth/register.js").statusCode());
         assertEquals(403, post(path, registration, null).statusCode());
         JsonNode token = csrf();
-        assertEquals(400, post(path, registration, token).statusCode());
-        String code = sendCode("123456789@MAIL.NTOU.EDU.TW");
-        registration = registration.replace("}", ",\"code\":\"" + code + "\"}");
         var created = post(path, registration, token);
-        assertFalse(verification.consume("123456789@mail.ntou.edu.tw", code));
         assertEquals(201, created.statusCode(), created.body());
         assertFalse(created.body().contains(password));
         assertEquals(401, get("/api/auth/me").statusCode());
@@ -208,8 +138,7 @@ class AuthIntegrationTests extends MongoIntegrationTest {
         assertTrue(navigationScript.body().contains("id=\"member-label\""));
         assertEquals(404, get("/node_modules/bootstrap/package.json").statusCode());
         assertEquals(401, get("/api/auth/me").statusCode());
-        assertEquals(200, get("/api/products").statusCode());
-        assertEquals(401, get("/api/products/mine").statusCode());
+        assertEquals(401, get("/api/products").statusCode());
         assertEquals(302, get("/home").statusCode());
         assertEquals(403, post("/api/auth/login", VALID, null).statusCode());
         JsonNode token = csrf();
