@@ -151,6 +151,10 @@ const reportDetailModal = new window.bootstrap.Modal(document.getElementById('re
 async function setupAdminTopBar() {
   try {
     const { user } = await api('/api/auth/me');
+    if (user?.role === 'ADMIN') {
+      window.location.replace('./admin.html');
+      return;
+    }
     if (user?.account) {
       const account = document.createElement('span');
       const nickname = document.createElement('span');
