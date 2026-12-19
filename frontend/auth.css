@@ -14,6 +14,11 @@ h2{font-size:26px;color:var(--navy);margin:0 0 4px}
 .login-card>.fine{text-align:center;margin-top:20px}
 label{display:block;font-size:14px;font-weight:650;margin:18px 0 7px}
 button,input{font:inherit}
+.verification-row{display:flex;gap:10px;flex-wrap:wrap}
+.verification-row input{min-width:0;flex:1 1 100px;letter-spacing:.08em}
+#sendCode{padding:10px 13px;border:1px solid #356789;border-radius:10px;color:var(--navy);background:#edf6fc;cursor:pointer;font-size:14px}
+#sendCode:disabled{opacity:.7;cursor:default}
+#codeHint.failed{color:#a32d3d}
 input{display:block;width:100%;padding:11px 14px;border:1px solid #cad7e0;border-radius:10px;background:#fcfdfe;color:#182f42}
 input:focus{outline:3px solid #dbeaf6;border-color:#356789}
 .label-row{display:flex;align-items:baseline;justify-content:space-between}

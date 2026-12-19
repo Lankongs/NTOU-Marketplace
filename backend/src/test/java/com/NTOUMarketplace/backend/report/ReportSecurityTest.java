@@ -24,6 +24,7 @@ class ReportSecurityTest {
     @Autowired MockMvc mvc;
     @Autowired PasswordEncoder encoder;
     @MockitoBean MemberRepository members;
+    @MockitoBean SchoolVerification verification;
     @MockitoBean ReportService service;
     private static final String ADMIN = "/api/admin/reports";
     private static final String REVIEW = ADMIN + "/one/review";
@@ -50,13 +51,15 @@ class ReportSecurityTest {
     }
 
     @Test void forgedRegistrationCannotGrantRole() throws Exception {
+        when(verification.consume("test@mail.ntou.edu.tw", "123456")).thenReturn(true);
         mvc.perform(post("/api/auth/register").with(csrf()).contentType("application/json")
                 .content("""
                     {"account":"newuser","displayName":"新會員","email":"test@mail.ntou.edu.tw",
-                     "password":"test-only-value","role":"ADMIN","tradingStatus":"ACTIVE"}
+                     "password":"test-only-value","code":"123456","role":"ADMIN","tradingStatus":"ACTIVE"}
                     """)).andExpect(status().isCreated());
         verify(members).create(eq("newuser"), eq("新會員"), anyString(), eq("test@mail.ntou.edu.tw"));
         verify(members).schoolEmailInUse("test@mail.ntou.edu.tw");
+        verify(members).find("newuser");
         verifyNoMoreInteractions(members);
     }
 
