@@ -269,7 +269,7 @@ export function renderSelfCards() {
     const isSold = isSoldProduct(product);
     const isDelisted = !isSold && product.status === "delisted";
     const isSelling = !isSold && !isDelisted;
-    const closed = isDelisted && product.type === "auction" && (product.auctionClosed || product.highestBidderId || Date.parse(product.endTime) <= Date.now());
+    const canCopy = isDelisted && !product.auctionHold && !product.auctionOrdered && !product.republished;
     const isStatusBusy = pendingStatusIds.has(String(product.id));
     const isDeleteBusy = pendingDeleteIds.has(String(product.id));
 
@@ -323,11 +323,14 @@ export function renderSelfCards() {
             <button type="button" class="btn btn-outline-primary btn-sm flex-fill btn-edit" data-id="${safeId}" ${isSold ? 'disabled title="已售出商品無法編輯"' : ""}>
               <i class="bi bi-pencil-square me-1"></i>編輯
             </button>
-            <button type="button" class="btn ${isDelisted ? "btn-outline-success" : isSold ? "btn-outline-secondary" : "btn-outline-warning"} btn-sm flex-fill btn-toggle-status" data-id="${safeId}" data-delisted="${isDelisted}" ${isSold || closed || isStatusBusy ? `disabled title="${isSold ? "已售出商品無法切換上下架" : "處理中"}"` : ""}>
-              ${closed ? "已結束，請重新刊登" : isStatusBusy ? "處理中…" : `<svg class="status-symbol" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="${isDelisted ? 'M2 12Q6 4 12 4T22 12Q18 20 12 20T2 12Z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0' : isSold ? 'M4 12l5 5L20 6' : 'M3 3l18 18M9 4.5Q17 2 22 12q-1 2-3 4M6 6.5Q3.5 9 2 12q5 10 14 7M10 10a3 3 0 0 0 4 4'}"/>
-              </svg>${isDelisted ? "重新上架" : isSold ? "已售出" : "下架"}`}
-            </button>
+            ${product.type === "auction" ? (isDelisted ?
+              `<button type="button" class="btn btn-outline-success btn-sm flex-fill btn-copy" ${canCopy ? "" : "disabled"}>
+                ${product.auctionHold ? "等待審核" : product.republished ? "已重新刊登" : product.auctionOrdered ? "已建立訂單" : "重新刊登"}
+              </button>` : "") :
+              `<button type="button" class="btn btn-sm flex-fill btn-toggle-status ${isDelisted ? "btn-outline-success" : "btn-outline-warning"}"
+                data-id="${safeId}" data-delisted="${isDelisted}" ${isSold || isStatusBusy ? "disabled" : ""}>
+                ${isStatusBusy ? "處理中…" : isDelisted ? "重新上架" : isSold ? "已售出" : "下架"}
+              </button>`}
             <button type="button" class="btn btn-outline-danger btn-sm btn-delete" data-id="${safeId}" ${product.auctionHold ? 'disabled title="暫停競標須等待管理員處理"' : isSelling || isDeleteBusy ? `disabled title="${isSelling ? "販售中商品無法刪除，請先下架" : "處理中"}"` : 'title="刪除商品"'}>
               ${product.auctionHold ? "暫停中" : isDeleteBusy ? "刪除中…" : "刪除"}
             </button>
@@ -340,7 +343,10 @@ export function renderSelfCards() {
 
     col.querySelector(".btn-edit").addEventListener("click", () => openEditModal(product));
     const toggleBtn = col.querySelector(".btn-toggle-status");
-    toggleBtn.addEventListener("click", () => toggleProductStatus(product.id, toggleBtn));
+    col.querySelector(".btn-copy")?.addEventListener("click", () => {
+      window.location.assign("./addProducts.html?republish=" + encodeURIComponent(product.id));
+    });
+    toggleBtn?.addEventListener("click", () => toggleProductStatus(product.id, toggleBtn));
     const deleteBtn = col.querySelector(".btn-delete");
     deleteBtn.addEventListener("click", () => deleteProduct(product.id, deleteBtn));
 
@@ -348,7 +354,7 @@ export function renderSelfCards() {
   });
   api('/api/auth/me').then(({ user }) => {
     if (user.tradingStatus !== 'SUSPENDED') return;
-    cardsArea.querySelectorAll('.btn-toggle-status[data-delisted="true"], .btn-edit').forEach(button => {
+    cardsArea.querySelectorAll('.btn-toggle-status[data-delisted="true"], .btn-copy, .btn-edit').forEach(button => {
       button.disabled = true;
       button.title = '交易停權中';
     });

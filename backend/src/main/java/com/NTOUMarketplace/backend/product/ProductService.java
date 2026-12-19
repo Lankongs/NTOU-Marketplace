@@ -381,6 +381,24 @@ public class ProductService {
         return null; // unreachable
     }
 
+    @org.springframework.transaction.annotation.Transactional(transactionManager = "mongoTransactionManager")
+    public Product republish(String sourceId, Long sellerId, ProductController.CreateProductRequest body) {
+        requireAuthenticatedSeller(sellerId);
+        if (!"auction".equals(body.type())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "重新刊登限競標商品");
+        }
+        var source = Query.query(Criteria.where("_id").is(sourceId).and("sellerId").is(sellerId)
+                .and("type").is("auction").and("status").is("delisted")
+                .and("auctionHold").ne(true).and("auctionOrdered").ne(true).and("republished").ne(true));
+        // 若後續一般刊登驗證或停權檢查失敗，原場次標記也一起回滾。
+        if (mongoTemplate.findAndModify(source, new Update().set("republished", true), Product.class) == null
+                || mongoTemplate.exists(Query.query(Criteria.where("_id").is(sourceId)), AuctionAward.class)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "原場次不可重新刊登或已使用過，請重新整理個人賣場");
+        }
+        return createProduct(sellerId, "auction", body.name(), body.desc(), body.shipping(), body.image(),
+                body.tags(), null, null, body.startPrice(), body.bidIncrement(), body.endTime(), body.restrictedMinutes());
+    }
+
     public List<Product> getProductsBySellerId(Long sellerId) {
         return productRepository.findBySellerId(sellerId);
     }
@@ -460,13 +478,11 @@ public class ProductService {
         if (relist) {
             TradingGuard.requireActive(mongoTemplate, sellerId);
             query.addCriteria(Criteria.where("auctionClosed").ne(true));
-            query.addCriteria(new Criteria().orOperator(Criteria.where("type").is("direct"),
-                    Criteria.where("type").is("auction").and("endTime").gt(Instant.now())
-                            .and("highestBidderId").is(null)));
         } else {
-            query.addCriteria(Criteria.where("type").is("direct"));
             query.addCriteria(Criteria.where("highestBidderId").is(null));
         }
+        // 競標場次不重用 ID，僅直購能原地切換上下架。
+        query.addCriteria(Criteria.where("type").is("direct"));
         Update update = new Update().set("status", newStatus);
 
         Product updated = mongoTemplate.findAndModify(
@@ -476,11 +492,6 @@ public class ProductService {
             Product.class
         );
         if (updated != null) {
-            if (relist && "auction".equals(updated.getType())) {
-                updated.markStarted(Instant.now());
-                mongoTemplate.updateFirst(Query.query(Criteria.where("_id").is(productId)),
-                        new Update().set("startTime", updated.getStartTime()), Product.class);
-            }
             if ("delisted".equals(updated.getStatus())) {
                 TradingGuard.afterCommit(() -> {
                     if ("direct".equals(updated.getType())) {

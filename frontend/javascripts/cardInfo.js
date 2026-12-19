@@ -1,7 +1,7 @@
-import { post } from "./auth/api.js";
+import { api, post } from "./auth/api.js";
 import { setupTrackButtons } from "./product/productTracking.js";
 import { fetchProductById } from "./product/productApi.js";
-import { isSafeImageUrl, normalizeProduct } from "./product/productFormat.js";
+import { formatDateTime, isSafeImageUrl, normalizeProduct } from "./product/productFormat.js";
 import { cleanupDirect, renderDirectSection } from "./product/productDirect.js";
 import {
   cleanupAuction,
@@ -41,7 +41,21 @@ async function loadProduct() {
     return null;
   }
 
-  const detail = await fetchProductById(productId);
+  const archive = params.get("archive");
+  const history = async () => {
+    const path = "/api/product-history/" + encodeURIComponent(productId) +
+      (archive ? "?archiveId=" + encodeURIComponent(archive) : "");
+    return normalizeProduct({ ...await api(path, { cache: "no-store" }), readOnly: true });
+  };
+  if (archive || params.has("history")) return history();
+  let detail;
+  try {
+    detail = await fetchProductById(productId);
+  } catch (error) {
+    if (error.status === 404) return history().catch(() => { throw error; });
+    throw error;
+  }
+  if (detail.status === "delisted") return history();
   const section = document.getElementById("auction-trade-section");
   if (section && !section.querySelector("[data-report]")) {
     const link = document.createElement("a");
@@ -56,9 +70,11 @@ async function loadProduct() {
 
 // 渲染商品基本資訊（名稱、照片、分類標籤、運送方式、描述）
 function renderBasicInfo(product) {
+  const seller = document.getElementById("detail-seller");
+  if (seller && product.sellerName) seller.textContent = product.sellerName;
   const contact = document.getElementById("contact-seller");
   if (contact) {
-    contact.hidden = !product.id || product.ownedByRequester === true;
+    contact.hidden = product.readOnly || !product.id || product.ownedByRequester === true;
     if (product.id) contact.href = "./messages.html?productId=" + encodeURIComponent(product.id);
   }
   document.title = `${product.name || "商品詳細資訊"} - 商品詳細資訊`;
@@ -217,6 +233,23 @@ async function init() {
   try {
     const product = await loadProduct();
     if (product) {
+      if (product.readOnly) {
+        renderBasicInfo(product);
+        document.getElementById("product-seller-actions").remove();
+        document.querySelectorAll(".trade-section").forEach(section => section.remove());
+        const auction = product.type === "auction";
+        document.getElementById("detail-type-badge").textContent = auction ? "競標" : "直購";
+        const info = document.getElementById("history-result");
+        const amount = auction ? product.currentPrice : product.price;
+        const parts = ["唯讀紀錄", product.result];
+        if (amount != null) parts.push("NT$ " + amount.toLocaleString("zh-TW"));
+        if (product.startTime) parts.push("開始時間 " + formatDateTime(product.startTime));
+        if (product.endTime) parts.push("原訂結標 " + formatDateTime(product.endTime));
+        info.textContent = parts.join(" · ");
+        info.hidden = false;
+        detailEl.hidden = false;
+        return;
+      }
       renderProductDetails(product);
       // 僅記錄首次載入，不因競標更新而重複寫入。
       void post("/api/me/history/products/" + encodeURIComponent(product.id)).catch((error) => {

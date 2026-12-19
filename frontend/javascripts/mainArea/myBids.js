@@ -22,8 +22,10 @@ function row(item) {
     card.append(image);
   }
   const info = element("div", "flex-grow-1 text-break");
-  const name = element(item.available ? "a" : "span", "fw-bold", item.name);
-  if (item.available) name.href = "./cardInfo.html?id=" + encodeURIComponent(item.id);
+  const name = element("a", "fw-bold", item.name);
+  name.href = "./cardInfo.html?id=" + encodeURIComponent(item.id);
+  if (item.archiveId) name.href += "&archive=" + encodeURIComponent(item.archiveId);
+  else if (!item.available) name.href += "&history=1";
   const price = item.price == null ? "—" : "NT$ " + item.price.toLocaleString("zh-TW");
   info.append(name, element("div", "small mt-1", "競標價格 " + price),
     element("div", "text-secondary small", "結標時間 " + formatDateTime(item.endTime)));

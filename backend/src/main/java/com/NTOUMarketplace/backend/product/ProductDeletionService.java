@@ -95,7 +95,7 @@ public class ProductDeletionService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "商品狀態已變動，無法刪除。");
         }
 
-        AuctionArchive.preserve(mongoTemplate, deleted);
+        AuctionArchive.preserve(mongoTemplate, deleted, true);
         scheduleBroadcastAfterCommit(deleted);
     }
 

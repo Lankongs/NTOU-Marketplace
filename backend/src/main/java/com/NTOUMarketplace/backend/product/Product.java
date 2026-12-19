@@ -26,6 +26,8 @@ public class Product {
     private String status = "selling"; // 預設販售中
 
     // 競標管理狀態
+    private boolean republished;
+    public boolean isRepublished() { return republished; }
     private boolean auctionHold;
     public boolean isAuctionHold() { return auctionHold; }
     private boolean auctionClosed;

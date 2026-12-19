@@ -30,10 +30,12 @@ public class MyAuctionsController {
     }
 
     public record Entry(String id, String name, String image, Integer price, Instant endTime,
-                        String state, String note, boolean available) {}
+                        String state, String note, boolean available, String archiveId) {}
 
     @PostConstruct
     void ensureIndexes() {
+        db.indexOps(AuctionArchive.class).createIndex(new Index()
+                .on("productId", Sort.Direction.ASC).on("deleted", Sort.Direction.ASC).named("archive_product_deleted"));
         db.indexOps(AuctionArchive.class).createIndex(new Index()
                 .on("participantIds", Sort.Direction.ASC).named("archive_participant_idx"));
         db.indexOps(AuctionArchive.class).createIndex(new Index()
@@ -63,11 +65,11 @@ public class MyAuctionsController {
             result.add(entry(product, "sold".equals(product.getStatus()) && Long.valueOf(memberId).equals(winner), now));
         }
         var archived = Query.query(Criteria.where("participantIds").is(memberId));
-        archived.fields().exclude("participantIds");
+        archived.fields().exclude("participantIds").exclude("snapshot");
         for (var past : db.find(archived, AuctionArchive.class)) {
             result.add(new Entry(past.productId(), past.name(), past.image(), past.price(), past.endTime(),
                     Long.valueOf(memberId).equals(past.winnerId()) ? "won" : "lost",
-                    past.winnerId() == null ? "原場次已取消，保留紀錄" : "商品已刪除，保留結標紀錄", false));
+                    past.winnerId() == null ? "原場次已取消，保留紀錄" : "商品已刪除，保留結標紀錄", false, past.id()));
         }
         result.sort(Comparator.comparing(Entry::endTime, Comparator.nullsLast(Comparator.reverseOrder())));
         return result;
@@ -83,6 +85,6 @@ public class MyAuctionsController {
         else if (hidden) note = "競標已取消或下架";
         else if (pending && p.getEndTime() != null && !p.getEndTime().isAfter(now)) note = "等待結標";
         return new Entry(p.getId(), p.getName(), p.getImage(), p.getCurrentPrice(),
-                p.getEndTime(), state, note, !hidden);
+                p.getEndTime(), state, note, !hidden, null);
     }
 }

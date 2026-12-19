@@ -31,7 +31,8 @@ class ProductFollowMongoTest extends MongoIntegrationTest {
             assertEquals(java.util.List.of("c", "b", "a"),
                 items.stream().map(ProductFollowService.FollowItem::productId).toList());
             assertNull(items.get(0).product());
-            assertNull(items.get(1).product());
+            assertEquals("delisted", items.get(1).product().status());
+            assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> service.follow(4, "b"));
             assertEquals(99, items.get(2).product().price());
             service.unfollow(3, "c");
             assertEquals(2, service.list(3).size());
