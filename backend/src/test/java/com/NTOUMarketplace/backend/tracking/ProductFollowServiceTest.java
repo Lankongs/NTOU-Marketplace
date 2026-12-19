@@ -34,7 +34,7 @@ class ProductFollowServiceTest {
     }
 
     @Test void repeatedFollowIsSuccessfulButDatabaseErrorsAreNotHidden() {
-        when(products.existsById("p")).thenReturn(true);
+        when(products.findById("p")).thenReturn(java.util.Optional.of(new com.NTOUMarketplace.backend.product.Product()));
         when(follows.insert(any(ProductFollow.class))).thenThrow(new DuplicateKeyException("duplicate"));
         assertDoesNotThrow(() -> service.follow(1L, "p"));
         when(follows.insert(any(ProductFollow.class))).thenThrow(new IllegalStateException("offline"));

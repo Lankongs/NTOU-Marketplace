@@ -5,6 +5,7 @@ import com.NTOUMarketplace.backend.order.Order;
 import com.NTOUMarketplace.backend.order.OrderItem;
 import com.NTOUMarketplace.backend.order.ReceiptHolds;
 import com.NTOUMarketplace.backend.product.Product;
+import com.NTOUMarketplace.backend.product.AuctionArchive;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -201,6 +202,8 @@ public class ReportService {
             if (product != null) {
                 return List.of(fromProduct(product, null));
             }
+            var archived = deletedAuction(r.productId());
+            if (archived != null) return List.of(fromProduct(archived, null, true));
             var snapshot = r.transactionSnapshot();
             String snapshotName = snapshot != null && snapshot.products() != null && !snapshot.products().isEmpty()
                 ? snapshot.products().get(0) : r.productId();
@@ -222,6 +225,11 @@ public class ReportService {
                     if (product != null) {
                         result.add(fromProduct(product, item));
                     } else {
+                        var archived = item.isAuction() ? deletedAuction(item.getProductId()) : null;
+                        if (archived != null) {
+                            result.add(fromProduct(archived, item, true));
+                            continue;
+                        }
                         result.add(new RelatedProduct(
                             item.getProductId(), item.getName(), item.isAuction() ? "auction" : "direct",
                             "deleted", order.getSellerId(), null, item.getImage(), List.of(), List.of(),
@@ -245,9 +253,19 @@ public class ReportService {
         return List.of();
     }
 
+    private Product deletedAuction(String id) {
+        if (id == null) return null;
+        var past = db.findOne(query(where("productId").is(id).and("deleted").is(true)), AuctionArchive.class);
+        return past == null ? null : past.snapshot();
+    }
+
     private static RelatedProduct fromProduct(Product product, OrderItem item) {
+        return fromProduct(product, item, false);
+    }
+
+    private static RelatedProduct fromProduct(Product product, OrderItem item, boolean deleted) {
         return new RelatedProduct(
-            product.getId(), product.getName(), product.getType(), product.getStatus(), product.getSellerId(),
+            product.getId(), product.getName(), product.getType(), deleted ? "deleted" : product.getStatus(), product.getSellerId(),
             product.getDesc(), product.getImage(),
             product.getTags() != null ? product.getTags() : List.of(),
             product.getShipping() != null ? product.getShipping() : List.of(),
@@ -256,6 +274,6 @@ public class ReportService {
             item != null ? item.getUnitPrice() : null,
             item != null ? item.getQuantity() : null,
             item != null ? item.getVariant() : null,
-            false);
+            deleted);
     }
 }

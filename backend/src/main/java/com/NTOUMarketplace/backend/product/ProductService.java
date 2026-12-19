@@ -1,5 +1,8 @@
 package com.NTOUMarketplace.backend.product;
 
+import com.NTOUMarketplace.backend.notification.Notification;
+import com.NTOUMarketplace.backend.notification.NotificationType;
+import com.NTOUMarketplace.backend.notification.OrderNotificationStream;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashSet;
@@ -28,6 +31,9 @@ public class ProductService {
 
     private static final Logger log = LoggerFactory.getLogger(ProductService.class);
     private static final Pattern PRODUCT_IMAGE_PATH = Pattern.compile("^/api/products/images/[A-Za-z0-9_-]+$");
+
+    @Autowired(required = false)
+    private OrderNotificationStream noticeStream;
 
     private final ProductRepository productRepository;
     private final ProductQueryRepository queryRepository;
@@ -100,7 +106,7 @@ public class ProductService {
         String normalizedDesc = normalizeDesc(desc);
         List<String> normalizedShipping = requireShipping(shipping);
         List<String> normalizedTags = requireTags(tags);
-        String normalizedImage = validateImagePath(image == null ? "" : image);
+        String normalizedImage = validateImagePath(image == null ? "" : image, true);
 
         if ("direct".equals(normalizedType)) {
             validateDirectPricing(price, quantity);
@@ -113,7 +119,8 @@ public class ProductService {
             return created;
         }
 
-        int normalizedRestricted = validateAuctionFields(startPrice, bidIncrement, endTime, restrictedMinutes);
+        requireAuctionDescription(normalizedDesc);
+        int normalizedRestricted = validateAuctionFields(startPrice, bidIncrement, endTime, restrictedMinutes, true);
         Product created = productRepository.insert(Product.createAuction(
             sellerId, normalizedName, normalizedDesc,
             normalizedShipping, normalizedImage, normalizedTags,
@@ -179,8 +186,6 @@ public class ProductService {
         String normalizedDesc = normalizeDesc(desc);
         List<String> normalizedShipping = requireShipping(shipping);
         List<String> normalizedTags = requireTags(tags);
-        // image 為 null 代表本次未更換照片，保留原圖
-        String normalizedImage = image != null ? validateImagePath(image) : null;
 
         Product existing = productRepository.findById(normalizedId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到商品"));
@@ -189,6 +194,11 @@ public class ProductService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "你沒有權限修改這項商品");
         }
 
+        // 未更換圖片時沿用原圖，不要求舊商品重新上傳。
+        String normalizedImage = image == null ? null : validateImagePath(image, existing.isStrictListing());
+        if (existing.isStrictListing() && "auction".equals(existing.getType())) {
+            requireAuctionDescription(normalizedDesc);
+        }
         if ("direct".equals(existing.getType())) {
             return updateDirectProductInternal(
                 normalizedId,
@@ -267,6 +277,7 @@ public class ProductService {
             TradingGuard.afterCommit(() -> cleanupReplacedImage(beforeUpdate.getImage(), normalizedImage));
             Product updated = productRepository.findById(normalizedId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到商品"));
+            notifyPriceDrop(beforeUpdate, updated);
             TradingGuard.afterCommit(() -> {
                 broadcastDirectStockSafely(updated);
                 if (!"delisted".equals(updated.getStatus())) {
@@ -307,7 +318,8 @@ public class ProductService {
 
         Query query;
         if (isDelisted) {
-            int normalizedRestricted = validateAuctionFields(startPrice, bidIncrement, endTime, restrictedMinutes);
+            int normalizedRestricted = validateAuctionFields(startPrice, bidIncrement, endTime,
+                    restrictedMinutes == null ? existing.getRestrictedMinutes() : restrictedMinutes, existing.isStrictListing());
             query = Query.query(
                 Criteria.where("_id").is(normalizedId)
                     .and("sellerId").is(sellerId)
@@ -352,6 +364,7 @@ public class ProductService {
         );
 
         if (beforeUpdate != null) {
+            if (isDelisted) AuctionArchive.preserve(mongoTemplate, beforeUpdate);
             TradingGuard.afterCommit(() -> cleanupReplacedImage(beforeUpdate.getImage(), normalizedImage));
             Product updated = productRepository.findById(normalizedId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到商品"));
@@ -366,6 +379,24 @@ public class ProductService {
 
         throwProductUpdateFailure(normalizedId, sellerId);
         return null; // unreachable
+    }
+
+    @org.springframework.transaction.annotation.Transactional(transactionManager = "mongoTransactionManager")
+    public Product republish(String sourceId, Long sellerId, ProductController.CreateProductRequest body) {
+        requireAuthenticatedSeller(sellerId);
+        if (!"auction".equals(body.type())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "重新刊登限競標商品");
+        }
+        var source = Query.query(Criteria.where("_id").is(sourceId).and("sellerId").is(sellerId)
+                .and("type").is("auction").and("status").is("delisted")
+                .and("auctionHold").ne(true).and("auctionOrdered").ne(true).and("republished").ne(true));
+        // 若後續一般刊登驗證或停權檢查失敗，原場次標記也一起回滾。
+        if (mongoTemplate.findAndModify(source, new Update().set("republished", true), Product.class) == null
+                || mongoTemplate.exists(Query.query(Criteria.where("_id").is(sourceId)), AuctionAward.class)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "原場次不可重新刊登或已使用過，請重新整理個人賣場");
+        }
+        return createProduct(sellerId, "auction", body.name(), body.desc(), body.shipping(), body.image(),
+                body.tags(), null, null, body.startPrice(), body.bidIncrement(), body.endTime(), body.restrictedMinutes());
     }
 
     public List<Product> getProductsBySellerId(Long sellerId) {
@@ -447,13 +478,11 @@ public class ProductService {
         if (relist) {
             TradingGuard.requireActive(mongoTemplate, sellerId);
             query.addCriteria(Criteria.where("auctionClosed").ne(true));
-            query.addCriteria(new Criteria().orOperator(Criteria.where("type").is("direct"),
-                    Criteria.where("type").is("auction").and("endTime").gt(Instant.now())
-                            .and("highestBidderId").is(null)));
         } else {
-            query.addCriteria(Criteria.where("type").is("direct"));
             query.addCriteria(Criteria.where("highestBidderId").is(null));
         }
+        // 競標場次不重用 ID，僅直購能原地切換上下架。
+        query.addCriteria(Criteria.where("type").is("direct"));
         Update update = new Update().set("status", newStatus);
 
         Product updated = mongoTemplate.findAndModify(
@@ -528,12 +557,43 @@ public class ProductService {
         return normalized;
     }
 
-    private String validateImagePath(String image) {
+    private String validateImagePath(String image, boolean strict) {
         String normalized = image.trim();
-        if (!normalized.isEmpty() && !PRODUCT_IMAGE_PATH.matcher(normalized).matches()) {
+        if (normalized.isEmpty()) {
+            if (!strict) return normalized;
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "請上傳商品圖片。");
+        }
+        if (!PRODUCT_IMAGE_PATH.matcher(normalized).matches()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "商品圖片路徑格式不正確。");
         }
+        String imageId = normalized.substring(ProductImageService.IMAGE_URL_PREFIX.length());
+        if (strict && !mongoTemplate.exists(Query.query(Criteria.where("_id").is(imageId)), ProductImage.class)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "圖片不存在，請重新上傳。");
+        }
         return normalized;
+    }
+
+    private void requireAuctionDescription(String desc) {
+        if (desc == null || desc.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "競標商品必須填寫商品介紹。");
+        }
+    }
+
+    private void notifyPriceDrop(Product before, Product after) {
+        if (!"selling".equals(after.getStatus()) || before.getPrice() == null
+                || after.getPrice() == null || after.getPrice() >= before.getPrice()) return;
+        var recipients = ProductAudience.followers(mongoTemplate, after.getId());
+        recipients.remove(after.getSellerId());
+        if (recipients.isEmpty()) return;
+        Instant now = Instant.now();
+        String content = "「" + after.getName() + "」從 NT$ " + before.getPrice()
+                + " 降至 NT$ " + after.getPrice() + "。";
+        mongoTemplate.insert(recipients.stream().map(id -> new Notification(id,
+                NotificationType.PRICE_DROP.name(), "追蹤商品降價", content, now,
+                "PRODUCT", after.getId())).toList(), Notification.class);
+        if (noticeStream != null) {
+            TradingGuard.afterCommit(() -> recipients.forEach(noticeStream::auctionChanged));
+        }
     }
 
     private void validateDirectPricing(Integer price, Integer quantity) {
@@ -546,9 +606,10 @@ public class ProductService {
     }
 
     private int validateAuctionFields(
-            Integer startPrice, Integer bidIncrement, Instant endTime, Integer restrictedMinutes) {
-        if (startPrice == null || startPrice < 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "起標價必須為 0 以上的整數。");
+            Integer startPrice, Integer bidIncrement, Instant endTime, Integer restrictedMinutes, boolean strict) {
+        int minimum = strict ? 1 : 0;
+        if (startPrice == null || startPrice < minimum) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "起標價必須為 " + minimum + " 以上的整數。");
         }
         if (bidIncrement == null || bidIncrement < 1) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "每標最低增額必須為 1 以上的整數。");
@@ -559,7 +620,7 @@ public class ProductService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "結標時間必須晚於目前時間。");
         }
 
-        int normalizedRestricted = restrictedMinutes == null ? 0 : restrictedMinutes;
+        int normalizedRestricted = restrictedMinutes == null ? (strict ? 30 : 0) : restrictedMinutes;
         if (normalizedRestricted < 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "壓哨出價限制分鐘數不可小於 0。");
         }

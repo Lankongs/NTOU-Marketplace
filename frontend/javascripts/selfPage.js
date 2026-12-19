@@ -1,4 +1,5 @@
 import { loadBrowsingHistory } from "./mainArea/browsingHistory.js";
+import { loadMyBids } from "./mainArea/myBids.js";
 import { loadTrackingList } from "./mainArea/trackingList.js";
 import { initSelfProducts, setProductFilter } from "./mainArea/selfProducts.js";
 import { initShippingSettings } from "./mainArea/shippingSettings.js";
@@ -12,6 +13,7 @@ const SECTION_IDS = [
   "self-sales-section",
   "self-history-section",
   "self-tracking-section",
+  "self-bids-section",
 ];
 const ACTION_LINK_IDS = [
   "self-review-link",
@@ -19,6 +21,7 @@ const ACTION_LINK_IDS = [
   "self-sales-link",
   "self-history-link",
   "self-tracking-link",
+  "self-bids-link",
   "self-shipping-link",
 ];
 
@@ -61,12 +64,21 @@ function bindSidebarNavigation() {
     void loadBrowsingHistory();
   });
 
+  const bids = document.getElementById("self-bids-link");
+  bids.addEventListener("click", () => {
+    switchSection("self-bids-section", bids);
+    void loadMyBids();
+  });
+
   const tracking = document.getElementById("self-tracking-link");
   tracking.addEventListener("click", () => {
     switchSection("self-tracking-section", tracking);
     void loadTrackingList();
   });
   window.addEventListener("pageshow", (event) => {
+    if (event.persisted && !document.getElementById("self-bids-section").hidden) {
+      void loadMyBids();
+    }
     if (event.persisted && !document.getElementById("self-history-section").hidden) {
       void loadBrowsingHistory();
     }
@@ -108,6 +120,8 @@ function initSelfPage() {
     document.getElementById("self-review-link")?.click();
   } else if (requestedView === "history") {
     document.getElementById("self-history-link").click();
+  } else if (requestedView === "bids") {
+    document.getElementById("self-bids-link").click();
   } else if (requestedView === "tracking") {
     document.getElementById("self-tracking-link").click();
   } else if (requestedView === "purchase") {

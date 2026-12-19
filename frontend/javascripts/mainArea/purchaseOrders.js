@@ -185,7 +185,7 @@ function renderOrder(order) {
       <div class="card-body">
         <div class="d-flex justify-content-between align-items-start gap-2 flex-wrap">
           <div>
-            <div class="fw-bold">訂單 #${escapeHtml(order.id)} ${order.isSharedDemo ? '<span class="badge text-bg-light border ms-1">模擬範例</span>' : ''}</div>
+            <div class="fw-bold">訂單 #${escapeHtml(order.id)} <span class="badge text-bg-secondary">${order.isAuction ? "競標" : "直購"}</span> ${order.isSharedDemo ? '<span class="badge text-bg-light border ms-1">模擬範例</span>' : ''}</div>
             <div class="small text-muted mt-1">${escapeHtml(order.createdAt)} · 賣家：${escapeHtml(order.sellerName)}</div>
           </div>
           <div class="d-flex flex-wrap gap-1 align-items-center">

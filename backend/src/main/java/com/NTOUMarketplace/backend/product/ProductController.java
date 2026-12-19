@@ -114,6 +114,14 @@ public class ProductController {
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
+    @PostMapping("/{id}/republish")
+    public ResponseEntity<Product> republish(@PathVariable String id, @RequestBody CreateProductRequest body,
+                                             Authentication auth) {
+        var member = members.find(auth.getName()).orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        if (members.isAdmin(member.id())) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        return ResponseEntity.status(HttpStatus.CREATED).body(productService.republish(id, member.id(), body));
+    }
+
     @PutMapping("/{id}")
     public ResponseEntity<Product> updateProduct(
             @PathVariable String id,
@@ -166,6 +174,11 @@ public class ProductController {
         return productService.getProductsBySellerId(member.id());
     }
 
+    private String sellerName(Product product) {
+        if (product.getSellerId() == null) return null;
+        return members.findById(product.getSellerId()).map(MemberRepository.Member::displayName).orElse(null);
+    }
+
     @GetMapping("/{id}")
     public ProductDetailView getProductById(
             @PathVariable String id,
@@ -173,7 +186,7 @@ public class ProductController {
         Long requesterId = resolveOptionalMemberId(auth);
         Product product = productService.getProductById(id, requesterId);
         product = auctionService.settleIfExpired(product);
-        return ProductDetailView.from(product, requesterId, Instant.now());
+        return ProductDetailView.from(product, requesterId, Instant.now(), sellerName(product));
     }
 
     @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -211,7 +224,7 @@ public class ProductController {
             member.id(),
             body != null ? body.amount() : null
         );
-        return ResponseEntity.ok(ProductDetailView.from(updated, member.id(), Instant.now()));
+        return ResponseEntity.ok(ProductDetailView.from(updated, member.id(), Instant.now(), sellerName(updated)));
     }
 
     //PATCH /api/products/{id}/delist：下架商品。

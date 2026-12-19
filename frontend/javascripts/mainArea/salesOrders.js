@@ -756,7 +756,7 @@ function renderOrder(order) {
 
                     <div>
                         <div class="fw-bold">
-                            訂單 #${escapeHtml(order.id)}
+                            訂單 #${escapeHtml(order.id)} <span class="badge text-bg-secondary">${order.isAuction ? "競標" : "直購"}</span>
 
                             ${
                                 order.isSharedDemo

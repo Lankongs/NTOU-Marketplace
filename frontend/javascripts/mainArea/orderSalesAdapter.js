@@ -118,6 +118,9 @@ export function normalizeSalesOrder(order) {
         completedAutomatically: order.completedAutomatically === true,
 
         id: order.id,
+        isAuction: Boolean(order.auctionAwardId) ||
+    (Array.isArray(order.items) &&
+        order.items.some(item => item.auction === true)),
         buyerId: order.buyerId,
         sellerId: order.sellerId,
 

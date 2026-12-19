@@ -21,6 +21,7 @@ public record ProductDetailView(
         Integer startPrice,
         Integer currentPrice,
         Integer bidIncrement,
+        Instant startTime,
         Instant endTime,
         Integer restrictedMinutes,
         int bidCount,
@@ -28,9 +29,13 @@ public record ProductDetailView(
         boolean isHighestBidder,
         boolean auctionOrdered,
         Instant serverTime,
-        boolean ownedByRequester) {
+        boolean ownedByRequester, String sellerName) {
 
     public static ProductDetailView from(Product product, Long requesterId, Instant serverTime) {
+        return from(product, requesterId, serverTime, null);
+    }
+
+    public static ProductDetailView from(Product product, Long requesterId, Instant serverTime, String sellerName) {
         int count = product.getBidCount() != null ? product.getBidCount() : 0;
         boolean participated = requesterId != null
             && product.getParticipantIds() != null
@@ -52,6 +57,7 @@ public record ProductDetailView(
             product.getStartPrice(),
             product.getCurrentPrice(),
             product.getBidIncrement(),
+            product.getStartTime(),
             product.getEndTime(),
             product.getRestrictedMinutes(),
             count,
@@ -60,7 +66,7 @@ public record ProductDetailView(
             highest && product.isAuctionOrdered(),
             serverTime,
             // 畫面可隱藏自己的聯絡入口，無須取得賣家會員 ID。
-            requesterId != null && requesterId.equals(product.getSellerId())
+            requesterId != null && requesterId.equals(product.getSellerId()), sellerName
         );
     }
 }

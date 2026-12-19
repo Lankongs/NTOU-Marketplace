@@ -143,7 +143,7 @@ public class ProductImageService {
     }
 
     /**
-     * 集中檢查指定圖片 URL 是否仍被任何資料集合引用（目前檢查 products.image 與 orders.items.image）。
+     * 集中檢查指定圖片 URL 是否仍被任何資料集合引用（包含商品、競標摘要與訂單）。
      */
     public boolean isImageInUse(String imageUrl) {
         String imageId = extractImageId(imageUrl);
@@ -155,6 +155,9 @@ public class ProductImageService {
             Query.query(Criteria.where("image").is(normalizedUrl)),
             Product.class
         )) {
+            return true;
+        }
+        if (mongoTemplate.exists(Query.query(Criteria.where("image").is(normalizedUrl)), AuctionArchive.class)) {
             return true;
         }
         return mongoTemplate.exists(
@@ -217,13 +220,15 @@ public class ProductImageService {
             return 0;
         }
 
-        // 先一次性查出目前 products 與 orders 正在使用的所有圖片路徑，避免大量 N+1 查詢
+        // 先一次性查出目前商品、競標摘要及訂單正在使用的所有圖片路徑，避免大量 N+1 查詢
         Set<String> referencedUrls = new HashSet<>(
             mongoTemplate.findDistinct(new Query(), "image", Product.class, String.class)
         );
         referencedUrls.addAll(
             mongoTemplate.findDistinct(new Query(), "items.image", ORDERS_COLLECTION, String.class)
         );
+
+        referencedUrls.addAll(mongoTemplate.findDistinct(new Query(), "image", AuctionArchive.class, String.class));
 
         long deletedCount = 0;
         for (Document doc : candidates) {

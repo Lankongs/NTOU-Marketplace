@@ -14,6 +14,9 @@ public class Product {
     private String id;
     private Long sellerId;
 
+    // 舊文件缺少此欄位，編輯時仍適用原刊登規則。
+    private boolean strictListing;
+    public boolean isStrictListing() { return strictListing; }
     private String type;
     private String name;
     private String desc;
@@ -22,10 +25,15 @@ public class Product {
     private List<String> tags;
     private String status = "selling"; // 預設販售中
 
-    // 直購商品欄位
+    // 競標管理狀態
+    private boolean republished;
+    public boolean isRepublished() { return republished; }
+    private boolean auctionHold;
+    public boolean isAuctionHold() { return auctionHold; }
     private boolean auctionClosed;
     public boolean isAuctionClosed() { return auctionClosed; }
 
+    // 直購商品欄位
     private Integer price;
     private Integer quantity;
 
@@ -35,6 +43,9 @@ public class Product {
     public boolean isAuctionOrdered() { return auctionOrdered; }
     private Integer currentPrice; // 目前最高出價
     private Integer bidIncrement;
+    private Instant startTime;
+    void markStarted(Instant now) { startTime = now; }
+    public Instant getStartTime() { return startTime; }
     private Instant endTime;
     private Integer restrictedMinutes;
     private Long highestBidderId; // 目前最高出價者 ID
@@ -55,6 +66,7 @@ public class Product {
             Integer quantity) {
         Product product = new Product();
         product.sellerId = sellerId;
+        product.strictListing = true;
         product.type = "direct";
         product.name = name;
         product.desc = desc;
@@ -80,6 +92,7 @@ public class Product {
             Integer restrictedMinutes) {
         Product product = new Product();
         product.sellerId = sellerId;
+        product.strictListing = true;
         product.type = "auction";
         product.name = name;
         product.desc = desc;
@@ -87,6 +100,7 @@ public class Product {
         product.image = image;
         product.tags = tags;
         product.status = "selling";
+        product.startTime = Instant.now();
         product.startPrice = startPrice;
         product.currentPrice = startPrice;
         product.bidIncrement = bidIncrement;

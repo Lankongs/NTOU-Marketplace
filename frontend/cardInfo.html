@@ -137,9 +137,11 @@
           <!-- 右欄：商品名稱與商品描述 -->
           <div class="col-12 col-md-6 ps-md-4">
             <h3 class="fw-bold mb-3">
-              商品名稱：<span id="detail-name">ABC</span>
+              <span id="detail-name"></span>
             </h3>
 
+            <p class="text-secondary">賣家：<span id="detail-seller">未提供</span></p>
+            <div id="history-result" class="alert alert-secondary" hidden></div>
             <div id="product-seller-actions" class="d-flex align-items-center flex-wrap gap-2 mb-3">
               <div id="review-summary" class="d-flex align-items-center flex-wrap"></div>
               <a id="contact-seller" class="btn btn-outline-primary btn-sm" hidden><i class="bi bi-chat-dots me-1" aria-hidden="true"></i>聯絡賣家</a>

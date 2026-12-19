@@ -158,7 +158,7 @@ function reportUrl(notification) {
 function auctionProductUrl(notification) {
     const id = notification?.targetId;
     if (notification?.targetType !== "PRODUCT" || typeof id !== "string" || !id.trim()) return null;
-    return ["BID_PLACED", "BID_UPDATED", "AUCTION_LOST", "AUCTION_ENDED"].includes(notification.type)
+    return ["BID_PLACED", "BID_UPDATED", "PRICE_DROP", "AUCTION_LOST", "AUCTION_ENDED"].includes(notification.type)
         ? "./cardInfo.html?id=" + encodeURIComponent(id.trim()) : null;
 }
 

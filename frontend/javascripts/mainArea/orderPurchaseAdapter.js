@@ -143,6 +143,9 @@ function normalizeOrder(order) {
 
     return {
         id: order.id,
+        isAuction: Boolean(order.auctionAwardId) ||
+    (Array.isArray(order.items) &&
+        order.items.some(item => item.auction === true)),
 
         // 標記資料來源，避免執行模擬操作
         source: "backend",

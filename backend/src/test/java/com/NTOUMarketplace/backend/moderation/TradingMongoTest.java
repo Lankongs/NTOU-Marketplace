@@ -1,6 +1,7 @@
 package com.NTOUMarketplace.backend.moderation;
 
 import com.mongodb.client.*;
+import com.NTOUMarketplace.backend.tracking.ProductFollow;
 import com.NTOUMarketplace.backend.auth.MemberRepository;
 import com.NTOUMarketplace.backend.cart.CartOrderSyncService;
 import com.NTOUMarketplace.backend.notification.*;
@@ -55,6 +56,7 @@ class TradingMongoTest {
         manager = new MongoTransactionManager(factory);
         tx = new TransactionTemplate(manager);
         db = new MongoTemplate(factory);
+        db.getCollection("product_images").insertOne(new Document("_id", "fixture"));
         members = new MemberRepository(db);
         for (long i=1; i<=4; i++) db.insert(new MemberRepository.Member(i,"u"+i,"會員"+i,"hash",null,null));
         db.insert(new MemberRepository.Role(1,"ADMIN",Instant.now(),"test"));
@@ -94,8 +96,154 @@ class TradingMongoTest {
     }
 
     private Product direct(long id) {
-        return tx.execute(t -> products.createProduct(id,"direct","書","",List.of("meet"),"",
+        return tx.execute(t -> products.createProduct(id,"direct","書","",List.of("meet"),"/api/products/images/fixture",
                 List.of("書"),100,1,null,null,null,null));
+    }
+
+    @Test void listingRulesAndDefaults() {
+        var end = Instant.now().plusSeconds(7200);
+        var image = "/api/products/images/fixture";
+        var shipping = List.of("meet");
+        var tags = List.of("書");
+        assertThrows(ResponseStatusException.class, () -> products.createProduct(3L, "direct",
+                "書", "", shipping, "", tags, 0, 1, null, null, null, null));
+        assertThrows(ResponseStatusException.class, () -> products.createProduct(3L, "auction",
+                "書", "說明", shipping, null, tags, null, null, 1, 1, end, 0));
+        assertThrows(ResponseStatusException.class, () -> products.createProduct(3L, "auction",
+                "書", "  ", shipping, image, tags, null, null, 1, 1, end, 0));
+        assertThrows(ResponseStatusException.class, () -> products.createProduct(3L, "auction",
+                "書", "說明", shipping, image, tags, null, null, 0, 1, end, 0));
+        var saved = tx.execute(t -> products.createProduct(3L, "auction",
+                "書", "說明", shipping, image, tags, null, null, 1, 1, end, null));
+        assertEquals(30, saved.getRestrictedMinutes());
+        assertNotNull(db.findById(saved.getId(), Product.class).getStartTime());
+        var unrestricted = tx.execute(t -> products.createProduct(3L, "auction",
+                "書", "說明", shipping, image, tags, null, null, 1, 1, end, 0));
+        assertEquals(0, unrestricted.getRestrictedMinutes());
+    }
+
+    @Test void priceDropNotifiesOnlyFollowersOnce() {
+        var id = direct(3).getId();
+        follow(2, id);
+        for (int price : List.of(120, 0, 0)) {
+            tx.execute(t -> products.updateDirectProduct(id, 3L, "書", "", List.of("meet"),
+                    null, List.of("書"), price, 1));
+        }
+        var notices = db.find(query(where("type").is("PRICE_DROP")), Notification.class);
+        assertEquals(1, notices.size());
+        assertEquals(2L, notices.get(0).getRecipientId());
+        assertEquals(id, notices.get(0).getTargetId());
+    }
+
+    private void follow(long member, String id) {
+        db.insert(new ProductFollow(ProductFollow.key(member, id), member, id, Instant.now()));
+    }
+
+    @Test void resettingCancelledRoundPreservesParticipantsAndLegacyRules() {
+        var history = new MyAuctionsController(db, members);
+        String id = auction(3).getId();
+        tx.execute(t -> auctions.placeBid(id, 2L, 110));
+        db.updateFirst(query(where("_id").is(id)), new Update().set("status", "delisted")
+                .set("auctionClosed", true).unset("strictListing").unset("startTime"), Product.class);
+        var reset = tx.execute(t -> products.updateProduct(id, 3L, "新場次", "", List.of("meet"),
+                null, List.of("書"), null, null, 0, 10, Instant.now().plusSeconds(3600), 0));
+        assertTrue(reset.getParticipantIds().isEmpty());
+        var entries = history.list(buyer);
+        assertEquals(1, entries.size());
+        assertEquals("書", entries.get(0).name());
+        assertFalse(entries.get(0).available());
+    }
+
+    @Test void heldAuctionCannotBeDeletedAndCancelledAuctionKeepsHistory() {
+        var history = new MyAuctionsController(db, members);
+        var deletion = new ProductDeletionService(db, mock(ProductCatalogStreamService.class),
+                mock(DirectProductStreamService.class), mock(AuctionStreamService.class));
+        String id = auction(3).getId();
+        tx.execute(t -> auctions.placeBid(id, 2L, 110));
+        suspend(2);
+        var blocked = assertThrows(ResponseStatusException.class,
+                () -> tx.executeWithoutResult(t -> deletion.deleteProduct(id, 3L)));
+        assertEquals(409, blocked.getStatusCode().value());
+        assertEquals("active", history.list(buyer).get(0).state());
+        db.updateFirst(query(where("_id").is(id)), new Update().set("auctionHold", false), Product.class);
+        tx.executeWithoutResult(t -> deletion.deleteProduct(id, 3L));
+        assertNull(db.findById(id, Product.class));
+        var past = history.list(buyer);
+        assertEquals(1, past.size());
+        assertEquals("lost", past.get(0).state());
+        assertFalse(past.get(0).available());
+        assertEquals(110, past.get(0).price());
+        var details = new ProductHistoryController(db, members);
+        var archive = past.get(0).archiveId();
+        assertNotNull(archive);
+        db.remove(query(where("_id").is(ProductFollow.key(2, id))), ProductFollow.class);
+        assertEquals(110, details.read(id, archive, buyer).currentPrice());
+        assertEquals("會員3", details.read(id, archive, admin).sellerName());
+        assertEquals("已刪除", details.read(id, archive, new UsernamePasswordAuthenticationToken("u3", null)).result());
+        assertThrows(ResponseStatusException.class, () -> details.read("other", archive, buyer));
+        assertThrows(ResponseStatusException.class, () -> details.read(id, archive,
+                new UsernamePasswordAuthenticationToken("u4", null)));
+    }
+
+    @Test void historyOnlyShowsParticipationAndUsesOfficialAward() {
+        var history = new MyAuctionsController(db, members);
+        var item = auction(3);
+        String id = item.getId();
+        follow(2, id);
+        assertTrue(history.list(buyer).isEmpty());
+        tx.execute(t -> auctions.placeBid(id, 2L, 110));
+        assertEquals("active", history.list(buyer).get(0).state());
+        tx.execute(t -> auctions.placeBid(id, 4L, 120));
+        db.updateFirst(query(where("_id").is(id)), new Update().set("endTime", Instant.now().minusSeconds(5)), Product.class);
+        tx.execute(t -> auctions.settleIfExpired(db.findById(id, Product.class)));
+        assertEquals("lost", history.list(buyer).get(0).state());
+        var winner = new UsernamePasswordAuthenticationToken("u4", null);
+        assertEquals("won", history.list(winner).get(0).state());
+        assertTrue(history.list(new UsernamePasswordAuthenticationToken("u3", null)).isEmpty());
+    }
+
+    @Test void firstBidFollowsAndNotificationsAreDistinct() {
+        String id = auction(3).getId();
+        follow(4, id);
+        String key = ProductFollow.key(2, id);
+        assertThrows(ResponseStatusException.class, () -> tx.execute(t -> auctions.placeBid(id, 2L, 100)));
+        assertNull(db.findById(key, ProductFollow.class));
+        tx.execute(t -> auctions.placeBid(id, 2L, 110));
+        assertNotNull(db.findById(key, ProductFollow.class));
+        assertEquals(1, db.count(query(where("type").is("BID_UPDATED").and("recipientId").is(4L)), Notification.class));
+        tx.execute(t -> auctions.placeBid(id, 4L, 120));
+        var outbid = db.find(query(where("type").is("BID_UPDATED").and("recipientId").is(2L)), Notification.class);
+        assertEquals(1, outbid.size());
+        assertEquals("你的出價已被超越", outbid.get(0).getTitle());
+        db.remove(query(where("_id").is(key)), ProductFollow.class);
+        tx.execute(t -> auctions.placeBid(id, 2L, 130));
+        assertNull(db.findById(key, ProductFollow.class));
+    }
+
+    @Test void republishOnceWithIndependentIdAndRollback() {
+        var old = auction(3).getId();
+        follow(2, old);
+        var end = Instant.now().plusSeconds(3600);
+        var valid = new ProductController.CreateProductRequest("auction", "新版", "說明", List.of("meet"),
+                "/api/products/images/fixture", List.of("書"), "selling", null, null, 100, 10, end, 0);
+        var invalid = new ProductController.CreateProductRequest("auction", "新版", "", List.of("meet"),
+                "/api/products/images/fixture", List.of("書"), "selling", null, null, 100, 10, end, 0);
+        assertThrows(ResponseStatusException.class, () -> tx.execute(t -> products.republish(old, 3L, valid)));
+        assertEquals("delisted", expire(old).getStatus());
+        var details = new ProductHistoryController(db, members);
+        assertEquals("書", details.read(old, null, buyer).name());
+        assertThrows(ResponseStatusException.class, () -> tx.execute(t -> products.republish(old, 2L, valid)));
+        assertThrows(ResponseStatusException.class, () -> tx.execute(t -> products.republish(old, 3L, invalid)));
+        assertFalse(db.findById(old, Product.class).isRepublished());
+        var copy = tx.execute(t -> products.republish(old, 3L, valid));
+        assertNotEquals(old, copy.getId());
+        assertEquals(0, copy.getRestrictedMinutes());
+        assertTrue(db.findById(old, Product.class).isRepublished());
+        assertNotNull(db.findById(ProductFollow.key(2, old), ProductFollow.class));
+        assertNull(db.findById(ProductFollow.key(2, copy.getId()), ProductFollow.class));
+        assertThrows(ResponseStatusException.class, () -> tx.execute(t -> products.republish(old, 3L, valid)));
+        assertThrows(ResponseStatusException.class, () -> tx.execute(t ->
+                products.changeStatus(old, 3L, "delisted", "selling")));
     }
 
     private Product auction(long seller) {

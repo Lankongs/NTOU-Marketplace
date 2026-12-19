@@ -1,5 +1,5 @@
 import { restrictNew } from './auth/trading.js';
-import { createProduct } from "./product/productApi.js";
+import { createProduct, fetchMyProducts, requestWithCsrf } from "./product/productApi.js";
 import { getCurrentLocalDateTimeString } from "./product/productFormat.js";
 import { uploadProductImage } from "./product/productImageUpload.js";
 
@@ -37,10 +37,10 @@ function collectModeSpecificFields(selectedType) {
     const bidIncrement = Number(bidIncrementInput.value);
     const endTimeValue = endTimeInput ? endTimeInput.value : "";
     const endTimeMs = new Date(endTimeValue).getTime();
-    const restrictedMinutes = Number(restrictedInput?.value || 0);
+    const restrictedMinutes = Number(restrictedInput?.value || 30);
 
-    if (!Number.isInteger(startPrice) || startPrice < 0) {
-      alert("起標價必須為 0 以上的整數！");
+    if (!Number.isInteger(startPrice) || startPrice < 1) {
+      alert("起標價必須為 1 以上的整數！");
       startPriceInput.focus();
       return null;
     }
@@ -106,7 +106,7 @@ function renderDynamicFields(type) {
           <div class="row">
             <div class="col-md-6 mb-3">
               <label for="auction-start-price" class="form-label">起標價 <span class="text-danger">*</span></label>
-              <input type="number" class="form-control" id="auction-start-price" placeholder="NT$" min="0" required>
+              <input type="number" class="form-control" id="auction-start-price" placeholder="NT$" min="1" required>
             </div>
             <div class="col-md-6 mb-3">
               <label for="auction-bid-increment" class="form-label">每標最低增額 <span class="text-danger">*</span></label>
@@ -121,7 +121,7 @@ function renderDynamicFields(type) {
                 <label for="auction-restricted-minutes" class="form-label">
                   壓哨出價限制 (分鐘)
                 </label>
-                <input type="number" class="form-control" id="auction-restricted-minutes" placeholder="如：5" min="0" value="0">
+                <input type="number" class="form-control" id="auction-restricted-minutes" placeholder="預設 30" min="0" value="30">
                 <div class="form-text text-muted">
                   結標前最後幾分鐘僅限「已有出價紀錄者」可繼續出價（輸入 0 表示不限制，且不可大於或等於總競標時間）。
                 </div>
@@ -160,10 +160,60 @@ function initProductForm(formArea) {
   const submitButton = form.querySelector('button[type="submit"]');
   restrictNew(submitButton);
   let isSubmitting = false;
+  const source = new URLSearchParams(location.search).get("republish");
+  let originalImage = "";
+  let ready = !source;
+  if (source) {
+    form.hidden = true;
+    typeRadios.forEach(radio => {
+      radio.checked = radio.value === "auction";
+      radio.disabled = true;
+    });
+    renderDynamicFields("auction");
+    const notice = document.createElement("div");
+    notice.className = "alert alert-info";
+    notice.textContent = "正在載入原場次…";
+    form.before(notice);
+    fetchMyProducts().then(products => {
+      const p = products.find(item => item.id === source);
+      if (!p || p.type !== "auction" || p.status !== "delisted" || p.auctionHold ||
+          p.auctionOrdered || p.republished) throw new Error("此場次無法重新刊登。");
+      const set = (id, value) => { document.getElementById(id).value = String(value ?? ""); };
+      set("prod-name", p.name);
+      set("prod-desc", p.desc);
+      set("auction-start-price", p.startPrice);
+      set("auction-bid-increment", p.bidIncrement);
+      set("auction-restricted-minutes", p.restrictedMinutes ?? 30);
+      set("auction-end-time", "");
+      tagCheckboxes.forEach(cb => { cb.checked = !!p.tags?.includes(cb.value); });
+      form.querySelectorAll(".prod-shipping-cb").forEach(cb => {
+        cb.checked = !!p.shipping?.includes(cb.value);
+      });
+      const input = document.getElementById("prod-image");
+      if (/^\/api\/products\/images\/[A-Za-z0-9_-]+$/.test(p.image)) {
+        originalImage = p.image;
+        input.required = false;
+        const preview = document.createElement("img");
+        preview.width = 120;
+        preview.alt = "原商品圖片";
+        preview.className = "my-2 rounded";
+        preview.src = originalImage;
+        input.after(preview);
+        input.addEventListener("change", () => { preview.hidden = !!input.files.length; });
+      }
+      notice.textContent = "重新刊登將建立新商品，不沿用追蹤者和出價。請重設結標時間並確認內容。" +
+        (originalImage ? "未選擇新圖片時沿用原圖。" : "請重新上傳圖片。");
+      ready = true;
+      form.hidden = false;
+    }).catch(error => {
+      notice.className = "alert alert-warning";
+      notice.textContent = error.message || "無法取得原商品，請返回個人賣場。";
+    });
+  }
 
   form.addEventListener("submit", async function (event) {
     event.preventDefault();
-    if (isSubmitting) return;
+    if (isSubmitting || !ready) return;
 
     const checkedTags = Array.from(
       formArea.querySelectorAll('input[name="prodTags"]:checked'),
@@ -201,6 +251,16 @@ function initProductForm(formArea) {
 
     const imageInput = document.getElementById("prod-image");
     const selectedFile = imageInput?.files?.[0] || null;
+    if (!selectedFile && !originalImage) {
+      alert("請上傳商品圖片！");
+      imageInput?.focus();
+      return;
+    }
+    if (selectedType === "auction" && !desc) {
+      alert("請填寫競標商品介紹！");
+      document.getElementById("prod-desc").focus();
+      return;
+    }
     const allTags = Array.from(new Set(checkedTags));
 
     isSubmitting = true;
@@ -210,7 +270,7 @@ function initProductForm(formArea) {
     }
 
     try {
-      let imageUrl = "";
+      let imageUrl = originalImage;
       if (selectedFile) {
         imageUrl = await uploadProductImage(selectedFile);
       }
@@ -226,7 +286,11 @@ function initProductForm(formArea) {
         ...modeFields,
       };
 
-      await createProduct(productData);
+      if (source) {
+        await requestWithCsrf("/api/products/" + encodeURIComponent(source) + "/republish", { body: productData });
+      } else {
+        await createProduct(productData);
+      }
       alert("商品上架成功！");
       window.location.assign("./index.html");
     } catch (error) {

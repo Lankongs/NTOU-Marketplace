@@ -15,6 +15,7 @@ import com.NTOUMarketplace.backend.notification.OrderNotificationStream;
 import org.springframework.data.mongodb.core.BulkOperations;
 import com.NTOUMarketplace.backend.moderation.TradingGuard;
 import java.time.Instant;
+import com.NTOUMarketplace.backend.tracking.ProductFollow;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -88,6 +89,10 @@ public class AuctionService {
 
     @PostConstruct
     void ensureIndexes() {
+        mongoTemplate.indexOps(ProductFollow.class).createIndex(new Index()
+            .on("productId", Sort.Direction.ASC).named("follow_product_idx"));
+        mongoTemplate.indexOps(Product.class).createIndex(new Index()
+            .on("participantIds", Sort.Direction.ASC).named("auction_participant_idx"));
         mongoTemplate.indexOps(Notification.class).createIndex(new Index()
             .on("recipientId", Sort.Direction.ASC).on("targetId", Sort.Direction.ASC)
             .on("type", Sort.Direction.ASC).on("readAt", Sort.Direction.ASC)
@@ -103,7 +108,7 @@ public class AuctionService {
 
     /**
      * 競標商品出價（每次出價皆須 >= 目前價格 + 每標最低增額）。
-     * 使用 MongoDB 原子條件更新防範多人同毫秒搶價覆蓋，成功後通知賣家與其他出價者。
+     * 使用 MongoDB 原子條件更新防範多人同毫秒搶價覆蓋，成功後通知賣家、其他出價者及追蹤者。
      */
     // 截止後出價須回覆 409，但已完成的結標仍應提交。
     @org.springframework.transaction.annotation.Transactional(transactionManager = "mongoTransactionManager",
@@ -180,6 +185,14 @@ public class AuctionService {
             throwConflictWithLatestState(normalizedId, bidderId);
         }
 
+        // 同一場首次成功出價才自動追蹤。取消後再出價不覆蓋會員選擇。
+        if (existing.getParticipantIds() == null || !existing.getParticipantIds().contains(bidderId)) {
+            String key = ProductFollow.key(bidderId, updated.getId());
+            mongoTemplate.upsert(Query.query(Criteria.where("_id").is(key)),
+                new Update().setOnInsert("memberId", bidderId)
+                    .setOnInsert("productId", updated.getId()).setOnInsert("createdAt", now),
+                ProductFollow.class);
+        }
         notifyNewBid(updated, existing.getHighestBidderId());
         TradingGuard.afterCommit(() -> broadcastBidSafely(updated));
         return updated;
@@ -412,6 +425,8 @@ public class AuctionService {
     // 同一商品的出價由商品文件的交易寫入序列化。只更新未讀通知，保留已讀歷史。
     private void notifyNewBid(Product product, Long previousLeader) {
         Set<Long> recipients = otherBidders(product);
+        recipients.addAll(ProductAudience.followers(mongoTemplate, product.getId()));
+        recipients.remove(product.getHighestBidderId());
         recipients.add(product.getSellerId());
         var batch = mongoTemplate.bulkOps(BulkOperations.BulkMode.ORDERED, Notification.class);
         Instant now = Instant.now();

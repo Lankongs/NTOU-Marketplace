@@ -97,6 +97,11 @@
                 style="width: calc(100% - 1rem);">
                 <i class="bi bi-heart me-2"></i>我的追蹤清單
               </button>
+              <button type="button" id="self-bids-link" aria-controls="self-bids-section"
+                class="list-group-item list-group-item-action border-0 rounded-2 mx-2 mb-1 text-start"
+                style="width: calc(100% - 1rem);">
+                <i class="bi bi-hammer me-2"></i>我的競標紀錄
+              </button>
               <!-- 買家訂單：右側三個橫向頁籤，原商品篩選邏輯不變 -->
               <button type="button" id="self-purchase-link"
                 class="list-group-item list-group-item-action border-0 rounded-2 mx-2 mb-1 text-start"
@@ -142,6 +147,18 @@
               <p class="small text-muted">最近看過的 30 件商品，依瀏覽時間由新到舊排列。</p>
               <div id="history-list" aria-live="polite"></div>
             </div>
+          </section>
+          <section id="self-bids-section" hidden aria-labelledby="bids-title">
+            <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
+              <h2 class="h4 fw-bold mb-0" id="bids-title">我的競標紀錄</h2>
+              <select id="bids-filter" class="form-select w-auto" aria-label="競標狀態">
+                <option value="">全部狀態</option>
+                <option value="active">競標中</option>
+                <option value="won">已得標</option>
+                <option value="lost">未得標</option>
+              </select>
+            </div>
+            <div id="bids-list" aria-live="polite"></div>
           </section>
           <section id="self-tracking-section" hidden aria-labelledby="tracking-title">
             <div class="card shadow-sm border-0 bg-white p-3 p-md-4">
