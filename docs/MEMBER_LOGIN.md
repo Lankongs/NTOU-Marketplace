@@ -6,7 +6,9 @@
 
 需要 JDK 17 以上與網路（首次 Maven 下載套件需要）。專案已附 Maven Wrapper，不必自行安裝 Maven；需要執行 MongoDB（可在根目錄執行 `docker compose up -d`，詳見 [MongoDB 設定與遷移](MONGODB_MIGRATION.md)）。
 
-在專案根目錄雙擊 `start-login.cmd`，或開啟 PowerShell：
+Windows 雙擊根目錄的 `start.cmd`，macOS／Linux 執行 `bash start.sh`。選 `1` 設定 Gmail 並啟用註冊，或選 `2` 關閉寄信，使用既有帳號登入。兩種模式都使用 demo 資料庫。
+
+若要略過選單，可在 PowerShell 直接執行 Maven，沿用環境變數中的寄件設定。
 
 ```powershell
 cd backend
@@ -91,7 +93,7 @@ cd backend
 
 ### 5. 註冊
 
-先啟動 MongoDB。Windows 可雙擊專案根目錄的 `start-mail-demo.cmd`，輸入寄件 Gmail 和 [Google 應用程式密碼](https://myaccount.google.com/apppasswords)（需先啟用兩步驟驗證）。密碼輸入會隱藏，只在本次啟動使用。請勿輸入 Google 登入密碼或將憑證提交至 Git。其他環境可設定 `GMAIL_USERNAME` 和 `GMAIL_APP_PASSWORD`（去除空格），再按原方式啟動。需允許連線至 smtp.gmail.com 的 587 埠。
+先啟動 MongoDB。執行 `start.cmd` 或 `bash start.sh` 後選 `1`，輸入寄件 Gmail 和 [Google 應用程式密碼](https://myaccount.google.com/apppasswords)（需先啟用兩步驟驗證）。密碼輸入會隱藏，只在本次啟動使用。請勿輸入 Google 登入密碼或將憑證提交至 Git。其他環境可設定 `GMAIL_USERNAME` 和 `GMAIL_APP_PASSWORD`（去除空格），再直接啟動 Spring Boot。需允許連線至 smtp.gmail.com 的 587 埠。
 
 開啟 http://localhost:8080/register.html ，填入海大信箱，按「寄送驗證碼」。查看收件匣與垃圾郵件，填入最新的六位數驗證碼及其他註冊資料。成功後回登入頁登入。既有帳號不需補驗。未設定寄件憑證時仍可登入，寄信會回傳 503。
 
