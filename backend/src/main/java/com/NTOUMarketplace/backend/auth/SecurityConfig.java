@@ -54,7 +54,7 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
                 .requestMatchers("/api/auth/csrf", "/api/auth/login").permitAll()
-                .requestMatchers(HttpMethod.POST, "/api/auth/register").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/registration-code").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/products/mine").authenticated()
                 .requestMatchers(HttpMethod.GET, "/api/products", "/api/products/stream", "/api/products/*", "/api/products/images/*", "/api/products/*/stream").permitAll()
                 .requestMatchers("/api/admin/**").hasRole("ADMIN")
