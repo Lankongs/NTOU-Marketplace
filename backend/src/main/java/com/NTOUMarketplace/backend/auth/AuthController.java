@@ -99,10 +99,7 @@ public class AuthController {
             var auth = manager.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(normalizeAccount(body.account()), body.password()));
             // 換掉登入前的 Session，同時使舊 CSRF token 失效，避免沿用舊識別碼。
             var oldSession = request.getSession(false);
-            if (oldSession != null) {
-                AsyncDiagSupport.logSessionInvalidation("re-login", oldSession);
-                oldSession.invalidate();
-            }
+            if (oldSession != null) oldSession.invalidate();
             var context = SecurityContextHolder.createEmptyContext();
             context.setAuthentication(auth);
             SecurityContextHolder.setContext(context);

@@ -7,7 +7,6 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import jakarta.servlet.http.HttpSessionEvent;
 import jakarta.servlet.http.HttpSessionListener;
-import com.NTOUMarketplace.backend.auth.AsyncDiagSupport;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -28,24 +27,12 @@ public class OrderNotificationStream implements HttpSessionListener {
 
     public SseEmitter subscribe(long memberId, String sessionId) {
         var emitter = new SseEmitter(120_000L);
-        String sseId = AsyncDiagSupport.nextSseId();
-        long startNanos = System.nanoTime();
-        String sessionHash = AsyncDiagSupport.currentSessionHash();
-        boolean authenticated = AsyncDiagSupport.isCurrentAuthenticated();
-        AsyncDiagSupport.logSse("open", sseId, "authenticated=" + authenticated + " sessionHash=" + sessionHash);
-        emitter.onCompletion(() -> {
-            AsyncDiagSupport.logSse("onCompletion", sseId, "elapsedMs=" + ((System.nanoTime() - startNanos) / 1_000_000L) + " sessionHash=" + sessionHash);
-            remove(memberId, emitter);
-        });
+        emitter.onCompletion(() -> remove(memberId, emitter));
         emitter.onTimeout(() -> {
-            AsyncDiagSupport.logSse("onTimeout", sseId, "elapsedMs=" + ((System.nanoTime() - startNanos) / 1_000_000L) + " sessionHash=" + sessionHash);
             remove(memberId, emitter);
             completeSafely(emitter);
         });
-        emitter.onError(error -> {
-            AsyncDiagSupport.logSse("onError", sseId, "elapsedMs=" + ((System.nanoTime() - startNanos) / 1_000_000L) + " error=" + (error == null ? "null" : error.getClass().getSimpleName()) + " sessionHash=" + sessionHash);
-            remove(memberId, emitter);
-        });
+        emitter.onError(error -> remove(memberId, emitter));
 
         subscribers.compute(memberId, (id, connections) -> {
             var active = connections == null ? new CopyOnWriteArrayList<SseEmitter>() : connections;
