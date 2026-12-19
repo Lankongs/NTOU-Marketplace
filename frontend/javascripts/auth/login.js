@@ -16,7 +16,8 @@ try {
 window.addEventListener('pageshow', event => {
   if (event.persisted) registerSuccess.hidden = true;
 });
-api('/api/auth/me').then(() => location.replace('/home')).catch(() => {});
+const landingPage = user => (user?.role === 'ADMIN' ? '/admin.html' : '/home');
+api('/api/auth/me').then(({ user }) => location.replace(landingPage(user))).catch(() => {});
 document.querySelector('#togglePassword').addEventListener('click', event => {
   const visible = password.type === 'password';
   password.type = visible ? 'text' : 'password';
@@ -28,8 +29,8 @@ form.addEventListener('submit', async event => {
   if (submit.disabled) return;
   error.hidden = true; submit.disabled = true; submit.textContent = '登入中…';
   try {
-    await post('/api/auth/login', { account: account.value, password: password.value });
-    password.value = ''; location.assign('/home');
+    const { user } = await post('/api/auth/login', { account: account.value, password: password.value });
+    password.value = ''; location.assign(landingPage(user));
   } catch (failure) {
     error.textContent = failure instanceof TypeError ? '無法連線，請確認 Spring Boot 仍在執行。' : failure.message;
     error.hidden = false; submit.disabled = false; submit.textContent = '登入 →';

@@ -4,6 +4,7 @@ import com.NTOUMarketplace.backend.auth.MemberRepository;
 import com.NTOUMarketplace.backend.moderation.*;
 import com.NTOUMarketplace.backend.notification.Notification;
 import com.NTOUMarketplace.backend.order.Order;
+import com.NTOUMarketplace.backend.order.OrderItem;
 import com.NTOUMarketplace.backend.product.Product;
 import java.time.Instant;
 import java.util.*;
@@ -106,5 +107,66 @@ class ReportServiceTest {
         when(p.getEndTime()).thenReturn(Instant.now().minusSeconds(20));
         when(p.getHighestBidderId()).thenReturn(2L);
         assertEquals(2, eligible.resolve(3,null,"p").other());
+    }
+
+    @Test void relatedProductsSupportsDelistedAndDeletedAuctions() {
+        var snapshot = new Report.Snapshot("delisted", null, null, List.of("快照競標品"), 1200, Instant.now(), 4, 2L);
+        var r = new Report("c-auc", 2, 3, Report.Violation.SELLER_IMPROPER_DELIST, "p-1", null, "說明", "證據",
+                snapshot, Instant.now(), "PENDING", null, null, null, null);
+        when(db.findOne(any(Query.class), eq(Report.class))).thenReturn(r);
+
+        Product delisted = mock(Product.class);
+        when(delisted.getId()).thenReturn("p-1");
+        when(delisted.getName()).thenReturn("二手Switch");
+        when(delisted.getType()).thenReturn("auction");
+        when(delisted.getStatus()).thenReturn("delisted");
+        when(delisted.getSellerId()).thenReturn(3L);
+        when(delisted.getCurrentPrice()).thenReturn(1200);
+        when(db.findById("p-1", Product.class)).thenReturn(delisted);
+
+        var found = service.relatedProducts("c-auc");
+        assertEquals(1, found.size());
+        assertFalse(found.get(0).deleted());
+        assertEquals("delisted", found.get(0).status());
+        assertEquals("二手Switch", found.get(0).name());
+
+        when(db.findById("p-1", Product.class)).thenReturn(null);
+        var deletedFallback = service.relatedProducts("c-auc");
+        assertEquals(1, deletedFallback.size());
+        assertTrue(deletedFallback.get(0).deleted());
+        assertEquals("快照競標品", deletedFallback.get(0).name());
+        assertEquals(1200, deletedFallback.get(0).currentPrice());
+    }
+
+    @Test void relatedProductsSupportsOrderItemsWithMissingProductFallback() {
+        var r = new Report("c-ord", 2, 3, Report.Violation.SELLER_NON_DELIVERY, null, "o-1", "說明", "證據",
+                null, Instant.now(), "PENDING", null, null, null, null);
+        when(db.findOne(any(Query.class), eq(Report.class))).thenReturn(r);
+
+        Order order = mock(Order.class);
+        when(order.getSellerId()).thenReturn(3L);
+        OrderItem liveItem = new OrderItem("p-live", "藍色", "課本", "/api/products/images/1", 300, 1);
+        OrderItem goneItem = new OrderItem("p-gone", "黑色", "耳機", "/api/products/images/2", 500, 2);
+        when(order.getItems()).thenReturn(List.of(liveItem, goneItem));
+        when(db.findById("o-1", Order.class)).thenReturn(order);
+
+        Product live = mock(Product.class);
+        when(live.getId()).thenReturn("p-live");
+        when(live.getName()).thenReturn("課本");
+        when(live.getType()).thenReturn("direct");
+        when(live.getStatus()).thenReturn("selling");
+        when(live.getSellerId()).thenReturn(3L);
+        when(live.getPrice()).thenReturn(350);
+        when(db.findById("p-live", Product.class)).thenReturn(live);
+        when(db.findById("p-gone", Product.class)).thenReturn(null);
+
+        var items = service.relatedProducts("c-ord");
+        assertEquals(2, items.size());
+        assertFalse(items.get(0).deleted());
+        assertEquals(300, items.get(0).orderUnitPrice());
+        assertEquals(1, items.get(0).orderQuantity());
+        assertTrue(items.get(1).deleted());
+        assertEquals("耳機", items.get(1).name());
+        assertEquals(2, items.get(1).orderQuantity());
     }
 }

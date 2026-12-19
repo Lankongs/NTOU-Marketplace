@@ -1,7 +1,11 @@
 package com.NTOUMarketplace.backend.report;
 
 import java.time.Instant;
+import com.NTOUMarketplace.backend.order.Order;
+import com.NTOUMarketplace.backend.order.OrderItem;
 import com.NTOUMarketplace.backend.order.ReceiptHolds;
+import com.NTOUMarketplace.backend.product.Product;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import jakarta.annotation.PostConstruct;
@@ -51,6 +55,12 @@ public class ReportService {
             @NotBlank @Size(max=2000) String description, @NotBlank @Size(max=3000) String evidenceText) {}
     public record Review(@NotNull Report.Decision decision, @NotBlank @Size(max=500) String reason) {}
     public record Restore(@NotBlank @Size(max=500) String reason, @NotNull Long version) {}
+    public record RelatedProduct(
+        String id, String name, String type, String status, Long sellerId,
+        String desc, String image, List<String> tags, List<String> shipping,
+        Integer price, Integer quantity, Integer startPrice, Integer currentPrice,
+        Integer bidIncrement, Instant endTime, Integer bidCount, Long highestBidderId,
+        Integer orderUnitPrice, Integer orderQuantity, String orderVariant, boolean deleted) {}
 
     public long actor(Authentication auth, boolean admin) {
         if (auth == null || !auth.isAuthenticated()) throw new ResponseStatusException(UNAUTHORIZED);
@@ -182,5 +192,70 @@ public class ReportService {
 
     public List<TradingStatus> suspensions(int page) {
         return db.find(page(query(where("status").is("SUSPENDED")), page, "updatedAt"), TradingStatus.class);
+    }
+
+    public List<RelatedProduct> relatedProducts(String id) {
+        var r = detail(id, null);
+        if (r.productId() != null) {
+            Product product = db.findById(r.productId(), Product.class);
+            if (product != null) {
+                return List.of(fromProduct(product, null));
+            }
+            var snapshot = r.transactionSnapshot();
+            String snapshotName = snapshot != null && snapshot.products() != null && !snapshot.products().isEmpty()
+                ? snapshot.products().get(0) : r.productId();
+            return List.of(new RelatedProduct(
+                r.productId(), snapshotName, "auction", "deleted", null,
+                null, null, List.of(), List.of(),
+                null, null, null, snapshot != null ? snapshot.amount() : null,
+                null, snapshot != null ? snapshot.transactionTime() : null,
+                snapshot != null ? snapshot.bidCount() : null,
+                snapshot != null ? snapshot.highestBidderId() : null,
+                null, null, null, true));
+        }
+        if (r.orderId() != null) {
+            Order order = db.findById(r.orderId(), Order.class);
+            if (order != null && order.getItems() != null && !order.getItems().isEmpty()) {
+                List<RelatedProduct> result = new ArrayList<>();
+                for (OrderItem item : order.getItems()) {
+                    Product product = item.getProductId() != null ? db.findById(item.getProductId(), Product.class) : null;
+                    if (product != null) {
+                        result.add(fromProduct(product, item));
+                    } else {
+                        result.add(new RelatedProduct(
+                            item.getProductId(), item.getName(), item.isAuction() ? "auction" : "direct",
+                            "deleted", order.getSellerId(), null, item.getImage(), List.of(), List.of(),
+                            item.getUnitPrice(), null, null, null, null, null, null, null,
+                            item.getUnitPrice(), item.getQuantity(), item.getVariant(), true));
+                    }
+                }
+                return result;
+            }
+            var snapshot = r.transactionSnapshot();
+            if (snapshot != null && snapshot.products() != null && !snapshot.products().isEmpty()) {
+                List<RelatedProduct> result = new ArrayList<>();
+                for (String entry : snapshot.products()) {
+                    result.add(new RelatedProduct(
+                        null, entry, null, "deleted", null, null, null, List.of(), List.of(),
+                        null, null, null, null, null, null, null, null, null, null, null, true));
+                }
+                return result;
+            }
+        }
+        return List.of();
+    }
+
+    private static RelatedProduct fromProduct(Product product, OrderItem item) {
+        return new RelatedProduct(
+            product.getId(), product.getName(), product.getType(), product.getStatus(), product.getSellerId(),
+            product.getDesc(), product.getImage(),
+            product.getTags() != null ? product.getTags() : List.of(),
+            product.getShipping() != null ? product.getShipping() : List.of(),
+            product.getPrice(), product.getQuantity(), product.getStartPrice(), product.getCurrentPrice(),
+            product.getBidIncrement(), product.getEndTime(), product.getBidCount(), product.getHighestBidderId(),
+            item != null ? item.getUnitPrice() : null,
+            item != null ? item.getQuantity() : null,
+            item != null ? item.getVariant() : null,
+            false);
     }
 }

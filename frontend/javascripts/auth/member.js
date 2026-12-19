@@ -11,11 +11,13 @@ function setupMember() {
   let revision = 0;
   async function refreshMember() {
     const version = ++revision;
-    const admin = document.getElementById('admin-entry');
-    admin?.remove();
     try {
       const { user } = await api('/api/auth/me', { cache: 'no-store' });
       if (version !== revision) return;
+      if (user?.role === 'ADMIN') {
+        location.replace('/admin.html');
+        return;
+      }
       const account = document.createElement('span');
       const nickname = document.createElement('span');
       account.textContent = account.title = '帳號　' + user.account;
@@ -28,16 +30,6 @@ function setupMember() {
       message.hidden = true;
       loggedIn = true;
       setMessageUnreadMember(user.id);
-      if (user.role === 'ADMIN') {
-        const li = document.createElement('div');
-        li.id = 'admin-entry';
-        const link = document.createElement('a');
-        link.className = 'btn btn-sm';
-        link.href = './admin.html';
-        link.textContent = '案件管理';
-        li.append(link);
-        document.querySelector('.market-actions').append(li);
-      }
     } catch (error) {
       if (version !== revision) return;
       if (error.status === 401) setMessageUnreadMember(null);

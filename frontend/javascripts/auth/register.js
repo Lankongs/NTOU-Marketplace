@@ -1,4 +1,8 @@
-import { post } from './api.js';
+import { api, post } from './api.js';
+
+api('/api/auth/me').then(({ user }) => {
+  if (user?.role === 'ADMIN') location.replace('/admin.html');
+}).catch(() => {});
 
 const form = document.querySelector('#registerForm');
 const password = document.querySelector('#password');

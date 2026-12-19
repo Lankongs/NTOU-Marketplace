@@ -9,6 +9,9 @@ const params = new URLSearchParams(location.search);
 const base = '/api/admin/';
 const date = value => value ? new Date(value).toLocaleString('zh-TW') : '—';
 const encode = encodeURIComponent;
+const productStatusLabels = { selling: '販售中', delisted: '已下架', sold: '已售出', deleted: '已刪除' };
+const productTypeLabels = { direct: '直購', auction: '競標' };
+const shippingLabels = { meet: '面交', seven: '7-11', family: '全家', post: '郵寄' };
 let generation = 0;
 
 function add(parent, tag, value, style = '') {
@@ -171,7 +174,7 @@ function detail(id) {
       const s = r.transactionSnapshot;
       add(el, 'h3', (r.orderId ? '訂單 ' : '競標 ') + (r.orderId || r.productId) + ' · 舉報時資料', 'h6');
       if (current) add(el, 'p', '目前履約狀態　' + current.status, 'fw-bold');
-      if (r.productId) add(el, 'a', '查看商品', 'mb-2').href = './cardInfo.html?id=' + encode(r.productId);
+      if (r.productId || r.orderId) button(el, '查看商品資訊', () => openProductModal(id));
       add(el, 'p', s.products.join('\n') + '\n狀態 ' + s.status + '　金額 ' + (s.amount ?? '—') +
         (r.orderId ? '　付款 ' + s.payment + '　配送 ' + s.shipment + '　下單時間 ' :
           '　出價次數 ' + s.bidCount + '　最高出價者 #' + s.highestBidderId + '　截止時間 ') + date(s.transactionTime));
@@ -183,6 +186,82 @@ function detail(id) {
       else add(el, 'p', date(r.reviewedAt) + '　管理員 #' + r.reviewedBy + '　' + labels[r.decision] + '　' + r.reviewReason);
     };
   };
+}
+
+function appendProductRow(parent, label, value) {
+  const row = add(parent, 'div', '', 'mb-1 small');
+  add(row, 'span', label + '：', 'text-muted');
+  add(row, 'span', value, 'fw-medium');
+}
+
+function renderRelatedProduct(container, p) {
+  const cardEl = add(container, 'article', '', 'border rounded p-3 mb-3 bg-white');
+  if (p.deleted) {
+    add(cardEl, 'div', '此商品已從資料庫刪除，以下為交易快照資訊。', 'alert alert-warning py-2 px-3 small mb-3');
+  }
+  if (p.image && /^(\/|https?:\/\/)/.test(p.image)) {
+    const img = document.createElement('img');
+    img.src = p.image;
+    img.alt = p.name || '商品圖片';
+    img.className = 'img-fluid rounded border mb-3 d-block';
+    img.style.maxHeight = '240px';
+    img.style.objectFit = 'contain';
+    cardEl.append(img);
+  }
+  const head = add(cardEl, 'div', '', 'd-flex align-items-center flex-wrap gap-2 mb-2');
+  add(head, 'h3', p.name || '未命名商品', 'h6 fw-bold mb-0');
+  if (p.type) add(head, 'span', productTypeLabels[p.type] || p.type, 'badge bg-primary-subtle text-primary-emphasis');
+  if (p.status) {
+    const statusBadge = p.deleted ? 'badge bg-secondary' : 'badge bg-info-subtle text-info-emphasis';
+    add(head, 'span', productStatusLabels[p.status] || p.status, statusBadge);
+  }
+  appendProductRow(cardEl, '商品編號', p.id || '—');
+  appendProductRow(cardEl, '賣家編號', p.sellerId != null ? '#' + p.sellerId : '—');
+  if (p.type === 'auction') {
+    if (p.startPrice != null) appendProductRow(cardEl, '起標價', '$' + p.startPrice);
+    if (p.currentPrice != null) appendProductRow(cardEl, '目前最高價', '$' + p.currentPrice);
+    if (p.bidIncrement != null) appendProductRow(cardEl, '加價幅度', '$' + p.bidIncrement);
+    if (p.bidCount != null) appendProductRow(cardEl, '出價次數', String(p.bidCount));
+    if (p.highestBidderId != null) appendProductRow(cardEl, '最高出價者', '#' + p.highestBidderId);
+    if (p.endTime) appendProductRow(cardEl, '截止時間', date(p.endTime));
+  } else if (p.price != null || p.quantity != null) {
+    if (p.price != null) appendProductRow(cardEl, '商品售價', '$' + p.price);
+    if (p.quantity != null) appendProductRow(cardEl, '目前庫存', String(p.quantity));
+  }
+  if (p.orderUnitPrice != null || p.orderQuantity != null) {
+    appendProductRow(cardEl, '訂單單價', p.orderUnitPrice != null ? '$' + p.orderUnitPrice : '—');
+    appendProductRow(cardEl, '購買數量', p.orderQuantity != null ? String(p.orderQuantity) : '—');
+    if (p.orderVariant) appendProductRow(cardEl, '商品規格', p.orderVariant);
+  }
+  if (p.tags?.length) appendProductRow(cardEl, '標籤', p.tags.join('、'));
+  if (p.shipping?.length) {
+    appendProductRow(cardEl, '配送方式', p.shipping.map(s => shippingLabels[s] || s).join('、'));
+  }
+  if (p.desc) {
+    add(cardEl, 'div', '商品說明：', 'text-muted small mt-2 mb-1');
+    const desc = add(cardEl, 'p', p.desc, 'small bg-light p-2 rounded mb-0');
+    desc.style.whiteSpace = 'pre-wrap';
+  }
+}
+
+async function openProductModal(reportId) {
+  const modalEl = document.getElementById('reportProductModal');
+  const body = document.getElementById('report-product-modal-body');
+  if (!modalEl || !body) return;
+  body.textContent = '載入中…';
+  window.bootstrap?.Modal.getOrCreateInstance(modalEl).show();
+  try {
+    const items = await api(base + 'reports/' + encode(reportId) + '/products');
+    body.replaceChildren();
+    if (!items.length) {
+      add(body, 'p', '查無此案件的關聯商品資訊。', 'text-muted mb-0');
+      return;
+    }
+    items.forEach(p => renderRelatedProduct(body, p));
+  } catch (e) {
+    body.replaceChildren();
+    add(body, 'div', e.message || '無法取得商品資訊。', 'alert alert-danger mb-0');
+  }
 }
 
 async function suspended(page) {
