@@ -219,12 +219,13 @@ public class OrderCreationMongoTest {
 
     private CreateOrderRequest.Group group(
             String productId) {
-
+            
         return new CreateOrderRequest.Group(
                 List.of(new CreateOrderRequest.Item(
-                        productId, 1)),
+                        productId, 1, 100)),
                 "meet",
-                Map.of("place", "海大校園")
+                Map.of("place", "海大校園"),
+                0
         );
     }
 
