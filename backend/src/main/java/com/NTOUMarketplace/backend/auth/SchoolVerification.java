@@ -22,7 +22,8 @@ import static org.springframework.data.mongodb.core.query.Query.query;
 
 @Service
 public class SchoolVerification {
-    public enum Result { SENT, LIMITED, UNAVAILABLE }
+    enum Status { SENT, LIMITED, UNAVAILABLE }
+    record Result(Status status, long retryAfterMs) {}
     private static final String CODES = "registrationCodes";
     private static final String SENDS = "registrationMailAttempts";
     private final SecureRandom random = new SecureRandom();
@@ -50,20 +51,25 @@ public class SchoolVerification {
     }
 
     // Single demo server. Reserve the quota before SMTP, including failed attempts.
-    private synchronized boolean reserve(String email, String ip, Instant now) {
+    private synchronized Result reserve(String email, String ip, Instant now) {
         var day = Date.from(now.minusSeconds(86400));
-        if (mongo.exists(query(where("email").is(email).and("sent").gt(Date.from(now.minusSeconds(60)))), SENDS)
-            || mongo.count(query(where("email").is(email).and("sent").gt(day)), SENDS) >= 5
+        var recent = query(where("email").is(email).and("sent").gt(Date.from(now.minusSeconds(60))));
+        var attempt = mongo.findOne(recent, Document.class, SENDS);
+        if (attempt != null) {
+            return new Result(Status.LIMITED, attempt.getDate("sent").getTime() + 60000 - now.toEpochMilli());
+        }
+        if (mongo.count(query(where("email").is(email).and("sent").gt(day)), SENDS) >= 5
             || mongo.count(query(where("ip").is(ip).and("sent").gt(Date.from(now.minusSeconds(3600)))), SENDS) >= 20
-            || mongo.count(query(where("sent").gt(day)), SENDS) >= 450) return false;
+            || mongo.count(query(where("sent").gt(day)), SENDS) >= 450) return new Result(Status.LIMITED, 0);
         mongo.insert(new Document("email", email).append("ip", ip).append("sent", Date.from(now)), SENDS);
-        return true;
+        return new Result(Status.SENT, 0);
     }
 
     Result send(String email, String ip) {
-        if (!configured) return Result.UNAVAILABLE;
+        if (!configured) return new Result(Status.UNAVAILABLE, 0);
         Instant now = Instant.now();
-        if (!reserve(email, ip, now)) return Result.LIMITED;
+        var reservation = reserve(email, ip, now);
+        if (reservation.status() == Status.LIMITED) return reservation;
         String code = String.format(Locale.ROOT, "%06d", random.nextInt(1000000));
         SimpleMailMessage message = new SimpleMailMessage();
         message.setFrom(sender);
@@ -73,11 +79,11 @@ public class SchoolVerification {
         try {
             mail.send(message);
         } catch (MailException ex) {
-            return Result.UNAVAILABLE;
+            return new Result(Status.UNAVAILABLE, 0);
         }
         mongo.save(new Document("_id", email).append("hash", encoder.encode(code))
             .append("remaining", 5).append("expires", Date.from(Instant.now().plusSeconds(300))), CODES);
-        return Result.SENT;
+        return new Result(Status.SENT, Math.max(0, now.toEpochMilli() + 60000 - System.currentTimeMillis()));
     }
 
     public boolean consume(String email, String code) {

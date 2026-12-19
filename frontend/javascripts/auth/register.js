@@ -16,17 +16,27 @@ const hint = document.querySelector('#codeHint');
 const cooldowns = new Map();
 let sending = false;
 let timer;
+let showWait = false;
 
 function refreshButton() {
   clearTimeout(timer);
   const until = cooldowns.get(email.value.trim().toLowerCase()) || 0;
-  const seconds = Math.ceil((until - Date.now()) / 1000);
+  const remaining = until - Date.now();
+  const seconds = Math.ceil(remaining / 1000);
   send.disabled = sending || submit.disabled || seconds > 0;
   send.textContent = sending ? '寄送中…' : seconds > 0 ? seconds + ' 秒後重寄' : until ? '重新寄送' : '寄送驗證碼';
-  if (seconds > 0) timer = setTimeout(refreshButton, 1000);
+  if (showWait) {
+    hint.textContent = seconds > 0 ? '請再等 ' + seconds + ' 秒後重寄。' : '現在可以重新寄送驗證碼。';
+    if (seconds <= 0) {
+      showWait = false;
+      hint.classList.remove('failed');
+    }
+  }
+  if (seconds > 0) timer = setTimeout(refreshButton, (remaining - 1) % 1000 + 1);
 }
 
 email.addEventListener('input', () => {
+  showWait = false;
   code.value = '';
   hint.textContent = '驗證碼 5 分鐘內有效。';
   hint.classList.remove('failed');
@@ -41,12 +51,16 @@ send.addEventListener('click', async () => {
   refreshButton();
   try {
     const result = await post('/api/auth/registration-code', { email: address });
-    cooldowns.set(address, Date.now() + 60000);
+    cooldowns.set(address, Date.now() + Number(result.retryAfterMs ?? 60000));
     hint.classList.remove('failed');
     hint.textContent = result.message + ' 沒收到信請查看垃圾郵件。';
     code.value = '';
     code.focus();
   } catch (failure) {
+    if (failure.status === 429 && failure.retryAfterMs > 0) {
+      cooldowns.set(address, Date.now() + failure.retryAfterMs);
+      showWait = true;
+    }
     hint.classList.add('failed');
     hint.textContent = failure.status ? failure.message : '寄送失敗，請確認網路連線後重試。';
   } finally {

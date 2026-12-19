@@ -65,9 +65,18 @@ public class AuthController {
             return ResponseEntity.badRequest().body(Map.of("message", "請使用 @mail.ntou.edu.tw 的海大信箱。"));
         }
         if (members.schoolEmailInUse(email)) return schoolEmailInUse();
-        return switch (verification.send(email, request.getRemoteAddr())) {
-            case SENT -> ResponseEntity.ok(Map.of("message", "驗證碼已寄出，請在 5 分鐘內輸入。"));
-            case LIMITED -> ResponseEntity.status(429).body(Map.of("message", "請間隔 60 秒再寄。若已達寄送上限，請稍後再試。"));
+        var result = verification.send(email, request.getRemoteAddr());
+        String delay = Long.toString(result.retryAfterMs());
+        return switch (result.status()) {
+            case SENT -> ResponseEntity.ok(Map.of("message", "驗證碼已寄出，請在 5 分鐘內輸入。", "retryAfterMs", delay));
+            case LIMITED -> {
+                if (result.retryAfterMs() == 0) {
+                    yield ResponseEntity.status(429).body(Map.of("message", "已達寄送上限，請稍後再試。"));
+                }
+                long seconds = (result.retryAfterMs() + 999) / 1000;
+                yield ResponseEntity.status(429).header("Retry-After", Long.toString(seconds))
+                    .body(Map.of("message", "請再等 " + seconds + " 秒後重寄。", "retryAfterMs", delay));
+            }
             case UNAVAILABLE -> ResponseEntity.status(503).body(Map.of("message", "驗證信寄送失敗，請稍後再試或請管理員確認寄信設定。"));
         };
     }

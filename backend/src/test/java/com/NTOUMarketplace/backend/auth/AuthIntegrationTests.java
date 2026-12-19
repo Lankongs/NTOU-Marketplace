@@ -45,7 +45,11 @@ class AuthIntegrationTests extends MongoIntegrationTest {
         assertEquals(403, post(path, body, null).statusCode());
         var sent = post(path, body, token);
         assertEquals(200, sent.statusCode(), sent.body());
-        assertEquals(429, post(path, body, token).statusCode());
+        var limited = post(path, body, token);
+        assertEquals(429, limited.statusCode());
+        long wait = json.readTree(limited.body()).get("retryAfterMs").asLong();
+        assertTrue(wait > 0 && wait <= 60000);
+        assertEquals((wait + 999) / 1000, limited.headers().firstValueAsLong("Retry-After").orElseThrow());
         var capture = ArgumentCaptor.forClass(SimpleMailMessage.class);
         verify(mail).send(capture.capture());
         assertEquals(email.toLowerCase(java.util.Locale.ROOT), capture.getValue().getTo()[0]);
@@ -53,6 +57,16 @@ class AuthIntegrationTests extends MongoIntegrationTest {
         assertTrue(matcher.find());
         assertFalse(sent.body().contains(matcher.group()));
         return matcher.group();
+    }
+
+    @Test void cooldownUsesElapsedTime() throws Exception {
+        String email = "cooldown@mail.ntou.edu.tw";
+        mongo.insert(new Document("email", email).append("sent", new java.util.Date(System.currentTimeMillis() - 37000)),
+            "registrationMailAttempts");
+        var result = verification.send(email, "127.0.0.1");
+        assertEquals(SchoolVerification.Status.LIMITED, result.status());
+        assertTrue(result.retryAfterMs() > 0 && result.retryAfterMs() <= 23000);
+        verifyNoInteractions(mail);
     }
 
     @Test void codesAreBoundLimitedAndSingleUse() throws Exception {
