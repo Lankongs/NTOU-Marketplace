@@ -12,6 +12,7 @@ import java.util.Optional;
 import com.NTOUMarketplace.backend.auth.MemberRepository;
 import com.NTOUMarketplace.backend.auth.SecurityConfig;
 import jakarta.servlet.Filter;
+import jakarta.servlet.http.HttpSessionEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -125,6 +126,39 @@ class NotificationHttpTests {
         context.getBean(OrderNotificationStream.class).chatChanged(2L);
         assertTrue(b.getResponse().getContentAsString().contains("event:chat-message"));
         assertFalse(a.getResponse().getContentAsString().contains("event:chat-message"));
+    }
+
+    @Test
+    void orderStreamAsyncDispatchSucceedsAfterSessionInvalidation() throws Exception {
+        var s = session("member-a");
+        var result = mvc.perform(MockMvcRequestBuilders.get("/api/notifications/order-stream").session(s))
+                .andReturn();
+        assertTrue(result.getRequest().isAsyncStarted());
+
+        context.getBean(OrderNotificationStream.class).sessionDestroyed(new HttpSessionEvent(s));
+        s.invalidate();
+
+        var asyncResult = mvc.perform(MockMvcRequestBuilders.asyncDispatch(result)).andReturn();
+        assertEquals(200, asyncResult.getResponse().getStatus());
+    }
+
+    @Test
+    void sessionDestroyedClosesOnlyMatchingSessionSubscribers() throws Exception {
+        String path = "/api/notifications/order-stream";
+        var s1 = session("member-a");
+        var s2 = session("member-a");
+
+        var r1 = mvc.perform(MockMvcRequestBuilders.get(path).session(s1)).andReturn();
+        var r2 = mvc.perform(MockMvcRequestBuilders.get(path).session(s2)).andReturn();
+        assertTrue(r1.getResponse().getContentAsString().contains("event:ready"));
+        assertTrue(r2.getResponse().getContentAsString().contains("event:ready"));
+
+        var stream = context.getBean(OrderNotificationStream.class);
+        stream.sessionDestroyed(new HttpSessionEvent(s1));
+        stream.orderChanged(1L);
+
+        assertFalse(r1.getResponse().getContentAsString().contains("event:order-changed"));
+        assertTrue(r2.getResponse().getContentAsString().contains("event:order-changed"));
     }
 
     @Test

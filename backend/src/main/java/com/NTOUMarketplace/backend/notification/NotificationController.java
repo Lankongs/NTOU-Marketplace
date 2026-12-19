@@ -10,6 +10,7 @@ import com.NTOUMarketplace.backend.order.Order;
 import com.NTOUMarketplace.backend.order.OrderRepository;
 import com.NTOUMarketplace.backend.order.OrderNotificationOutbox;
 import com.NTOUMarketplace.backend.auth.MemberRepository;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -79,11 +80,13 @@ public class NotificationController {
     }
 
     @GetMapping(path = "/order-stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public ResponseEntity<SseEmitter> streamOrders(Authentication auth) {
+    public ResponseEntity<SseEmitter> streamOrders(Authentication auth, HttpServletRequest request) {
+        var session = request.getSession(false);
+        String sessionId = session == null ? null : session.getId();
         return ResponseEntity.ok()
                 .header("Cache-Control", "no-cache, no-transform")
                 .header("X-Accel-Buffering", "no")
-                .body(orderStream.subscribe(memberId(auth)));
+                .body(orderStream.subscribe(memberId(auth), sessionId));
     }
 
     // PATCH 請求需通過登入與 CSRF 檢查
