@@ -32,6 +32,12 @@ public class AdminReportController {
         return service.detail(id, null);
     }
 
+    @GetMapping("/reports/{id}/products")
+    public List<ReportService.RelatedProduct> products(Authentication auth, @PathVariable String id) {
+        service.actor(auth, true);
+        return service.relatedProducts(id);
+    }
+
     @PostMapping("/reports/{id}/review")
     public Report review(Authentication auth, @PathVariable String id, @Valid @RequestBody ReportService.Review body) {
         return service.review(auth, id, body);

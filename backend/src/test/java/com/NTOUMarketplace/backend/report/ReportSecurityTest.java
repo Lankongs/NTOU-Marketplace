@@ -60,6 +60,29 @@ class ReportSecurityTest {
         verifyNoMoreInteractions(members);
     }
 
+    @Test void adminIsRedirectedAwayFromNonAdminPages() throws Exception {
+        for (String path : new String[]{"/", "/home", "/login", "/index.html", "/cardInfo.html",
+                "/adminDemo.html", "/cart.html", "/login.html", "/register.html"}) {
+            mvc.perform(get(path).with(user("manager").roles("ADMIN")))
+                .andExpect(status().isFound())
+                .andExpect(header().string("Location", "/admin.html"));
+        }
+        mvc.perform(get("/admin.html").with(user("manager").roles("ADMIN")))
+            .andExpect(status().isOk());
+        mvc.perform(get("/index.html").with(user("normal").roles("MEMBER")))
+            .andExpect(status().isOk());
+        mvc.perform(get("/cardInfo.html").with(user("normal").roles("MEMBER")))
+            .andExpect(status().isOk());
+    }
+
+    @Test void adminProductsEndpointRequiresAdminRole() throws Exception {
+        mvc.perform(get("/api/admin/reports/one/products")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/admin/reports/one/products").with(user("normal"))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/admin/reports/one/products").with(user("manager").roles("ADMIN")))
+            .andExpect(status().isOk());
+        verify(service).relatedProducts("one");
+    }
+
     @Test void legacyAndSuspendedMemberCanLogin() throws Exception {
         when(members.find("legacy")).thenReturn(Optional.of(new MemberRepository.Member(
                 8L, "legacy", "會員", encoder.encode("test-only-value"), null, null)));
