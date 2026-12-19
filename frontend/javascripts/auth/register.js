@@ -9,6 +9,51 @@ const password = document.querySelector('#password');
 const confirmation = document.querySelector('#confirmPassword');
 const submit = document.querySelector('#submit');
 const error = document.querySelector('#error');
+const email = form.elements.email;
+const code = form.elements.code;
+const send = document.querySelector('#sendCode');
+const hint = document.querySelector('#codeHint');
+const cooldowns = new Map();
+let sending = false;
+let timer;
+
+function refreshButton() {
+  clearTimeout(timer);
+  const until = cooldowns.get(email.value.trim().toLowerCase()) || 0;
+  const seconds = Math.ceil((until - Date.now()) / 1000);
+  send.disabled = sending || submit.disabled || seconds > 0;
+  send.textContent = sending ? '寄送中…' : seconds > 0 ? seconds + ' 秒後重寄' : until ? '重新寄送' : '寄送驗證碼';
+  if (seconds > 0) timer = setTimeout(refreshButton, 1000);
+}
+
+email.addEventListener('input', () => {
+  code.value = '';
+  hint.textContent = '驗證碼 5 分鐘內有效。';
+  hint.classList.remove('failed');
+  refreshButton();
+});
+
+send.addEventListener('click', async () => {
+  if (send.disabled || !email.reportValidity()) return;
+  const address = email.value.trim().toLowerCase();
+  sending = email.readOnly = submit.disabled = true;
+  error.hidden = true;
+  refreshButton();
+  try {
+    const result = await post('/api/auth/registration-code', { email: address });
+    cooldowns.set(address, Date.now() + 60000);
+    hint.classList.remove('failed');
+    hint.textContent = result.message + ' 沒收到信請查看垃圾郵件。';
+    code.value = '';
+    code.focus();
+  } catch (failure) {
+    hint.classList.add('failed');
+    hint.textContent = failure.status ? failure.message : '寄送失敗，請確認網路連線後重試。';
+  } finally {
+    sending = email.readOnly = submit.disabled = false;
+    refreshButton();
+  }
+});
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
@@ -23,13 +68,15 @@ form.addEventListener('submit', async event => {
   }
 
   submit.disabled = true;
+  refreshButton();
   submit.textContent = '註冊中…';
   try {
     await post('/api/auth/register', {
       account: form.elements.account.value.trim(),
       displayName: form.elements.displayName.value.trim(),
       password: password.value,
-      email: form.elements.email.value.trim()
+      email: email.value.trim(),
+      code: code.value
     });
     form.reset();
     try {
@@ -45,6 +92,7 @@ form.addEventListener('submit', async event => {
     }
     error.hidden = false;
     submit.disabled = false;
+    refreshButton();
     submit.textContent = '註冊';
   }
 });

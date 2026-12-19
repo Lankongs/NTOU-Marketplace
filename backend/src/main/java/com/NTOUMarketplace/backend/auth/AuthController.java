@@ -31,24 +31,45 @@ public class AuthController {
     private final MemberRepository members;
     private final LoginThrottle throttle;
     private final PasswordEncoder encoder;
+    private final SchoolVerification verification;
 
     public AuthController(AuthenticationManager manager, SecurityContextRepository contexts,
-                          MemberRepository members, LoginThrottle throttle, PasswordEncoder encoder) {
+                          MemberRepository members, LoginThrottle throttle, PasswordEncoder encoder, SchoolVerification verification) {
         this.manager = manager; this.contexts = contexts; this.members = members; this.throttle = throttle;
         this.encoder = encoder;
+        this.verification = verification;
     }
     public record LoginRequest(@NotBlank @Size(max=100) String account, @NotBlank @Size(max=72) String password) {}
     public record RegisterRequest(
         @NotBlank @Size(max = 100) String account,
         @NotBlank @Size(max = 100) String displayName,
         @NotBlank @Size(min = 8, max = 72) String password,
-        @NotBlank @Email @Size(max = 254) String email
+        @NotBlank @Email @Size(max = 254) String email,
+        String code
     ) {}
     public record MemberView(long id, String account, String displayName, String role, String tradingStatus) {}
 
     @GetMapping("/csrf")
     public Map<String, String> csrf(CsrfToken csrf) {
         return Map.of("headerName", csrf.getHeaderName(), "token", csrf.getToken());
+    }
+
+    public record CodeRequest(@NotBlank @Email @Size(max = 254) String email) {}
+
+    @PostMapping("/registration-code")
+    public ResponseEntity<Map<String, String>> sendCode(@Valid @RequestBody CodeRequest body,
+            HttpServletRequest request, Authentication authentication) {
+        if (authentication != null) return ResponseEntity.status(409).body(Map.of("message", "請先登出再註冊。"));
+        String email = body.email().toLowerCase(Locale.ROOT);
+        if (!email.endsWith("@" + SCHOOL_EMAIL_DOMAIN)) {
+            return ResponseEntity.badRequest().body(Map.of("message", "請使用 @mail.ntou.edu.tw 的海大信箱。"));
+        }
+        if (members.schoolEmailInUse(email)) return schoolEmailInUse();
+        return switch (verification.send(email, request.getRemoteAddr())) {
+            case SENT -> ResponseEntity.ok(Map.of("message", "驗證碼已寄出，請在 5 分鐘內輸入。"));
+            case LIMITED -> ResponseEntity.status(429).body(Map.of("message", "請間隔 60 秒再寄。若已達寄送上限，請稍後再試。"));
+            case UNAVAILABLE -> ResponseEntity.status(503).body(Map.of("message", "驗證信寄送失敗，請稍後再試或請管理員確認寄信設定。"));
+        };
     }
 
     @PostMapping("/register")
@@ -68,7 +89,7 @@ public class AuthController {
         if (!SCHOOL_EMAIL_DOMAIN.equalsIgnoreCase(body.email().substring(domainStart))) {
             return ResponseEntity.badRequest().body(Map.of("message", "請使用 @mail.ntou.edu.tw 的海大信箱。"));
         }
-        String schoolEmail = body.email().substring(0, domainStart) + SCHOOL_EMAIL_DOMAIN;
+        String schoolEmail = body.email().toLowerCase(Locale.ROOT);
         if (!throttle.allow("register:" + request.getRemoteAddr())) {
             return ResponseEntity.status(429).header("Retry-After", "900")
                 .body(Map.of("message", "註冊嘗試過於頻繁，請於 15 分鐘後再試。"));
@@ -76,6 +97,12 @@ public class AuthController {
 
         if (members.schoolEmailInUse(schoolEmail)) return schoolEmailInUse();
         try {
+            if (members.find(account).isPresent()) {
+                return ResponseEntity.status(409).body(Map.of("message", "此帳號已被使用。"));
+            }
+            if (!verification.consume(schoolEmail, body.code())) {
+                return ResponseEntity.badRequest().body(Map.of("message", "驗證碼錯誤或已失效，請確認信箱與最新驗證碼。"));
+            }
             members.create(account, body.displayName().strip(), encoder.encode(body.password()), schoolEmail);
         } catch (DuplicateKeyException ex) {
             if (members.schoolEmailInUse(schoolEmail)) return schoolEmailInUse();

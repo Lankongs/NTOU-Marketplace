@@ -91,9 +91,13 @@ cd backend
 
 ### 5. 註冊
 
-從登入頁按「註冊會員」，填寫帳號、顯示名稱、海大信箱與密碼。完成後回登入頁，用新帳號登入。
+先啟動 MongoDB。Windows 可雙擊專案根目錄的 `start-mail-demo.cmd`，輸入寄件 Gmail 和 [Google 應用程式密碼](https://myaccount.google.com/apppasswords)（需先啟用兩步驟驗證）。密碼輸入會隱藏，只在本次啟動使用。請勿輸入 Google 登入密碼或將憑證提交至 Git。其他環境可設定 `GMAIL_USERNAME` 和 `GMAIL_APP_PASSWORD`（去除空格），再按原方式啟動。需允許連線至 smtp.gmail.com 的 587 埠。
 
-`POST /api/auth/register` 需要 CSRF token，JSON 欄位為 `account`、`displayName`、`password`、`email`。
+開啟 http://localhost:8080/register.html ，填入海大信箱，按「寄送驗證碼」。查看收件匣與垃圾郵件，填入最新的六位數驗證碼及其他註冊資料。成功後回登入頁登入。既有帳號不需補驗。未設定寄件憑證時仍可登入，寄信會回傳 503。
+
+`POST /api/auth/registration-code` 需要 CSRF token，JSON 欄位為 `email`。寄送成功回傳 200。每個信箱間隔 60 秒，24 小時最多 5 次，每個 IP 每小時 20 次，全站每 24 小時 450 次，含寄送失敗，超限回傳 429。限流適用於單一後端實例。MongoDB 的 registrationMailAttempts 保留約一天的寄送紀錄。registrationCodes 只儲存驗證碼雜湊、信箱、剩餘次數和期限，5 分鐘過期，最多嘗試 5 次。重寄成功會取代舊碼，驗證通過即刪除。
+
+`POST /api/auth/register` 需要 CSRF token，JSON 欄位為 `account`、`displayName`、`password`、`email`、`code`（六位數字串，保留開頭的 0）。
 後端檢查信箱格式及網域，網域須為 `mail.ntou.edu.tw`（忽略大小寫），並將信箱存入會員資料。
 帳號允許 3 至 100 個英文字母、數字、底線、句點或連字號，忽略頭尾空白與大小寫。
 顯示名稱必填且最多 100 字元，密碼至少 8 字元且最多 72 個 UTF-8 位元組。
@@ -121,7 +125,7 @@ Postman 也需要先呼叫 csrf API，保留 Cookie，再使用 token 標頭送�
 - `/api/**` 預設要求登入，訪客可取得 CSRF token、登入及註冊。
 - Cookie 設定 HttpOnly、SameSite=Lax；保留 Spring Security 預設 CSRF 保護。
 - 本機僅監聽 127.0.0.1；正式部署須配置 HTTPS、Secure Cookie、正式資料庫與 Session 儲存策略。
-- 重設密碼、海大身分驗證與交易權限仍待實作；商品後端提供登入後的 `GET /api/products`。
+- 信箱驗證僅確認收信權限，無法確認在學狀態；訪客可瀏覽 `GET /api/products`，個人商品 `GET /api/products/mine` 需登入。
 - 既有商品表單仍是前端展示；未來交易 API 需檢查登入會員與商品擁有者。
 
 ## 測試與打包
