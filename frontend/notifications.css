@@ -7,11 +7,44 @@
   position: absolute;
   top: 5px;
   right: 5px;
+}
+
+.ntou-notification-dot,
+.ocean-bar #chat-button [data-message-unread] {
   width: 9px;
   height: 9px;
   background: #dc3545;
   border: 2px solid #fff;
   border-radius: 50%;
+}
+
+/* 聊天紅點以圖示為定位基準，補償導覽按鈕的內距，與通知紅點對齊。 */
+.ocean-bar #chat-button [data-message-unread] {
+  top: -4px !important;
+  right: -4px;
+  left: auto !important;
+  transform: none !important;
+  padding: 0 !important;
+  background-color: #dc3545 !important;
+}
+
+@media (max-width: 900px) {
+  .ocean-bar #chat-button [data-message-unread] {
+    top: -1px !important;
+    right: -1px;
+  }
+}
+
+@media (max-width: 480px) {
+  .ocean-bar #chat-button [data-message-unread] {
+    top: 1px !important;
+    right: 1px;
+  }
+}
+
+/* 1100px 以下導覽列會隱藏按鈕文字，未讀紅點仍須顯示。 */
+.ntou-notification-dot:not([hidden]) {
+  display: block;
 }
 
 .ntou-notification-menu {

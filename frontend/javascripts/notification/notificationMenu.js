@@ -1,6 +1,7 @@
 
 import {
-    getNotifications
+    getNotifications,
+    markNotificationRead
 } from './notificationApi.js';
 
 import {
@@ -13,6 +14,7 @@ let currentMenu = null;
 
 export const ORDER_NOTIFICATIONS_CHANGED = 'ntou-order-notifications-changed';
 export const CHAT_NOTIFICATIONS_CHANGED = 'ntou-chat-notifications-changed';
+export const NOTIFICATION_READ = 'ntou-notification-read';
 
 const STYLE_ID = 'ntou-notification-styles';
 
@@ -151,6 +153,10 @@ export function initNotificationMenu() {
         'polite'
     );
 
+    const readError = element('p', 'text-danger small px-3 mb-2');
+    readError.hidden = true;
+    readError.setAttribute('role', 'alert');
+
     // 保留原本的完整通知中心入口
     const footer = element(
         'a',
@@ -163,6 +169,7 @@ export function initNotificationMenu() {
     panel.append(
         heading,
         body,
+        readError,
         footer
     );
 
@@ -173,6 +180,8 @@ export function initNotificationMenu() {
     let disposed = false;
     let revision = 0;
     let lifecycle = 0;
+    let notifications = [];
+    let opening = null;
 
     // ======================================
     // 3. 關閉通知小選單
@@ -289,7 +298,8 @@ export function initNotificationMenu() {
     // 6. 顯示最近通知
     // ======================================
 
-    function render(notifications) {
+    function render(result) {
+        notifications = result;
 
         // 使用完整通知列表判斷未讀，
         // 不能只檢查最近五筆。
@@ -419,6 +429,7 @@ export function initNotificationMenu() {
                 );
 
                 openButton.type = 'button';
+                openButton.disabled = opening !== null;
 
                 openButton.setAttribute(
                     'aria-label',
@@ -429,14 +440,7 @@ export function initNotificationMenu() {
 
                 openButton.addEventListener(
                     'click',
-                    () => {
-
-                        // 只跳轉，不修改通知已讀狀態
-                        openNotificationOrder(
-                            notification
-                        );
-
-                    },
+                    () => openNotice(notification),
                     options
                 );
 
@@ -475,6 +479,56 @@ export function initNotificationMenu() {
         body.replaceChildren(list);
     }
 
+    async function openNotice(notification) {
+        if (opening || disposed || !pageActive) return;
+        if (notification.readAt != null) {
+            openNotificationOrder(notification);
+            return;
+        }
+
+        const operation = {};
+        opening = operation;
+        const canWrite = () => opening === operation && !disposed && pageActive;
+        body.querySelectorAll('button').forEach(button => { button.disabled = true; });
+        readError.hidden = true;
+        // 已送出的 GET 可能仍帶著舊的未讀狀態，避免覆蓋 PATCH 結果。
+        revision++;
+
+        try {
+            await markNotificationRead(notification.id, canWrite);
+            if (!canWrite()) return;
+            const readAt = new Date().toISOString();
+            render(notifications.map(item => item.id === notification.id && item.readAt == null
+                ? { ...item, readAt } : item));
+            window.dispatchEvent(new CustomEvent(NOTIFICATION_READ, { detail: notification.id }));
+            openNotificationOrder(notification);
+        } catch (error) {
+            if (!canWrite()) return;
+            if (error.status === 401) {
+                currentMenu.update(null);
+            } else {
+                readError.textContent = error.status === 404
+                    ? '這筆通知已不存在或無法存取，請重新開啟通知選單'
+                    : error.status === 403
+                        ? 'CSRF 驗證仍未通過，請重新整理後再試'
+                        : '已讀操作未完成，請稍後重試';
+                readError.hidden = false;
+            }
+        } finally {
+            if (opening === operation) {
+                opening = null;
+                // 成功後若仍停留在此頁，也要恢復按鈕及接續即時刷新。
+                if (pageActive && !disposed) {
+                    body.querySelectorAll('button').forEach(button => { button.disabled = false; });
+                    if (liveRefreshQueued && !pending) {
+                        liveRefreshQueued = false;
+                        refresh(true);
+                    }
+                }
+            }
+        }
+    }
+
     // ======================================
     // 7. 向後端取得通知
     // ======================================
@@ -511,6 +565,10 @@ export function initNotificationMenu() {
 
     async function refresh(quiet = false) {
         if (!pageActive) return;
+        if (opening) {
+            liveRefreshQueued = true;
+            return;
+        }
 
         // 前一次請求尚未完成時，
         // 不重複送出請求。
@@ -520,6 +578,7 @@ export function initNotificationMenu() {
         }
 
         if (!quiet) {
+            readError.hidden = true;
             badge.hidden = true;
             button.setAttribute('aria-label', '通知');
             showMessage('通知載入中…');
@@ -558,6 +617,8 @@ export function initNotificationMenu() {
 
                 if (error.status === 401) {
                     closeOrderStream();
+                    notifications = [];
+                    readError.hidden = true;
                     badge.hidden = true;
                     button.setAttribute('aria-label', '通知');
 
@@ -685,6 +746,9 @@ export function initNotificationMenu() {
         pageActive = false;
         revision++;
         lifecycle++;
+        opening = null;
+        notifications = [];
+        readError.hidden = true;
         pending = null;
         liveRefreshQueued = false;
         closeOrderStream();
@@ -736,6 +800,9 @@ export function initNotificationMenu() {
 
             } else {
 
+                opening = null;
+                notifications = [];
+                readError.hidden = true;
                 badge.hidden = true;
 
                 button.setAttribute(

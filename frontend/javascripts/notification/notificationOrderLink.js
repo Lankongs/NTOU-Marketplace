@@ -130,8 +130,7 @@ function chatUrl(notification) {
 /**
  * 開啟通知對應的訂單。
  *
- * 只執行頁面跳轉，
- * 不會自動將通知標記為已讀。
+ * 呼叫端先完成需要的已讀操作，再使用此方法跳轉。
  */
 export function openNotificationOrder(notification) {
 
