@@ -31,15 +31,17 @@ public class SchoolVerification {
     private final PasswordEncoder encoder;
     private final JavaMailSender mail;
     private final String sender;
+    private final GmailApi gmail;
     private final boolean configured;
 
-    public SchoolVerification(MongoTemplate mongo, PasswordEncoder encoder, JavaMailSender mail,
+    public SchoolVerification(MongoTemplate mongo, PasswordEncoder encoder, JavaMailSender mail, GmailApi gmail,
             @Value("${spring.mail.username}") String sender, @Value("${spring.mail.password}") String password) {
         this.mongo = mongo;
         this.encoder = encoder;
         this.mail = mail;
+        this.gmail = gmail;
         this.sender = sender;
-        this.configured = !sender.isBlank() && !password.isBlank();
+        this.configured = !sender.isBlank() && (gmail.enabled() ? gmail.ready() : !password.isBlank());
     }
 
     @PostConstruct
@@ -50,7 +52,7 @@ public class SchoolVerification {
             new IndexOptions().expireAfter(1L, TimeUnit.DAYS));
     }
 
-    // Single demo server. Reserve the quota before SMTP, including failed attempts.
+    // Single demo server. Reserve the quota before sending, including failed attempts.
     private synchronized Result reserve(String email, String ip, Instant now) {
         var day = Date.from(now.minusSeconds(86400));
         var recent = query(where("email").is(email).and("sent").gt(Date.from(now.minusSeconds(60))));
@@ -77,7 +79,8 @@ public class SchoolVerification {
         message.setSubject("NTOU拍賣｜註冊驗證碼");
         message.setText("你的註冊驗證碼是 " + code + "，5 分鐘內有效。請勿轉交他人。\n若你沒有申請註冊，請忽略這封信。");
         try {
-            mail.send(message);
+            if (gmail.enabled()) gmail.send(message);
+            else mail.send(message);
         } catch (MailException ex) {
             return new Result(Status.UNAVAILABLE, 0);
         }
