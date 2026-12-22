@@ -27,6 +27,8 @@ button{cursor:pointer}
 .text-button:hover{text-decoration:underline}
 .primary{display:flex;justify-content:center;align-items:center;gap:12px;margin-top:24px;width:100%;background:var(--navy);border:0;border-radius:10px;padding:12px;color:#fff;font-weight:650}
 .primary:hover{background:#124c71}
+.guest-home{display:block;text-align:center;margin-top:12px;padding:11px;border:1px solid var(--navy);border-radius:10px;background:white;color:var(--navy);font-weight:650;text-decoration:none}
+.guest-home:hover{background:#edf6fc}
 button:disabled{opacity:.65;cursor:wait}
 .status,.error{font-size:14px;border-radius:9px;padding:12px}
 .error{background:#fff0f1;color:#a32d3d}
@@ -41,8 +43,8 @@ header{min-height:60px;padding:12px 20px}
 }
 
 .login-page .login-layout{min-height:100vh;min-height:100svh}
-.login-page .intro h1 a{color:inherit;text-decoration:none;display:inline-block;border-radius:6px}
-.login-page .intro h1 a:hover{color:#185a83}
+.intro h1 a{color:inherit;text-decoration:none;display:inline-block;border-radius:6px}
+.intro h1 a:hover{color:#185a83}
 @media(max-width:800px){
  .login-page .intro{display:block;text-align:center;margin:6px 0 24px}
  .login-page .intro h1{font-size:34px;margin:0}
