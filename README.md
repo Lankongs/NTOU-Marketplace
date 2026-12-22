@@ -78,7 +78,7 @@ NTOU-Marketplace/
 ├── docs/                # 開發及 API 文件
 ├── .github/workflows/   # GitHub Actions
 ├── Dockerfile           # 容器建置設定
-├── render.yaml          # Render 部署設定
+├── render.yaml          # 新建 Render Blueprint 的範本
 ├── compose.yaml         # 本機 MongoDB 設定
 ├── start.cmd            # Windows 啟動腳本
 ├── start.sh             # macOS / Linux 啟動腳本
@@ -153,6 +153,12 @@ bash start.sh
 
 Render 從專案根目錄的 [Dockerfile](Dockerfile) 建置服務。Maven 將前端靜態資源與 Spring Boot 後端打包為同一個 JAR，由同一個服務提供網頁和 API。
 
+### 自動部署
+
+現有 Render 服務已透過 GitHub 連結此儲存庫，追蹤 `develop` 分支，**Auto-Deploy** 設為 **On Commit**。每當 `develop` 收到新提交，Render 就會自動建置並部署該版本。建立 PR 或更新功能分支時，線上網站會維持原版本。
+
+這個設定由 Render 控制台管理。[render.yaml](render.yaml) 是另建 Blueprint 的範本，預設關閉自動部署。若用範本建立新服務，請另外指定 `develop` 並開啟 **On Commit**。
+
 ### 環境變數
 
 | 變數名稱 | 用途 |
@@ -204,21 +210,26 @@ TEST_MONGODB_URI=mongodb://127.0.0.1:27017 bash mvnw test
 | 分支 | 用途 |
 |---|---|
 | `main` | 穩定版本 |
-| `develop` | 團隊功能整合與測試 |
+| `develop` | 團隊整合分支，也是 Render 自動部署的來源 |
 | `feature/*` | 新功能開發 |
 | `fix/*` | 問題修復 |
-| `render-deploy` | 目前線上部署分支 |
 
 ```mermaid
 flowchart LR
     A["feature/* 或 fix/*"] --> B[Pull Request]
     B --> C[Code Review]
     C --> D[develop]
-    D -->|同步已驗證的版本| E[render-deploy]
-    E -->|手動部署| F[Render]
+    D -->|On Commit| E[Render 自動建置與部署]
+    E -->|健康檢查通過| F[線上網站]
 ```
 
-目前合併到 `develop` 後不會自動更新網站。要發布新版本，先將確認過的變更同步到 `render-deploy` 並推送至 GitHub，再於 Render 選擇 **Manual Deploy → Deploy latest commit**。部署狀態變成 **Live** 後，確認首頁商品及註冊頁能正常載入。
+### 如何確認新版本已上線
+
+1. 將功能分支的 PR 指向 `develop`。審查通過並合併後，記下 GitHub 上 `develop` 的最新提交代碼。
+2. 在 Render 的 **Deploys** 找到相同提交，確認該次部署由 Git 推送觸發，且狀態為 **Live**。只看到先前版本仍在線上，無法判定這次部署成功。
+3. 開啟 [首頁](https://ntou-marketplace.onrender.com/) 和 [註冊頁](https://ntou-marketplace.onrender.com/register.html)，確認商品與表單正常載入。
+
+如果沒有新部署紀錄，請檢查 GitHub App 的儲存庫授權，以及 Render 的 **Branch** 和 **Auto-Deploy** 設定。若部署失敗，請查看該次部署的建置與啟動日誌。
 
 ## 相關文件
 
