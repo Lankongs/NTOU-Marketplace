@@ -1,5 +1,10 @@
 import { api, post } from './api.js';
 import { setMessageUnreadMember } from '../message/messageUnread.js';
+import {
+  readMemberHint,
+  writeMemberHint,
+  clearMemberHint,
+} from '../loading/memberHint.js';
 
 function setupMember() {
   const button = document.querySelector('#user-button');
@@ -9,20 +14,33 @@ function setupMember() {
   const message = document.querySelector('#auth-message');
   let loggedIn = false;
   let revision = 0;
+
+  function renderMemberLabel(accountText, displayText) {
+    const account = document.createElement('span');
+    const nickname = document.createElement('span');
+    account.textContent = account.title = '帳號　' + accountText;
+    nickname.textContent = nickname.title = '暱稱　' + (displayText || accountText);
+    label.replaceChildren(account, nickname);
+    return { account, nickname };
+  }
+
+  const initialHint = readMemberHint();
+  if (initialHint) {
+    renderMemberLabel(initialHint.account, initialHint.displayName);
+  }
+
   async function refreshMember() {
     const version = ++revision;
     try {
       const { user } = await api('/api/auth/me', { cache: 'no-store' });
       if (version !== revision) return;
       if (user?.role === 'ADMIN') {
+        clearMemberHint();
         location.replace('/admin.html');
         return;
       }
-      const account = document.createElement('span');
-      const nickname = document.createElement('span');
-      account.textContent = account.title = '帳號　' + user.account;
-      nickname.textContent = nickname.title = '暱稱　' + (user.displayName || user.account);
-      label.replaceChildren(account, nickname);
+      writeMemberHint(user);
+      const { account, nickname } = renderMemberLabel(user.account, user.displayName || user.account);
       button.setAttribute('aria-label', account.title + '，' + nickname.title + '，會員選單');
       button.dataset.bsToggle = 'dropdown';
       button.classList.add('dropdown-toggle');
@@ -32,7 +50,10 @@ function setupMember() {
       setMessageUnreadMember(user.id);
     } catch (error) {
       if (version !== revision) return;
-      if (error.status === 401) setMessageUnreadMember(null);
+      if (error.status === 401) {
+        clearMemberHint();
+        setMessageUnreadMember(null);
+      }
       loggedIn = false;
       window.bootstrap?.Dropdown.getInstance(button)?.hide();
       delete button.dataset.bsToggle;
@@ -49,6 +70,7 @@ function setupMember() {
     logout.disabled = true;
     try {
       await post('/api/auth/logout');
+      clearMemberHint();
       setMessageUnreadMember(null);
       location.replace('./login.html');
     }

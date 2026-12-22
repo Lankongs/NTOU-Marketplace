@@ -14,6 +14,7 @@ import {
 } from "../product/productFormat.js";
 import { attachImageFallback, renderStatusMessage } from "../product/productUi.js";
 import { initProductEditModal, openEditModal } from "./productEditModal.js";
+import { renderProductCardSkeletons, markBusy } from "../loading/index.js";
 
 let myProducts = [];
 let currentFilter = "全部商品";
@@ -44,7 +45,10 @@ export async function loadMyProducts() {
 
   const titleEl = document.getElementById("filter-title");
   if (titleEl) titleEl.textContent = currentFilter;
-  showListStatus("商品載入中…");
+  const cardsArea = document.getElementById("self-cards-area");
+  const emptyState = document.getElementById("self-empty-state");
+  if (emptyState) emptyState.hidden = true;
+  renderProductCardSkeletons(cardsArea, 4, { wrapCol: true });
 
   try {
     const result = await fetchMyProducts();
@@ -56,6 +60,7 @@ export async function loadMyProducts() {
   } catch (error) {
     if (currentVersion !== requestVersion) return;
     isLoading = false;
+    markBusy(cardsArea, false);
 
     if (error?.status === 401) {
       window.location.assign("./login.html");
@@ -234,16 +239,19 @@ export function renderSelfCards() {
   if (titleEl) titleEl.textContent = currentFilter;
 
   if (isLoading) {
-    showListStatus("商品載入中…");
+    if (emptyState) emptyState.hidden = true;
+    renderProductCardSkeletons(cardsArea, 4, { wrapCol: true });
     return;
   }
 
   if (loadError) {
+    markBusy(cardsArea, false);
     showListStatus(loadError, { isError: true, showRetry: true });
     return;
   }
 
   cardsArea.replaceChildren();
+  markBusy(cardsArea, false);
 
   const filtered = myProducts.filter((product) => {
     if (currentFilter === "全部商品") return true;

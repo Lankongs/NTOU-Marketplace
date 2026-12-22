@@ -10,6 +10,11 @@ import {
   normalizeCardTags,
 } from "./product/productFormat.js";
 import { attachImageFallback, renderStatusMessage } from "./product/productUi.js";
+import {
+  renderProductCardSkeletons,
+  markBusy,
+  triggerFadeIn,
+} from "./loading/index.js";
 
 const CURRENT_CATEGORY = "last_page";
 const DEFAULT_CATEGORY = "推薦";
@@ -70,7 +75,7 @@ function renderCardToDOM(productData) {
 
   const hasSafeImage = isSafeImageUrl(productData.image);
   const imageHTML = hasSafeImage
-    ? `<img src="${escapeHTML(productData.image.trim())}" class="card-img-top" style="height: 180px; object-fit: cover;" alt="${escapeHTML(productData.name || "商品照片")}">`
+    ? `<img src="${escapeHTML(productData.image.trim())}" class="card-img-top" style="height: 180px; object-fit: cover;" alt="${escapeHTML(productData.name || "商品照片")}" loading="lazy" decoding="async">`
     : `<div class="card-img-top bg-light d-flex align-items-center justify-content-center text-muted" style="height: 180px;">無商品照片</div>`;
 
   const cardElement = document.createElement("button");
@@ -109,6 +114,7 @@ function renderProductList(products, categoryName, keyword) {
   if (!cardsArea) return;
 
   cardsArea.replaceChildren();
+  markBusy(cardsArea, false);
   if (products.length === 0) {
     renderStatusMessage(
       cardsArea,
@@ -118,6 +124,7 @@ function renderProductList(products, categoryName, keyword) {
   }
 
   products.forEach((productData) => renderCardToDOM(productData));
+  triggerFadeIn(cardsArea);
 }
 
 /**
@@ -160,7 +167,7 @@ async function renderCardsByCategory() {
 
   const currentVersion = ++requestVersion;
   isListLoaded = false;
-  renderStatusMessage(cardsArea, "商品載入中…");
+  renderProductCardSkeletons(cardsArea, 8);
 
   try {
     const products = await fetchProducts(filters);
@@ -172,6 +179,7 @@ async function renderCardsByCategory() {
   } catch (error) {
     if (currentVersion !== requestVersion) return;
     isListLoaded = false;
+    markBusy(cardsArea, false);
     const message =
       error instanceof TypeError
         ? "無法連線至伺服器，請確認 Spring Boot 後端仍在執行。"

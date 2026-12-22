@@ -6,6 +6,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.util.Set;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -62,6 +63,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/products", "/api/products/*/bids", "/api/products/*/republish", "/api/orders").hasRole("MEMBER")
                 .requestMatchers(HttpMethod.GET, "/api/reviews/products/*").permitAll()
                 .requestMatchers("/api/**", "/home").authenticated()
+                .requestMatchers(SecurityConfig::isProtectedPageRequest).authenticated()
                 .anyRequest().permitAll())
             // 保留預設 Session CSRF 保護。前端先取得 token，再透過回傳的 headerName 傳送。
             .exceptionHandling(errors -> errors
@@ -99,6 +101,25 @@ public class SecurityConfig {
                 chain.doFilter(request, response);
             }
         };
+    }
+
+    private static final Set<String> PROTECTED_PAGES = Set.of(
+        "/cart.html", "/checkout.html", "/selfPage.html",
+        "/messages.html", "/notifications.html", "/myReports.html",
+        "/addProducts.html", "/admin.html"
+    );
+    private static final Set<String> DEMO_ALLOWED_PAGES = Set.of(
+        "/cart.html", "/checkout.html", "/addProducts.html"
+    );
+
+    private static boolean isProtectedPageRequest(HttpServletRequest request) {
+        String path = request.getRequestURI();
+        if (path == null || !PROTECTED_PAGES.contains(path)) return false;
+        String demo = request.getParameter("demo");
+        if (DEMO_ALLOWED_PAGES.contains(path) && ("1".equals(demo) || "multi".equals(demo))) {
+            return false;
+        }
+        return true;
     }
 
     private static boolean isAdminBlockedPage(String path) {

@@ -11,6 +11,7 @@ import {
   updateCartItemQuantity,
   deleteCartItem
 } from './cartApi.js';
+import { renderCartSkeleton, markBusy } from '../loading/index.js';
 
 // ==========================================
 // 1. 頁面設定與示範商品
@@ -784,6 +785,7 @@ function render() {
   const container = $('cart-seller-groups');
 
   container.replaceChildren();
+  markBusy(container, false);
 
   $('cart-seller-summary').textContent =
     groups.length + ' 個賣家';
@@ -1261,7 +1263,17 @@ async function init() {
 
 if (!DEMO) {
 
-    notice("正在載入購物車…");
+    const itemCountEl = $('cart-item-count');
+    const sellerSummaryEl = $('cart-seller-summary');
+    if (itemCountEl) {
+        itemCountEl.textContent = '載入中…';
+        itemCountEl.classList.add('ntou-loading-inline');
+    }
+    if (sellerSummaryEl) {
+        sellerSummaryEl.textContent = '載入中…';
+        sellerSummaryEl.classList.add('ntou-loading-inline');
+    }
+    renderCartSkeleton($('cart-seller-groups'), 2);
 
     try {
 
@@ -1281,6 +1293,9 @@ if (!DEMO) {
             "無法載入購物車，請稍後重試。",
             true
         );
+    } finally {
+        itemCountEl?.classList.remove('ntou-loading-inline');
+        sellerSummaryEl?.classList.remove('ntou-loading-inline');
     }
 }
 
