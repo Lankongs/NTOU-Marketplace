@@ -9,6 +9,7 @@ import {
   renderAuctionSection,
   syncServerClock,
 } from "./product/productAuction.js";
+import { setRegionLoading } from "./loading/index.js";
 
 /**
  * 顯示查無商品或載入失敗的提示區塊，並隱藏商品詳情區。
@@ -19,7 +20,9 @@ function showLoadFailure(
 ) {
   const notFoundEl = document.getElementById("product-not-found");
   const detailEl = document.getElementById("product-detail-area");
+  const skeletonEl = document.getElementById("product-detail-skeleton");
 
+  if (skeletonEl) skeletonEl.hidden = true;
   if (detailEl) detailEl.hidden = true;
   if (notFoundEl) {
     const heading = notFoundEl.querySelector("h4");
@@ -159,6 +162,7 @@ function renderProductDetails(product) {
   }
   const notFoundEl = document.getElementById("product-not-found");
   const detailEl = document.getElementById("product-detail-area");
+  const skeletonEl = document.getElementById("product-detail-skeleton");
 
   if (!product) {
     showLoadFailure();
@@ -168,7 +172,7 @@ function renderProductDetails(product) {
   syncServerClock(product.serverTime);
 
   if (notFoundEl) notFoundEl.hidden = true;
-  if (detailEl) detailEl.hidden = false;
+  setRegionLoading({ skeletonEl, contentEl: detailEl, loading: false });
 
   renderBasicInfo(product);
   document.dispatchEvent(new CustomEvent("review-product", { detail: product }));
@@ -224,10 +228,11 @@ async function init() {
     });
   });
 
-  // 載入期間先隱藏預設佔位區塊，避免閃現 HTML 中的預設字樣
+  // 載入期間顯示骨架並隱藏預設佔位區塊，避免閃現 HTML 中的預設字樣
   const detailEl = document.getElementById("product-detail-area");
   const notFoundEl = document.getElementById("product-not-found");
-  if (detailEl) detailEl.hidden = true;
+  const skeletonEl = document.getElementById("product-detail-skeleton");
+  setRegionLoading({ skeletonEl, contentEl: detailEl, loading: true });
   if (notFoundEl) notFoundEl.hidden = true;
 
   try {
@@ -247,7 +252,7 @@ async function init() {
         if (product.endTime) parts.push("原訂結標 " + formatDateTime(product.endTime));
         info.textContent = parts.join(" · ");
         info.hidden = false;
-        detailEl.hidden = false;
+        setRegionLoading({ skeletonEl, contentEl: detailEl, loading: false });
         return;
       }
       renderProductDetails(product);

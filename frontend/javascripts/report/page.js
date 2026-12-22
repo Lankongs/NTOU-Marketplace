@@ -1,5 +1,6 @@
 import { api, post } from '../auth/api.js';
 import { labels, submission, decision } from './model.mjs';
+import { renderListSkeleton, markBusy } from '../loading/index.js';
 
 const admin = document.body.dataset.mode === 'admin';
 const root = document.querySelector('#content');
@@ -63,15 +64,16 @@ function option(select, text, value) {
 
 async function show(load, page = 0) {
   const token = ++generation;
-  root.textContent = '載入中…';
+  renderListSkeleton(root, 3);
   let render;
   try { render = await load(page); }
   catch (e) {
-    if (token === generation) { root.textContent = '無法載入資料'; failure(e); }
+    if (token === generation) { markBusy(root, false); root.textContent = '無法載入資料'; failure(e); }
     return;
   }
   if (token !== generation) return;
   root.replaceChildren();
+  markBusy(root, false);
   const count = render();
   if (count === 0) add(root, 'p', '本頁沒有紀錄。');
   if (page) button(root, '上一頁', () => show(load, page - 1));

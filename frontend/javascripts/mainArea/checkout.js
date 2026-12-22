@@ -18,6 +18,7 @@ import {
     fetchCheckoutPreview,
     fetchCheckoutEstimate
 } from './orderCheckoutPreviewApi.js';
+import { renderListSkeleton, markBusy } from '../loading/index.js';
 
 /**
  * 結帳頁
@@ -739,6 +740,7 @@ function restoreShippingFields(article, group) {
 // ==========================================
 
 function renderSellers() {
+    markBusy(sellerContainer, false);
     sellerContainer.innerHTML = sellers.length
         ? sellers.map(renderGroup).join('')
         : `
@@ -2286,8 +2288,11 @@ async function initializeCheckout() {
         return;
     }
 
-    sellerContainer.innerHTML =
-        '<div class="alert alert-info">正在確認各賣家的運費設定...</div>';
+    renderListSkeleton(
+        sellerContainer,
+        Math.max(1, sellers.length),
+        { label: '正在確認各賣家的運費設定…' }
+    );
 
     try {
         // 每位賣家分別取得自己的運費
