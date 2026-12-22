@@ -57,7 +57,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/auth/csrf", "/api/auth/login").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/registration-code").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/products/mine").authenticated()
-                .requestMatchers(HttpMethod.GET, "/api/products", "/api/products/categories", "/api/products/stream", "/api/products/*", "/api/products/images/*", "/api/products/*/stream").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/products", "/api/products/stream", "/api/products/*", "/api/products/images/*", "/api/products/*/stream").permitAll()
                 .requestMatchers("/api/admin/**").hasRole("ADMIN")
                 .requestMatchers("/api/me/auctions", "/api/auction-awards/**", "/api/reports/**", "/api/moderation/**").hasRole("MEMBER")
                 .requestMatchers(HttpMethod.POST, "/api/products", "/api/products/*/bids", "/api/products/*/republish", "/api/orders").hasRole("MEMBER")
