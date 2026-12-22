@@ -1,4 +1,7 @@
 body:has(#top-navbar){background:#f5f7fa!important;--bs-primary-rgb:0,49,83}
+/* 導覽列插入前後共用最小高度，文字放大時仍可自然撐高。 */
+.market-nav-slot{min-height:73px;background:#003153}
+.market-nav-slot > .ocean-bar{min-height:inherit}
 .ocean-bar,.market-search,.market-actions,.market-heading{display:flex;align-items:center}
 .ocean-bar{background:#003153;color:white;padding:14px 2.4%;gap:14px;font:15px/1.5 "Noto Sans TC",sans-serif}
 .ocean-bar svg,.market-filter svg{width:21px;height:21px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
@@ -32,6 +35,7 @@ body:has(#top-navbar){background:#f5f7fa!important;--bs-primary-rgb:0,49,83}
 .ocean-bar .market-filter #filterDropdown{color:white}
 @media(max-width:1100px){.ocean-bar{gap:8px}.market-actions{gap:4px}.market-actions button span{display:none}.ocean-bar #to-home{font-size:18px}}
 @media(max-width:900px){
+.market-nav-slot{min-height:152px}
 .ocean-bar{flex-wrap:wrap;gap:6px;padding:12px 3%}
 .ocean-bar #to-home{margin-right:auto}
 .market-actions{order:3;flex-basis:100%;justify-content:space-between}

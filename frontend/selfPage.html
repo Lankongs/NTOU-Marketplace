@@ -15,6 +15,9 @@
       rel="stylesheet"
       href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css"
     />
+    <link rel="stylesheet" href="./purchaseOrders.css" />
+    <link rel="stylesheet" href="review.css" />
+    <link id="ocean-css" rel="stylesheet" href="ocean.css" />
     <!-- Bootstrap 5 Bundle JS -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
     <script type="module" src="./javascripts/topArea/initTop.js"></script>
@@ -24,13 +27,11 @@
     <script type="module" src="./javascripts/mainArea/salesOrders.js"></script>
     <!-- 通知跳轉訂單定位功能 -->
     <script type="module" src="./javascripts/mainArea/orderDeepLink.js"></script>
-    <link rel="stylesheet" href="./purchaseOrders.css" />
-    <link rel="stylesheet" href="review.css" />
     <script type="module" src="./javascripts/review/reviews.js"></script>
   </head>
   <body class="bg-light">
     <!--頂層欄位（由 initTop.js 動態渲染）-->
-    <div id="top-navbar"></div>
+    <div id="top-navbar" class="market-nav-slot"></div>
 
     <!-- 個人頁面主佈局：側邊欄 + 右側商品管理 -->
     <div class="container-fluid py-4 px-md-5">
