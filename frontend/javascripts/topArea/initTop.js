@@ -66,13 +66,6 @@ const NAV_HTML = `
 function renderTopNav() {
   const container = document.getElementById("top-navbar");
   if (container) {
-    if (!document.getElementById("ocean-css")) {
-      const css = document.createElement("link");
-      css.id = "ocean-css";
-      css.rel = "stylesheet";
-      css.href = "./ocean.css";
-      document.head.append(css);
-    }
     container.innerHTML = NAV_HTML;
     // 只有首頁商品列表提供篩選，保留導覽列中搜尋框右側的位置。
     if (!document.querySelector("#main-area #cards-lists-area")) {
