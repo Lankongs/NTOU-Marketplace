@@ -16,8 +16,13 @@ import {
   triggerFadeIn,
 } from "./loading/index.js";
 
+import {
+  DEFAULT_CATEGORY,
+  fetchProductCategories,
+  renderCategorySidebar,
+} from "./product/productCategories.mjs";
+
 const CURRENT_CATEGORY = "last_page";
-const DEFAULT_CATEGORY = "推薦";
 
 let requestVersion = 0;
 let currentProducts = [];
@@ -192,20 +197,22 @@ async function renderCardsByCategory() {
 }
 
 /**
- * 綁定左側分類導覽列點擊事件，切換分類並重新向後端查詢商品。
+ * 綁定左側分類導覽列點擊事件（事件委派），切換分類並重新向後端查詢商品。
  */
 function bindSidebarLinks() {
-  const sidebarLinks = document.querySelectorAll(".sidebar .nav-link");
-  sidebarLinks.forEach((link) => {
-    link.addEventListener("click", (event) => {
-      event.preventDefault();
-      const selectedCategory = link.textContent.trim();
-      if (!selectedCategory) return;
+  const sidebar = document.querySelector(".sidebar");
+  if (!sidebar) return;
 
-      syncSidebarActiveState(selectedCategory);
-      sessionStorage.setItem(CURRENT_CATEGORY, selectedCategory);
-      renderCardsByCategory();
-    });
+  sidebar.addEventListener("click", (event) => {
+    const link = event.target?.closest?.(".nav-link");
+    if (!link) return;
+    event.preventDefault();
+    const selectedCategory = link.dataset.category || link.textContent.trim();
+    if (!selectedCategory) return;
+
+    syncSidebarActiveState(selectedCategory);
+    sessionStorage.setItem(CURRENT_CATEGORY, selectedCategory);
+    renderCardsByCategory();
   });
 }
 
@@ -218,13 +225,19 @@ function handleCatalogStreamEvent(event) {
 }
 
 /**
- * 首頁商品列表初始化：設定預設分類、同步側邊欄高亮、綁定事件並首次載入商品。
+ * 首頁商品列表初始化：載入分類選單、設定預設分類、同步側邊欄高亮、綁定事件並首次載入商品。
  */
-function initCardsList() {
-  if (sessionStorage.getItem(CURRENT_CATEGORY) === null) {
-    sessionStorage.setItem(CURRENT_CATEGORY, DEFAULT_CATEGORY);
-  }
-  const currentCategory = sessionStorage.getItem(CURRENT_CATEGORY) || DEFAULT_CATEGORY;
+async function initCardsList() {
+  const categories = await fetchProductCategories();
+  renderCategorySidebar(document.getElementById("category-list"), categories);
+
+  const savedCategory = sessionStorage.getItem(CURRENT_CATEGORY);
+  const isValidSaved =
+    savedCategory === DEFAULT_CATEGORY ||
+    (savedCategory && categories.includes(savedCategory));
+  const currentCategory = isValidSaved ? savedCategory : DEFAULT_CATEGORY;
+  sessionStorage.setItem(CURRENT_CATEGORY, currentCategory);
+
   syncSidebarActiveState(currentCategory);
   bindSidebarLinks();
   renderCardsByCategory();
