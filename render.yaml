@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: ntou-marketplace
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /login.html
+    autoDeployTrigger: "off"
+    envVars:
+      - key: MONGODB_URI
+        sync: false
