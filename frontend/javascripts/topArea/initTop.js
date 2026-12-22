@@ -147,7 +147,17 @@ function bindNavEvents() {
   // 頂層「刊登商品按鈕」：若已登入跳轉至 addProducts.html，非登入跳轉至 login.html
   const addButton = document.getElementById("list-products-button");
   if (addButton) {
-    addButton.addEventListener("click", () => {
+    addButton.addEventListener("click", async () => {
+      addButton.disabled = true;
+      try {
+        await api("/api/auth/me", { cache: "no-store" });
+      } catch (error) {
+        if (error.status === 401) window.location.assign("./login.html");
+        else window.alert("無法確認登入狀態，請稍後再試。");
+        return;
+      } finally {
+        addButton.disabled = false;
+      }
       window.location.assign("./addProducts.html");
     });
   }
@@ -196,12 +206,19 @@ async function checkAuth() {
 
   // 支援示範模式（若帶有 ?demo=1 或 ?demo=multi 則放行）
   const demoParam = new URLSearchParams(window.location.search).get("demo");
-  if (demoParam === "1" || demoParam === "multi") return;
+  const form = document.getElementById("product-form-area");
+  if (demoParam === "1" || demoParam === "multi") {
+    if (form) form.hidden = false;
+    return;
+  }
 
   try {
-    await api("/api/auth/me");
-  } catch {
-    window.location.assign("./login.html");
+    await api("/api/auth/me", { cache: "no-store" });
+    if (form) form.hidden = false;
+  } catch (error) {
+    if (!form) return window.location.assign("./login.html");
+    if (error.status === 401) return window.location.replace("./login.html");
+    form.before("無法確認登入狀態，請重新整理頁面再試。");
   }
 }
 
