@@ -125,7 +125,7 @@ class DirectProductStreamTests extends MongoIntegrationTest {
     }
 
     private HttpResponse<String> checkoutDirectProduct(
-            HttpClient client, String productId, int quantity) throws Exception {
+            HttpClient client, String productId, int quantity, int unitPrice) throws Exception {
         JsonNode csrf = fetchCsrf(client);
         String body = """
             {
@@ -134,10 +134,12 @@ class DirectProductStreamTests extends MongoIntegrationTest {
                   "items": [
                     {
                       "productId": "%s",
-                      "quantity": %d
+                      "quantity": %d,
+                      "confirmedUnitPrice": %d
                     }
                   ],
                   "shippingCode": "meet",
+                  "confirmedShippingFee": 0,
                   "shippingInfo": {
                     "meetingPlace": "海大圖書館",
                     "meetingTime": "2026-12-20 14:00"
@@ -145,7 +147,7 @@ class DirectProductStreamTests extends MongoIntegrationTest {
                 }
               ]
             }
-            """.formatted(productId, quantity);
+            """.formatted(productId, quantity, unitPrice);
         return client.send(
             request("/api/orders")
                 .header("Content-Type", "application/json")
@@ -245,7 +247,7 @@ class DirectProductStreamTests extends MongoIntegrationTest {
             // 2. 買家結帳購買 2 件後，訂閱端應收到 stock 事件 (quantity: 3)
             HttpClient buyer = newClient();
             login(buyer, "direct-buyer-stream", "Stream123!");
-            var orderRes = checkoutDirectProduct(buyer, productId, 2);
+            var orderRes = checkoutDirectProduct(buyer, productId, 2, 500);
             assertEquals(201, orderRes.statusCode(), orderRes.body());
             JsonNode createdOrders = json.readTree(orderRes.body());
             String orderId = createdOrders.get(0).get("id").asText();
@@ -325,7 +327,7 @@ class DirectProductStreamTests extends MongoIntegrationTest {
             assertEquals("selling", stockJson3.get("status").asText());
 
             // 5. 買家結帳購買剩餘全部 6 件，庫存歸零並推播 ended 事件 (status: sold)
-            var soldOutOrderRes = checkoutDirectProduct(buyer, productId, 6);
+            var soldOutOrderRes = checkoutDirectProduct(buyer, productId, 6, 450);
             assertEquals(201, soldOutOrderRes.statusCode(), soldOutOrderRes.body());
 
             SseFrame endedFrame = frames.poll(5, TimeUnit.SECONDS);

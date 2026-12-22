@@ -114,6 +114,10 @@ public class AuctionService {
     @org.springframework.transaction.annotation.Transactional(transactionManager = "mongoTransactionManager",
             noRollbackFor = ExpiredBid.class)
     public Product placeBid(String productId, Long bidderId, Integer amount) {
+        return BidRetry.beforeCommit(() -> placeBidOnce(productId, bidderId, amount));
+    }
+
+    private Product placeBidOnce(String productId, Long bidderId, Integer amount) {
         if (bidderId == null || bidderId <= 0) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "請先登入。");
         }
@@ -150,7 +154,7 @@ public class AuctionService {
             throw new ExpiredBid();
         }
 
-        TradingGuard.requireActive(mongoTemplate, bidderId, existing.getSellerId());
+        TradingGuard.requireBidAllowed(mongoTemplate, bidderId, existing.getSellerId());
         if (bidderId.equals(existing.getHighestBidderId())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "你目前已經是最高出價者。");
         }
