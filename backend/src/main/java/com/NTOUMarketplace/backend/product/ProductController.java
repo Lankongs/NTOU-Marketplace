@@ -36,7 +36,6 @@ public class ProductController {
     private final DirectProductStreamService directProductStreamService;
     private final ProductCatalogStreamService productCatalogStreamService;
     private final MemberRepository members;
-    private final ProductCategories productCategories;
 
     public ProductController(
         ProductService productService,
@@ -45,8 +44,7 @@ public class ProductController {
         AuctionStreamService auctionStreamService,
         DirectProductStreamService directProductStreamService,
         ProductCatalogStreamService productCatalogStreamService,
-        MemberRepository members,
-        ProductCategories productCategories) {
+        MemberRepository members) {
         this.productService = productService;
         this.productDeletionService = productDeletionService;
         this.auctionService = auctionService;
@@ -54,7 +52,6 @@ public class ProductController {
         this.directProductStreamService = directProductStreamService;
         this.productCatalogStreamService = productCatalogStreamService;
         this.members = members;
-        this.productCategories = productCategories;
     }
 
     public record CreateProductRequest(
@@ -180,11 +177,6 @@ public class ProductController {
     private String sellerName(Product product) {
         if (product.getSellerId() == null) return null;
         return members.findById(product.getSellerId()).map(MemberRepository.Member::displayName).orElse(null);
-    }
-
-    @GetMapping("/categories")
-    public List<String> getCategories() {
-        return productCategories.getCategories();
     }
 
     @GetMapping("/{id}")
