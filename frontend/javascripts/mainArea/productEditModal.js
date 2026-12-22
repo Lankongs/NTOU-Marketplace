@@ -1,5 +1,10 @@
 import { updateProduct } from "../product/productApi.js";
 import {
+  FALLBACK_CATEGORIES,
+  fetchProductCategories,
+  renderCategoryCheckboxes,
+} from "../product/productCategories.mjs";
+import {
   formatDateTime,
   getCurrentLocalDateTimeString,
   normalizeCardTags,
@@ -9,6 +14,18 @@ import { uploadProductImage } from "../product/productImageUpload.js";
 
 let currentEditingProduct = null;
 let currentEditMode = "direct";
+let loadedCategories = null;
+let categoriesPromise = null;
+
+function ensureCategoriesLoaded() {
+  if (!categoriesPromise) {
+    categoriesPromise = fetchProductCategories().then((categories) => {
+      loadedCategories = categories;
+      return categories;
+    });
+  }
+  return categoriesPromise;
+}
 
 function toLocalDateTimeInputValue(rawTime) {
   if (!rawTime) return "";
@@ -87,9 +104,29 @@ export function openEditModal(product) {
   if (tagsError) tagsError.hidden = true;
 
   const currentTags = normalizeCardTags(product);
-  document.querySelectorAll('input[name="editProdTags"]').forEach((cb) => {
-    cb.checked = currentTags.includes(cb.value);
-  });
+  const tagsGroup = document.getElementById("edit-prod-tags-group");
+  if (tagsGroup) {
+    renderCategoryCheckboxes(tagsGroup, loadedCategories || FALLBACK_CATEGORIES, {
+      inputName: "editProdTags",
+      idPrefix: "edit-prod-tag",
+      selectedTags: currentTags,
+      preserveUnknownSelected: true,
+    });
+    if (!loadedCategories) {
+      ensureCategoriesLoaded().then((categories) => {
+        if (currentEditingProduct !== product) return;
+        const selectedNow = Array.from(
+          document.querySelectorAll('input[name="editProdTags"]:checked'),
+        ).map((cb) => cb.value);
+        renderCategoryCheckboxes(tagsGroup, categories, {
+          inputName: "editProdTags",
+          idPrefix: "edit-prod-tag",
+          selectedTags: selectedNow.length > 0 ? selectedNow : currentTags,
+          preserveUnknownSelected: true,
+        });
+      });
+    }
+  }
 
   const currentShippings = normalizeShipping(product.shipping);
   document.querySelectorAll(".edit-prod-shipping-cb").forEach((cb) => {
@@ -167,12 +204,17 @@ export function initProductEditModal({ onUpdated } = {}) {
   const form = document.getElementById("edit-product-form");
   if (!form) return;
 
+  ensureCategoriesLoaded();
+
   const tagsError = document.getElementById("edit-tags-error");
-  document.querySelectorAll('input[name="editProdTags"]').forEach((cb) => {
-    cb.addEventListener("change", () => {
-      if (tagsError) tagsError.hidden = true;
+  const tagsGroup = document.getElementById("edit-prod-tags-group");
+  if (tagsGroup) {
+    tagsGroup.addEventListener("change", (event) => {
+      if (event.target?.name === "editProdTags" && tagsError) {
+        tagsError.hidden = true;
+      }
     });
-  });
+  }
 
   const submitButton = form.querySelector('button[type="submit"]');
   let isSubmitting = false;
