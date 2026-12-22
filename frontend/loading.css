@@ -4,6 +4,8 @@
 }
 
 #top-navbar {
+  position: relative;
+  z-index: 1040;
   view-transition-name: market-top-navbar;
 }
 

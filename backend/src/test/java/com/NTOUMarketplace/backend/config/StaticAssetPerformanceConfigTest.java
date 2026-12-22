@@ -51,4 +51,28 @@ class StaticAssetPerformanceConfigTest {
             .andExpect(status().isUnauthorized())
             .andExpect(header().string("Cache-Control", containsString("no-store")));
     }
+
+    @Test
+    void unauthenticatedRequestsToProtectedPagesRedirectDirectlyToLogin() throws Exception {
+        for (String path : new String[]{
+            "/cart.html", "/checkout.html", "/selfPage.html",
+            "/messages.html", "/notifications.html", "/myReports.html",
+            "/addProducts.html", "/admin.html"
+        }) {
+            mockMvc.perform(get(path))
+                .andExpect(status().isFound())
+                .andExpect(header().string("Location", "/login.html"));
+        }
+    }
+
+    @Test
+    void unauthenticatedRequestsToDemoAndPublicPagesAreAllowed() throws Exception {
+        for (String path : new String[]{
+            "/cart.html?demo=1", "/checkout.html?demo=multi", "/addProducts.html?demo=1",
+            "/index.html", "/cardInfo.html", "/login.html", "/register.html"
+        }) {
+            mockMvc.perform(get(path))
+                .andExpect(status().isOk());
+        }
+    }
 }

@@ -152,8 +152,9 @@ test("cardInfo.html hides detail area initially and provides skeleton", () => {
   assert.match(html, /id=["']product-detail-area["'][^>]*\bhidden\b/);
 });
 
-test("loading.css enables view-transition and respects prefers-reduced-motion", () => {
+test("loading.css enables view-transition, elevates top-navbar, and respects prefers-reduced-motion", () => {
   const css = readFileSync(new URL("loading.css", frontendRoot), "utf8");
   assert.match(css, /@view-transition\s*\{/);
+  assert.match(css, /#top-navbar\s*\{[^}]*position:\s*relative;[^}]*z-index:\s*1040;/s);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
 });
