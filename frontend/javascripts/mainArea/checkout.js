@@ -1401,7 +1401,8 @@ async function submitRealCheckout(drafts, confirmedRequest) {
             cache: 'no-store'
         });
 
-        if (memberResult?.user?.tradingStatus === 'SUSPENDED') {
+        // 得標入口仍由後端逐筆驗證資格及停權時間。
+        if (!auctionId && memberResult?.user?.tradingStatus === 'SUSPENDED') {
             throw new Error('交易停權中，無法發起新直購。既有訂單仍可處理。');
         }
         const buyerId = String(

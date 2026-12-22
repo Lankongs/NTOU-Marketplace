@@ -142,7 +142,7 @@ public class OrderCreationService implements ApplicationEventPublisherAware {
             String buyerName,
             String requestKey) {
 
-        memberRepository.requireTrading(buyerId);
+        CheckoutAccess.check(memberRepository, request, buyerId, buyerId, true);
         // 第一步：建立防止重複提交的紀錄
         OrderSubmission submission =
                 submissionService.reserve(buyerId, requestKey);
@@ -161,8 +161,9 @@ public class OrderCreationService implements ApplicationEventPublisherAware {
 
         // 建立訂單前，確認價格與買家同意的內容一致
         validateConfirmedPrices(request, preparedOrders);
-        memberRepository.requireTrading(preparedOrders.stream()
-                .map(OrderCheckoutPreparationService.PreparedOrder::sellerId).toArray(Long[]::new));
+        preparedOrders.stream().map(OrderCheckoutPreparationService.PreparedOrder::sellerId)
+                .distinct().sorted().forEach(sellerId ->
+                        CheckoutAccess.check(memberRepository, request, buyerId, sellerId, true));
         List<Order> createdOrders = new ArrayList<>();
         List<String> createdOrderIds = new ArrayList<>();
         Map<String, Product> updatedProductsById = new LinkedHashMap<>();
