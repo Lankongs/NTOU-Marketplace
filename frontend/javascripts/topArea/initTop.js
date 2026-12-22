@@ -2,6 +2,7 @@ import { api } from '../auth/api.js';
 import { initNotificationMenu } from '../notification/notificationMenu.js';
 import { initMessageUnread } from '../message/messageUnread.js';
 import { buildFilterNavigationUrl } from '../product/browseFilters.mjs';
+import { DEFAULT_CATEGORY } from '../product/productCategories.mjs';
 
 const CURRENT_CATEGORY = "last_page";
 const NAV_HTML = `
@@ -92,7 +93,7 @@ function bindNavEvents() {
   const homeButton = document.getElementById("to-home");
   if (homeButton) {
     homeButton.addEventListener("click", () => {
-      sessionStorage.setItem(CURRENT_CATEGORY, "推薦");
+      sessionStorage.setItem(CURRENT_CATEGORY, DEFAULT_CATEGORY);
       window.location.assign("./index.html");
     });
   }
@@ -107,7 +108,7 @@ function bindNavEvents() {
   function submitSearch() {
     const keyword = searchInput?.value.trim() || "";
     // 新搜尋從全站開始，不沿用上一個分類；之後可再切換側邊欄縮小範圍。
-    sessionStorage.setItem(CURRENT_CATEGORY, "推薦");
+    sessionStorage.setItem(CURRENT_CATEGORY, DEFAULT_CATEGORY);
     const params = new URLSearchParams();
     if (keyword) params.set("keyword", keyword);
     const query = params.toString();

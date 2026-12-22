@@ -75,6 +75,7 @@ body:has(#top-navbar){background:#f5f7fa!important;--bs-primary-rgb:0,49,83}
 /* 商品卡共用視覺，個人頁面只套用到商品管理卡。 */
 #cards-lists-area{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:16px;margin:0}
 #cards-lists-area>.card{margin:0!important;width:100%!important;min-width:0}
+#cards-lists-area>.col-12{grid-column:1/-1;width:100%!important;min-width:0;padding-inline:0}
 #self-cards-area .card,#cards-lists-area .card{border-radius:15px;overflow:hidden;background:#fff!important;border:1px solid #e1e9ef!important;box-shadow:0 2px 7px #0031530a!important;opacity:1!important}
 #self-cards-area .card-body,#cards-lists-area .card-body{padding:16px;min-width:0;overflow-wrap:anywhere}
 #self-cards-area .card-title,#cards-lists-area .card-title{font-size:17px;font-weight:650;color:#18364c!important;line-height:1.4}

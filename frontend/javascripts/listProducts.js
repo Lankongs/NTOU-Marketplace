@@ -1,5 +1,6 @@
 import { restrictNew } from './auth/trading.js';
 import { createProduct, fetchMyProducts, requestWithCsrf } from "./product/productApi.js";
+import { fetchProductCategories, renderCategoryCheckboxes } from "./product/productCategories.mjs";
 import { getCurrentLocalDateTimeString } from "./product/productFormat.js";
 import { uploadProductImage } from "./product/productImageUpload.js";
 
@@ -146,13 +147,35 @@ function initProductForm(formArea) {
     radio.addEventListener("change", (e) => renderDynamicFields(e.target.value));
   });
 
-  const tagCheckboxes = formArea.querySelectorAll('input[name="prodTags"]');
+  const tagsGroup = formArea.querySelector("#prod-tags-group");
   const tagsError = formArea.querySelector("#tags-error");
-  tagCheckboxes.forEach((cb) => {
-    cb.addEventListener("change", () => {
-      if (tagsError) tagsError.hidden = true;
+  let categoriesPromise = null;
+  if (tagsGroup) {
+    tagsGroup.addEventListener("change", (event) => {
+      if (event.target?.name === "prodTags" && tagsError) {
+        tagsError.hidden = true;
+      }
     });
-  });
+    categoriesPromise = fetchProductCategories().then((categories) => {
+      const checkedBeforeRender = Array.from(
+        formArea.querySelectorAll('input[name="prodTags"]:checked'),
+      ).map((cb) => cb.value);
+      renderCategoryCheckboxes(tagsGroup, categories, {
+        inputName: "prodTags",
+        idPrefix: "prod-tag",
+        selectedTags: checkedBeforeRender,
+        preserveUnknownSelected: checkedBeforeRender.length > 0,
+      });
+      return categories;
+    });
+  } else {
+    const tagCheckboxes = formArea.querySelectorAll('input[name="prodTags"]');
+    tagCheckboxes.forEach((cb) => {
+      cb.addEventListener("change", () => {
+        if (tagsError) tagsError.hidden = true;
+      });
+    });
+  }
 
   const form = formArea.querySelector("#product-listing-form");
   if (!form) return;
@@ -174,7 +197,7 @@ function initProductForm(formArea) {
     notice.className = "alert alert-info";
     notice.textContent = "正在載入原場次…";
     form.before(notice);
-    fetchMyProducts().then(products => {
+    fetchMyProducts().then(async products => {
       const p = products.find(item => item.id === source);
       if (!p || p.type !== "auction" || p.status !== "delisted" || p.auctionHold ||
           p.auctionOrdered || p.republished) throw new Error("此場次無法重新刊登。");
@@ -185,7 +208,19 @@ function initProductForm(formArea) {
       set("auction-bid-increment", p.bidIncrement);
       set("auction-restricted-minutes", p.restrictedMinutes ?? 30);
       set("auction-end-time", "");
-      tagCheckboxes.forEach(cb => { cb.checked = !!p.tags?.includes(cb.value); });
+      if (tagsGroup) {
+        const categories = await categoriesPromise;
+        renderCategoryCheckboxes(tagsGroup, categories, {
+          inputName: "prodTags",
+          idPrefix: "prod-tag",
+          selectedTags: p.tags || [],
+          preserveUnknownSelected: true,
+        });
+      } else {
+        formArea.querySelectorAll('input[name="prodTags"]').forEach(cb => {
+          cb.checked = !!p.tags?.includes(cb.value);
+        });
+      }
       form.querySelectorAll(".prod-shipping-cb").forEach(cb => {
         cb.checked = !!p.shipping?.includes(cb.value);
       });

@@ -2,6 +2,8 @@
  * 首頁商品搜尋／篩選條件的純函式：可在瀏覽器及 Node.js 測試共用。
  * 不依賴 DOM、網路、資料庫或第三方套件。
  */
+import { DEFAULT_CATEGORY } from "./productCategories.mjs";
+
 const FILTER_KEYS = ["type", "status", "sort"];
 const VALUES = {
   type: { direct: "直購", auction: "競標" },
@@ -9,12 +11,12 @@ const VALUES = {
   sort: { price_asc: "價格由低到高", price_desc: "價格由高到低" },
 };
 
-export function buildProductFilters(search = "", category = "推薦") {
+export function buildProductFilters(search = "", category = DEFAULT_CATEGORY) {
   const params = new URLSearchParams(search);
   const filters = {};
   const keyword = params.get("keyword")?.trim();
   if (keyword) filters.keyword = keyword;
-  if (category && category !== "推薦") filters.tag = category;
+  if (category && category !== DEFAULT_CATEGORY) filters.tag = category;
   for (const key of FILTER_KEYS) {
     const value = params.get(key);
     if (value && Object.hasOwn(VALUES[key], value)) filters[key] = value;
