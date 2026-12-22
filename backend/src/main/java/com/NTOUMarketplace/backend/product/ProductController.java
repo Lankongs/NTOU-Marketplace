@@ -219,11 +219,12 @@ public class ProductController {
         var member = members.find(auth.getName()).orElseThrow(() ->
             new ResponseStatusException(HttpStatus.UNAUTHORIZED, "會員已不存在，請重新登入。"));
 
-        Product updated = auctionService.placeBid(
+        // 每次重新進入 Spring 交易代理，重新取得商品、價格與停權狀態。
+        Product updated = BidRetry.execute(() -> auctionService.placeBid(
             id,
             member.id(),
             body != null ? body.amount() : null
-        );
+        ));
         return ResponseEntity.ok(ProductDetailView.from(updated, member.id(), Instant.now(), sellerName(updated)));
     }
 
