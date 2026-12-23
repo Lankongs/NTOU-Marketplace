@@ -29,7 +29,7 @@ cd backend
 .\mvnw.cmd spring-boot:run
 ```
 
-展示用根目錄 `start-login.cmd` 或 `bash start-login.sh`。僅 demo profile 建立公開帳號；存在時不改密碼。不要在正式環境啟用 demo，也不要讓兩個 URI 指向相同正式資料庫。
+根目錄的 `start.cmd` 或 `bash start.sh` 第一個選單可選 `1` 本機展示或 `2` 共用 Atlas。選單會忽略外部 URI 設定。若要自訂連線，請直接使用 Maven 或 IDE 啟動。僅 demo profile 建立公開帳號；存在時不改密碼。不要在正式環境啟用 demo，也不要讓兩個 URI 指向相同正式資料庫。
 
 部署時由秘密管理服務注入 URI（例如 Atlas 提供的 `mongodb+srv://.../ntou_marketplace`），帳密特殊字元須 URL encode；啟用驗證、TLS、限制網路來源與最小資料庫權限。移除舊 `MARKET_DB_*` 設定。Spring Boot 4 使用 `spring.mongodb.uri`，不是 `spring.data.mongodb.uri`。正式網站另設定 HTTPS、Secure Cookie 與必要的監聽位址。Session 仍在應用程式記憶體，重啟需重新登入，多副本 Session 策略屬另項部署工作。
 

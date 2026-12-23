@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+    <title>聊天室</title>
+    <link rel="stylesheet" href="style.css" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" />
+    <link id="ocean-css" rel="stylesheet" href="ocean.css" />
+    <link rel="stylesheet" href="loading.css" />
+    <link rel="stylesheet" href="messages.css" />
+    <script defer src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
+    <script type="module" src="./javascripts/topArea/initTop.js"></script>
+    <script type="module" src="./javascripts/auth/member.js"></script>
+    <script type="module" src="./javascripts/message/messagePage.js"></script>
+  </head>
+  <body class="ntou-chat-page bg-light">
+    <div id="top-navbar" class="market-nav-slot"></div>
+    <div id="chat-session-status" class="position-fixed top-50 start-50 translate-middle bg-white rounded-3 shadow-sm p-3 text-center" role="status" hidden>
+      <p id="chat-session-text" class="mb-2">正在確認登入狀態…</p>
+      <button id="chat-session-retry" type="button" class="btn btn-outline-primary btn-sm" hidden>重新驗證</button>
+    </div>
+    <main id="chat" class="container shadow-sm">
+      <aside class="chat-sidebar">
+        <div class="chat-heading">
+          <h1 class="h5 fw-bold m-0"><i class="bi bi-chat-dots me-2 text-primary"></i>聊天室</h1>
+          <button id="refresh" class="btn btn-sm btn-light" aria-label="重新載入聊天清單" disabled>
+            <i class="bi bi-arrow-clockwise"></i>
+          </button>
+        </div>
+        <div class="chat-scroll">
+          <div id="peers"></div>
+          <div id="list-status" class="small text-secondary text-center p-3" role="status">
+            <span class="visually-hidden">載入中…</span>
+            <div class="ntou-skeleton-row placeholder-glow text-start" aria-hidden="true"><div class="mb-2"><span class="placeholder col-6"></span></div><div><span class="placeholder col-10"></span></div></div>
+            <div class="ntou-skeleton-row placeholder-glow text-start" aria-hidden="true"><div class="mb-2"><span class="placeholder col-5"></span></div><div><span class="placeholder col-9"></span></div></div>
+            <div class="ntou-skeleton-row placeholder-glow text-start" aria-hidden="true"><div class="mb-2"><span class="placeholder col-7"></span></div><div><span class="placeholder col-8"></span></div></div>
+          </div>
+          <button id="more" class="btn btn-link w-100" hidden>更多對話</button>
+        </div>
+      </aside>
+      <section class="chat-thread" aria-labelledby="peer-name">
+        <div class="chat-heading">
+          <button id="back" class="btn btn-light d-md-none" aria-label="返回聊天清單"><i class="bi bi-chevron-left"></i></button>
+          <h2 id="peer-name" class="h5 fw-bold m-0 text-truncate">對話紀錄</h2>
+        </div>
+        <div id="history" class="chat-scroll">
+          <button id="older" class="btn btn-sm btn-outline-secondary rounded-pill mx-auto" hidden>載入較早訊息</button>
+          <div id="thread-status" role="status">請從左側選擇聊天對象</div>
+          <div id="messages" role="log" aria-label="對話紀錄"></div>
+        </div>
+        <div id="issue" class="bg-warning-subtle p-2 small text-center" role="alert" hidden>
+          <span id="reason"></span>
+          <button id="retry" class="btn btn-sm btn-link">重試</button>
+        </div>
+        <form id="composer" hidden>
+          <div class="chat-input">
+            <textarea id="content" class="form-control" rows="1" maxlength="2000" aria-label="訊息內容" aria-describedby="chat-keyboard-hint" placeholder="輸入訊息…" required></textarea>
+            <small id="chat-keyboard-hint" class="visually-hidden">Enter 傳送，Shift + Enter 換行</small>
+          </div>
+          <button id="send" class="btn btn-primary" type="submit" aria-label="傳送訊息" disabled><i class="bi bi-send-fill" aria-hidden="true"></i></button>
+        </form>
+      </section>
+    </main>
+  </body>
+</html>

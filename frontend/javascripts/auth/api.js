@@ -4,6 +4,10 @@ export async function api(path, options = {}) {
   if (!response.ok) {
     const error = new Error(result.message || '操作失敗，請稍後再試。');
     error.status = response.status;
+    if (response.status === 429 && result.retryAfterMs) error.retryAfterMs = Number(result.retryAfterMs);
+    if (response.status === 409 && result.cancelledRequestKey) {
+      error.cancelledRequestKey = result.cancelledRequestKey;
+    }
     throw error;
   }
   return result;

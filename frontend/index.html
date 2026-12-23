@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <title>首頁</title>
     <link rel="stylesheet" href="style.css" />
     <!-- Bootstrap 5 CSS -->
@@ -15,15 +16,17 @@
       rel="stylesheet"
       href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css"
     />
+    <link id="ocean-css" rel="stylesheet" href="ocean.css" />
+    <link rel="stylesheet" href="loading.css" />
     <!-- Bootstrap 5 Bundle JS -->
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
     <script type="module" src="./javascripts/topArea/initTop.js"></script>
     <script type="module" src="./javascripts/auth/member.js"></script>
-    <script type="module" src="./javascripts/mainArea/cardsList.js"></script>
+    <script type="module" src="./javascripts/cardsList.js"></script>
   </head>
   <body>
     <!--頂層欄位（由 initTop.js 動態渲染）-->
-    <div id="top-navbar"></div>
+    <div id="top-navbar" class="market-nav-slot"></div>
     <!--主頁內容-->
     <!--預想中這裡只放側邊的分類跟商品卡，供參-->
     <div id="main-area">
@@ -34,31 +37,23 @@
               <a href="#" class="nav-link active">推薦</a>
             </li>
           </ul>
-          <ul class="nav flex-column align-items-start mb-auto">
-            <li class="nav-items">
-              <a href="#" class="nav-link active">娛樂</a>
-            </li>
-            <li class="nav-items">
-              <a href="#" class="nav-link active">運動</a>
-            </li>
-            <li class="nav-items">
-              <a href="#" class="nav-link active">服飾</a>
-            </li>
-            <li class="nav-items">
-              <a href="#" class="nav-link active">彩妝</a>
-            </li>
-            <li class="nav-items">
-              <a href="#" class="nav-link active">電子</a>
-            </li>
-          </ul>
+          <ul id="category-list" class="nav flex-column align-items-start mb-auto"></ul>
         </nav>
       </div>
       <div class="container-right flex-grow-1 p-4">
         <h3 id="category-title" class="fw-bold mb-3 pb-2 border-bottom">推薦</h3>
+        <div id="active-product-filters" class="d-flex flex-wrap gap-2 align-items-center mb-3" aria-label="目前搜尋與篩選條件" hidden></div>
         <div
           class="row row-cols-1 row-cols-sm-2 row-cols-md-3 row-cols-lg-4 g-3"
           id="cards-lists-area"
-        ></div>
+          aria-busy="true"
+        >
+          <span class="visually-hidden" role="status">商品載入中…</span>
+          <div class="card ntou-skeleton-card placeholder-glow" aria-hidden="true"><div class="ntou-skeleton-img placeholder"></div><div class="card-body"><div class="d-flex justify-content-between mb-2"><span class="placeholder col-7"></span><span class="placeholder col-3"></span></div><p class="card-text mb-1"><span class="placeholder col-11"></span></p><p class="card-text mb-0"><span class="placeholder col-6"></span></p></div></div>
+          <div class="card ntou-skeleton-card placeholder-glow" aria-hidden="true"><div class="ntou-skeleton-img placeholder"></div><div class="card-body"><div class="d-flex justify-content-between mb-2"><span class="placeholder col-7"></span><span class="placeholder col-3"></span></div><p class="card-text mb-1"><span class="placeholder col-11"></span></p><p class="card-text mb-0"><span class="placeholder col-6"></span></p></div></div>
+          <div class="card ntou-skeleton-card placeholder-glow" aria-hidden="true"><div class="ntou-skeleton-img placeholder"></div><div class="card-body"><div class="d-flex justify-content-between mb-2"><span class="placeholder col-7"></span><span class="placeholder col-3"></span></div><p class="card-text mb-1"><span class="placeholder col-11"></span></p><p class="card-text mb-0"><span class="placeholder col-6"></span></p></div></div>
+          <div class="card ntou-skeleton-card placeholder-glow" aria-hidden="true"><div class="ntou-skeleton-img placeholder"></div><div class="card-body"><div class="d-flex justify-content-between mb-2"><span class="placeholder col-7"></span><span class="placeholder col-3"></span></div><p class="card-text mb-1"><span class="placeholder col-11"></span></p><p class="card-text mb-0"><span class="placeholder col-6"></span></p></div></div>
+        </div>
       </div>
     </div>
   </body>

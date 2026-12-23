@@ -1,0 +1,13 @@
+.git
+.idea
+.github
+docs
+backend/target
+backend/src/test
+frontend/node_modules
+frontend/tests
+frontend/.vscode
+**/.env*
+**/.DS_Store
+*.cmd
+*.sh

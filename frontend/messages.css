@@ -1,0 +1,137 @@
+/* 導覽列換行時使用實際高度，讓訊息區在剩餘空間內捲動。 */
+.ntou-chat-page {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
+}
+
+#chat {
+  display: grid;
+  grid-template-columns: 32% minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+  margin-block: 1.5rem;
+  padding: 0;
+  background: white;
+  border: 1px solid #dee2e6;
+  border-radius: 14px;
+  overflow: hidden;
+  font-family: system-ui, "Microsoft JhengHei", sans-serif;
+}
+
+#chat [hidden] { display: none; }
+.chat-sidebar, .chat-thread {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.chat-sidebar { border-right: 1px solid #dee2e6; }
+.chat-heading {
+  display: flex;
+  gap: .5rem;
+  align-items: center;
+  padding: 0 1rem;
+  flex: 0 0 4rem;
+  color: rgb(var(--bs-primary-rgb));
+  background: rgba(var(--bs-primary-rgb), .05);
+  border-bottom: 1px solid #dee2e6;
+}
+
+#refresh { margin-left: auto; }
+.chat-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.chat-peer {
+  display: grid;
+  width: 100%;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .25rem .75rem;
+  padding: 1rem;
+  border: 0;
+  border-bottom: 1px solid #eef0f2;
+  background: white;
+  text-align: left;
+}
+
+.chat-peer:hover { background: rgba(var(--bs-primary-rgb), .04); }
+.chat-peer[aria-current="true"] {
+  background: rgba(var(--bs-primary-rgb), .09);
+  box-shadow: inset 3px 0 rgb(var(--bs-primary-rgb));
+}
+.chat-avatar {
+  grid-row: span 2;
+  display: grid;
+  place-items: center;
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 50%;
+  background: rgba(var(--bs-primary-rgb), .1);
+  color: rgb(var(--bs-primary-rgb));
+  font-weight: bold;
+}
+
+.chat-peer time, .chat-meta { font-size: .76rem; color: #606b78; }
+.chat-peer .badge { justify-self: end; }
+#history { padding: 1rem; background: #f7fafc; overflow-anchor: none; }
+#older { display: block; }
+#thread-status { text-align: center; color: #667381; padding: 12vh 1rem 0; }
+.chat-line { display: flex; flex-direction: column; align-items: start; margin-block: .85rem; }
+.chat-line.mine { align-items: end; }
+.chat-bubble {
+  max-width: 80%;
+  padding: .6rem .95rem;
+  background: white;
+  border: 1px solid #e2e8ee;
+  border-radius: 1rem 1rem 1rem .2rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mine .chat-bubble {
+  background: rgba(var(--bs-primary-rgb), .09);
+  border-color: rgba(var(--bs-primary-rgb), .18);
+  border-radius: 1rem 1rem .2rem 1rem;
+}
+
+.chat-meta { margin-top: .2rem; }
+#composer {
+  --chat-control-size: calc(2.25rem + 2px);
+  display: flex;
+  flex-shrink: 0;
+  align-items: flex-end;
+  gap: .75rem;
+  padding: 1rem;
+  border-top: 1px solid #dee2e6;
+}
+#composer textarea {
+  display: block;
+  line-height: 1.5rem;
+  min-height: var(--chat-control-size);
+  max-height: calc(6.75rem + 2px);
+  resize: none;
+  overflow-y: auto;
+}
+#composer #send {
+  display: grid;
+  place-items: center;
+  flex: 0 0 var(--chat-control-size);
+  width: var(--chat-control-size);
+  height: var(--chat-control-size);
+  padding: 0;
+}
+.chat-input { flex: 1; min-width: 0; }
+
+/* 手機版保留聊天操作所需空間，其他頁面仍使用共用搜尋列。 */
+@media (max-width: 900px) {
+  .ntou-chat-page .ocean-bar :is(.market-search, .market-filter) { display: none; }
+}
+
+@media (max-width: 767.98px) {
+  #chat { grid-template-columns: 100%; margin-block: .5rem; }
+  #chat:not(.open) .chat-thread, #chat.open .chat-sidebar { display: none; }
+  .chat-sidebar { border: 0; }
+  #history, #composer { padding: .75rem; }
+  .chat-bubble { max-width: 90%; }
+}

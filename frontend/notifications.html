@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+    <title>通知中心</title>
+    <link rel="stylesheet" href="style.css" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" />
+    <link id="ocean-css" rel="stylesheet" href="ocean.css" />
+    <link rel="stylesheet" href="loading.css" />
+    <link id="ntou-notification-styles" rel="stylesheet" href="notifications.css" />
+    <script defer src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
+    <script type="module" src="./javascripts/topArea/initTop.js"></script>
+    <script type="module" src="./javascripts/auth/member.js"></script>
+    <script type="module" src="./javascripts/notification/notificationPage.js"></script>
+  </head>
+  <body class="ntou-notifications-page bg-light">
+    <!-- 共用導覽列由 initTop.js 建立 -->
+    <div id="top-navbar" class="market-nav-slot"></div>
+    <main class="ntou-notifications-main container-fluid py-4 px-md-5">
+      <section class="ntou-notifications-card bg-white border rounded-3 p-3 p-md-4" aria-labelledby="notification-page-title">
+        <div class="ntou-notifications-heading d-flex justify-content-between align-items-center gap-3 flex-wrap border-bottom pb-3 mb-4">
+          <h1 id="notification-page-title" class="fw-bold mb-0">通知中心</h1>
+          <a href="./index.html" class="btn btn-outline-secondary btn-sm">← 返回主頁</a>
+        </div>
+        <div class="ntou-notifications-toolbar">
+          <p id="notification-summary" class="text-secondary small mb-0">查看你的最新通知與已讀狀態</p>
+          <button id="notification-read-all" type="button" class="btn btn-outline-primary" disabled>
+            全部標記已讀
+          </button>
+        </div>
+        <div id="notification-notice" class="ntou-notifications-notice" role="status" aria-live="polite" hidden></div>
+        <div id="notification-page-status" class="ntou-notifications-status" role="status" aria-live="polite">
+          <p id="notification-status-text">通知載入中…</p>
+          <a id="notification-login" class="btn btn-primary" href="./login.html" hidden>前往登入</a>
+          <button id="notification-retry" type="button" class="btn btn-outline-primary" hidden>重新載入</button>
+        </div>
+        <ul id="notification-page-list" class="ntou-notification-list" aria-label="全部通知" aria-busy="true">
+          <li class="ntou-skeleton-row placeholder-glow" aria-hidden="true"><div class="mb-2"><span class="placeholder col-4"></span></div><div><span class="placeholder col-9"></span></div></li>
+          <li class="ntou-skeleton-row placeholder-glow" aria-hidden="true"><div class="mb-2"><span class="placeholder col-5"></span></div><div><span class="placeholder col-8"></span></div></li>
+          <li class="ntou-skeleton-row placeholder-glow" aria-hidden="true"><div class="mb-2"><span class="placeholder col-3"></span></div><div><span class="placeholder col-10"></span></div></li>
+        </ul>
+      </section>
+    </main>
+  </body>
+</html>
