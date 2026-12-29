@@ -104,6 +104,33 @@ class MessageHttpTests {
         context.close();
     }
 
+    @Test
+    void multipartRequiresSessionCsrfAndOneImage() throws Exception {
+        var user = session("member-1");
+        String path = "/api/messages/with/2";
+        var file = new org.springframework.mock.web.MockMultipartFile("image", "a.png", "image/png",
+                java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="));
+        assertEquals(401, mvc.perform(MockMvcRequestBuilders.get("/api/messages/id/images/img"))
+                .andReturn().getResponse().getStatus());
+        assertEquals(403, mvc.perform(MockMvcRequestBuilders.multipart(path).file(file).session(user)
+                .param("clientMessageId", UUID)).andReturn().getResponse().getStatus());
+        var req = mvc.perform(MockMvcRequestBuilders.get("/api/auth/csrf").session(user)).andReturn().getRequest();
+        var csrf = (CsrfToken) req.getAttribute(CsrfToken.class.getName());
+        assertEquals(400, mvc.perform(MockMvcRequestBuilders.multipart(path)
+                .param("clientMessageId", UUID).session(user).header(csrf.getHeaderName(), csrf.getToken()))
+                .andReturn().getResponse().getStatus());
+        assertEquals(400, mvc.perform(MockMvcRequestBuilders.multipart(path).file(file).file(file)
+                .param("clientMessageId", UUID).session(user).header(csrf.getHeaderName(), csrf.getToken()))
+                .andReturn().getResponse().getStatus());
+        verify(messages, never()).insert(any(Message.class));
+        var result = mvc.perform(MockMvcRequestBuilders.multipart(path).file(file)
+                .param("clientMessageId", UUID).session(user).header(csrf.getHeaderName(), csrf.getToken()))
+                .andReturn().getResponse();
+        assertEquals(201, result.getStatus());
+        assertTrue(result.getContentAsString().contains("imageId"));
+        verify(queries).insertImage(any());
+    }
+
     private MockHttpSession session(String account) {
         var security = SecurityContextHolder.createEmptyContext();
         security.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(

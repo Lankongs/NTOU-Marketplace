@@ -59,7 +59,74 @@ class MessageServiceTests {
     }
 
     @Test
-    void sendsTextWithServerTimeAndOnlySevenModelFields() {
+    void attachmentIsPrivateAndRetriedWithTheOriginalMessage() {
+        var image = new com.NTOUMarketplace.backend.image.ImageUpload("image/png", new byte[]{1, 2});
+        var result = service.send(1, 2, UUID, "", null, image);
+        var capture = ArgumentCaptor.forClass(Message.class);
+        verify(messages).insert(capture.capture());
+        var saved = capture.getValue();
+        assertNotNull(result.message().imageId());
+        assertEquals("", result.message().content());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.image(1, ID, saved.getImageId()));
+
+        when(messages.findById(ID)).thenReturn(Optional.of(saved));
+        service.image(1, ID, saved.getImageId());
+        service.image(2, ID, saved.getImageId());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.image(3, ID, saved.getImageId()));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.image(1, ID, "another"));
+        verify(queries, times(2)).image(saved);
+        assertFalse(service.send(1, 2, UUID, "", null, image).created());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.send(1, 2, UUID, "", null,
+                    new com.NTOUMarketplace.backend.image.ImageUpload("image/png", new byte[]{3})));
+        verify(queries).insertImage(any());
+    }
+
+    @Test
+    void textAndImageAreSentTogetherAndEmptyPayloadIsRejected() {
+        var image = new com.NTOUMarketplace.backend.image.ImageUpload("image/png", new byte[]{1, 2});
+        var result = service.send(1, 2, UUID, " 附上照片 ", null, image);
+
+        assertEquals("附上照片", result.message().content());
+        assertNotNull(result.message().imageId());
+        var attachment = ArgumentCaptor.forClass(
+                com.NTOUMarketplace.backend.image.PrivateImage.class);
+        verify(queries).insertImage(attachment.capture());
+        assertEquals("MESSAGE", attachment.getValue().ownerType());
+        assertEquals(result.message().id(), attachment.getValue().ownerId());
+        assertEquals(1L, attachment.getValue().uploaderId());
+        verify(transactions).commit(any());
+
+        assertStatus(400, () -> service.send(1, 2, UUID, " ", null));
+        verify(messages, times(1)).insert(any(Message.class));
+    }
+
+    @Test
+    void messageAndAttachmentRollBackTogetherWhenNotificationFails() {
+        var image = new com.NTOUMarketplace.backend.image.ImageUpload("image/png", new byte[]{1, 2});
+        when(notifications.insert(any(Notification.class)))
+            .thenThrow(new DataAccessResourceFailureException("unavailable"));
+
+        assertThrows(DataAccessResourceFailureException.class,
+                () -> service.send(1, 2, UUID, "附圖", null, image));
+
+        var saved = ArgumentCaptor.forClass(Message.class);
+        verify(messages).insert(saved.capture());
+        assertEquals("附圖", saved.getValue().getContent());
+        assertNotNull(saved.getValue().getImageId());
+        verify(queries).insertImage(argThat(attachment ->
+                attachment.id().equals(saved.getValue().getImageId())
+                        && attachment.ownerId().equals(saved.getValue().getId())));
+        verify(transactions).rollback(any());
+        verify(transactions, never()).commit(any());
+        verifyNoInteractions(stream);
+    }
+
+    @Test
+    void sendsTextWithServerTimeAndNoImage() {
         Instant before = Instant.now().minusMillis(1);
         var result = service.send(1, 2, UUID, " 你好 ", null);
         assertTrue(result.created());
@@ -70,7 +137,8 @@ class MessageServiceTests {
         assertNull(result.message().readAt());
         assertFalse(result.message().sentAt().isBefore(before));
         assertFalse(result.message().sentAt().isAfter(Instant.now()));
-        assertEquals(7, Message.class.getDeclaredFields().length);
+        assertEquals(8, Message.class.getDeclaredFields().length);
+        assertNull(result.message().imageId());
         verifyNoInteractions(products);
         var notice = ArgumentCaptor.forClass(Notification.class);
         verify(notifications).insert(notice.capture());

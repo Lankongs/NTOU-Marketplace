@@ -1,3 +1,4 @@
+import { compressImageFile } from '../product/productImageUpload.js';
 import { api, post } from '../auth/api.js';
 import { labels, submission, decision } from './model.mjs';
 import { renderListSkeleton, markBusy } from '../loading/index.js';
@@ -36,6 +37,7 @@ function info(value, danger = false) {
 }
 
 function failure(error) {
+  if (error.status === 413) return info("每張圖片最多 5 MB，整份舉報最多 16 MB。", true);
   info(error.status === 409 ? '案件重複或狀態已改變，請重新查詢。' :
     error.status === 403 ? '無操作權限或無法驗證交易關聯。' : error.message, true);
 }
@@ -101,14 +103,50 @@ function newReport() {
     types.forEach(t => option(type, labels[t], t));
     const desc = field(el, '說明（最多 2,000 字）', 'textarea', 2000);
     const evidence = field(el, '文字證據（最多 3,000 字，請勿附上密碼或完整金融資訊）', 'textarea', 3000);
+    const images = field(el, '證據圖片（選填，最多 3 張，每張 5 MB）', 'input');
+    // 文字證據維持必填，圖片與案件一併送出，避免上傳到公開商品圖庫。
+    images.type = 'file';
+    images.multiple = true;
+    images.accept = 'image/jpeg,image/png,image/webp';
     button(el, '送出舉報', async () => {
-      await post('/api/reports', submission(source, ref, type.value, desc.value, evidence.value));
+      const body = submission(source, ref, type.value, desc.value, evidence.value);
+      const files = Array.from(images.files || []);
+      if (files.length > 3) throw new Error('證據圖片最多 3 張。');
+      if (!files.length) {
+        await post('/api/reports', body);
+      } else {
+        // multipart 邊界交給瀏覽器，沿用原本的 Session 和 CSRF 標頭。
+        const data = new FormData();
+        for (const [name, value] of Object.entries(body)) {
+          if (value != null) data.append(name, value);
+        }
+        for (const file of files) data.append('images', await compressImageFile(file));
+        const csrf = await api('/api/auth/csrf');
+        await api('/api/reports/attachments', {
+          method: 'POST', headers: { [csrf.headerName]: csrf.token }, body: data
+        });
+      }
       info('已送出，等待管理員審核。');
       await show(reports());
     }, 'primary');
     button(el, '重新選擇', newReport);
   });
   if (id.value) verify.click();
+}
+
+function evidenceImages(el, report) {
+  const path = (admin ? base : '/api/') + 'reports/' + encode(report.id) + '/images/';
+  for (const id of report.evidenceImageIds || []) {
+    const link = add(el, 'a', '', 'd-inline-block me-2 mb-2');
+    link.href = path + encode(id);
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    const image = add(link, 'img', '', 'rounded border object-fit-contain');
+    image.alt = '查看證據圖片';
+    image.width = image.height = 100;
+    image.loading = 'lazy';
+    image.src = link.href;
+  }
 }
 
 function reports(status) {
@@ -121,6 +159,7 @@ function reports(status) {
         add(el, 'p', date(r.createdAt) + ' · 案號 ' + r.id, 'text-secondary small');
         add(el, 'p', '關聯交易 ' + (r.orderId || r.productId));
         add(el, 'p', r.description);
+        if (!admin) evidenceImages(el, r);
         if (r.result) add(el, 'p', '駁回理由　' + r.result);
         if (admin) button(el, '審核詳情', () => show(detail(r.id)));
       }
@@ -173,6 +212,7 @@ function detail(id) {
       add(el, 'p', (r.reporterId === 0 ? '系統建案' : '舉報人 #' + r.reporterId) + '　被舉報人 #' + r.reportedMemberId);
       add(el, 'p', '說明　' + r.description);
       add(el, 'p', '證據　' + r.evidenceText, 'bg-light p-3');
+      evidenceImages(el, r);
       const s = r.transactionSnapshot;
       add(el, 'h3', (r.orderId ? '訂單 ' : '競標 ') + (r.orderId || r.productId) + ' · 舉報時資料', 'h6');
       if (current) add(el, 'p', '目前履約狀態　' + current.status, 'fw-bold');

@@ -9,6 +9,8 @@ import com.NTOUMarketplace.backend.product.AuctionArchive;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import com.NTOUMarketplace.backend.image.ImageUpload;
+import com.NTOUMarketplace.backend.image.PrivateImage;
 import jakarta.annotation.PostConstruct;
 import jakarta.validation.constraints.*;
 import com.NTOUMarketplace.backend.auth.MemberRepository;
@@ -19,6 +21,7 @@ import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.index.Index;
 import org.springframework.data.mongodb.core.index.PartialIndexFilter;
 import org.springframework.data.mongodb.core.query.*;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -77,17 +80,31 @@ public class ReportService {
 
     @Transactional(transactionManager="mongoTransactionManager")
     public Report.View submit(Authentication auth, Submission body) {
+        return submit(auth, body, List.of());
+    }
+
+    @Transactional(transactionManager="mongoTransactionManager")
+    public Report.View submit(Authentication auth, Submission body, List<ImageUpload> images) {
+        if (images.size() > 3) {
+            throw new ResponseStatusException(BAD_REQUEST, "證據圖片最多 3 張。");
+        }
         long me = actor(auth, false);
         var relation = eligibility.resolve(me, body.orderId(), body.productId());
         if (!relation.types().contains(body.violationType()) || members.findById(relation.other()).isEmpty()
                 || members.isAdmin(relation.other())) throw new ResponseStatusException(FORBIDDEN);
-        var r = db.insert(new Report(UUID.randomUUID().toString(), me, relation.other(), body.violationType(),
+        // 先完成交易資格檢查，附件只隨案件建立，不提供獨立上傳入口。
+        String id = UUID.randomUUID().toString();
+        var attachments = images.stream().map(image -> new PrivateImage(UUID.randomUUID().toString(),
+                "REPORT", id, me, image.contentType(), image.data())).toList();
+        var r = db.insert(new Report(id, me, relation.other(), body.violationType(),
                 body.productId() == null ? null : relation.reference(),
                 body.orderId() == null ? null : relation.reference(), body.description().strip(), body.evidenceText().strip(),
-                relation.snapshot(), Instant.now(), "PENDING", null, null, null, null));
+                relation.snapshot(), Instant.now(), "PENDING", null, null, null, null,
+                attachments.stream().map(PrivateImage::id).toList()));
+        for (var attachment : attachments) db.insert(attachment);
         ReceiptHolds.sync(db, r);
         for (var role : db.find(query(where("role").is("ADMIN")), MemberRepository.Role.class)) {
-            notifyMember(role.id(), "REPORT_RECEIVED", "新舉報待審核", "請至案件詳情查閱交易資料與文字證據。", r.id());
+            notifyMember(role.id(), "REPORT_RECEIVED", "新舉報待審核", "請至案件詳情查閱交易資料與證據。", r.id());
         }
         return r.view();
     }
@@ -177,6 +194,15 @@ public class ReportService {
         var award = db.findById(r.productId(), com.NTOUMarketplace.backend.product.AuctionAward.class);
         if (award == null) return "無正式得標紀錄";
         return award.orderId() == null ? "尚未下單" : "已下單，訂單編號 " + award.orderId();
+    }
+
+    // 會員只能看自己的案件，管理員須具備目前有效的審核身分。
+    public ResponseEntity<byte[]> image(Authentication auth, String id, String imageId, boolean admin) {
+        long me = actor(auth, admin);
+        var report = detail(id, admin ? null : me);
+        if ((!admin && report.reporterId() != me) || report.reportedMemberId() == me
+                || !report.evidenceImageIds().contains(imageId)) throw PrivateImage.missing();
+        return PrivateImage.read(db, "REPORT", id, report.reporterId(), imageId);
     }
 
     public Report detail(String id, Long owner) {

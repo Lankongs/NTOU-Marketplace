@@ -19,7 +19,8 @@ async function request(path, options = {}) {
     if (!response.ok) {
       const body = await response.json().catch(() => null);
       controller.signal.throwIfAborted();
-      const error = new Error(body?.message || "聊天室請求失敗，請稍後再試。");
+      const error = new Error(response.status === 413 ? "圖片不可超過 5 MB，整份訊息最多 6 MB。"
+        : body?.message || "聊天室請求失敗，請稍後再試。");
       error.status = response.status;
       throw error;
     }
@@ -36,7 +37,14 @@ async function request(path, options = {}) {
 
 // Session 變更時重新取得 CSRF，重試仍沿用同一份訊息。
 async function write(path, method, data, canWrite = () => true) {
-  const body = JSON.stringify(data);
+  // FormData 由瀏覽器產生 boundary，重試沿用原圖與傳送識別碼。
+  const body = data.image ? new FormData() : JSON.stringify(data);
+  if (data.image) {
+    for (const [name, value] of Object.entries(data)) {
+      if (value === null || value === undefined) continue;
+      body.append(name, value);
+    }
+  }
   for (let attempt = 0; attempt < 2; attempt++) {
     if (!canWrite()) throw new DOMException("登入狀態待確認", "AbortError");
     const csrf = await request("/api/auth/csrf");
@@ -45,7 +53,7 @@ async function write(path, method, data, canWrite = () => true) {
     try {
       return await request(path, {
         method, body,
-        headers: { "Content-Type": "application/json", [csrf.headerName]: csrf.token }
+        headers: { ...(data.image ? {} : { "Content-Type": "application/json" }), [csrf.headerName]: csrf.token }
       });
     } catch (error) {
       if (error.status !== 403 || attempt) throw error;

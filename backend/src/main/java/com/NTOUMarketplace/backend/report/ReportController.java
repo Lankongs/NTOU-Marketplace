@@ -1,7 +1,10 @@
 package com.NTOUMarketplace.backend.report;
 
 import java.time.Instant;
+import org.springframework.http.ResponseEntity;
 import java.util.List;
+import com.NTOUMarketplace.backend.image.ImageUpload;
+import org.springframework.web.multipart.MultipartHttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -11,6 +14,19 @@ import org.springframework.web.bind.annotation.*;
 public class ReportController {
     private final ReportService service;
     public ReportController(ReportService service) { this.service = service; }
+
+    @PostMapping(value = "/reports/attachments", consumes = "multipart/form-data")
+    public Report.View submitImages(Authentication auth, @Valid @ModelAttribute ReportService.Submission request,
+            MultipartHttpServletRequest files) {
+        var images = ImageUpload.files(files, "images", 3, true);
+        return service.submit(auth, request, images.stream().map(ImageUpload::read).toList());
+    }
+
+    @GetMapping("/reports/{id}/images/{imageId}")
+    public ResponseEntity<byte[]> image(Authentication auth, @PathVariable String id,
+            @PathVariable String imageId) {
+        return service.image(auth, id, imageId, false);
+    }
 
     @PostMapping("/reports")
     public Report.View submit(Authentication auth, @Valid @RequestBody ReportService.Submission request) {

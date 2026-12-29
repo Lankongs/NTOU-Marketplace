@@ -41,7 +41,7 @@ public class ProductErrors {
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     ResponseEntity<Map<String, String>> fileTooLarge() {
         return ResponseEntity.status(HttpStatus.CONTENT_TOO_LARGE)
-            .body(Map.of("message", "圖片大小不可超過 2MB。"));
+            .body(Map.of("message", "每張圖片不可超過 5 MB。"));
     }
 
     @ExceptionHandler({MissingServletRequestPartException.class, MultipartException.class})
