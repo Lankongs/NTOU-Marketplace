@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-Hant">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -23,26 +23,16 @@
     <script type="module" src="./javascripts/topArea/initTop.js"></script>
     <script type="module" src="./javascripts/auth/member.js"></script>
     <script type="module" src="./javascripts/listProducts.js"></script>
-    <style>
-  #auction-desc-required {
-    display: none;
-  }
-
-  #product-form-area:has(#type-auction:checked)
-  #auction-desc-required {
-    display: inline;
-  }
-</style>
   </head>
   <body>
     <!--頂層欄位（由 initTop.js 動態渲染）-->
     <div id="top-navbar" class="market-nav-slot"></div>
 
-    <!-- 刊登商品表單區塊（保留原 listProducts.js 的相同 Tag 結構） -->
+    <!-- 確認會員身分後才顯示刊登表單 -->
     <div id="product-form-area" hidden>
-      <div class="container mt-4 mb-5" style="max-width: 90%;">
+      <div class="container mt-4 mb-5" style="max-width: 960px;">
         <div class="card shadow-sm">
-          <div class="card-body p-4">
+          <div class="card-body p-3 p-md-4">
             <div class="d-flex justify-content-between align-items-center mb-4">
               <h3 class="card-title mb-0">刊登商品</h3>
               <button type="button" class="btn btn-outline-secondary btn-sm" id="cancel-button">
@@ -52,7 +42,7 @@
 
             <!-- 模式切換按鈕（預設直購） -->
             <div class="mb-4 text-center">
-              <div class="btn-group w-100" role="group">
+              <div class="btn-group w-100" role="group" aria-label="刊登方式">
                 <input type="radio" class="btn-check" name="listingType" id="type-direct" value="direct" checked>
                 <label class="btn btn-outline-primary" for="type-direct">直購模式</label>
 
@@ -62,35 +52,34 @@
             </div>
 
             <form id="product-listing-form">
-              <!-- 【共用欄位】名稱、照片、介紹 -->
-              <div class="mb-3">
-                <label for="prod-name" class="form-label">商品名稱 <span class="text-danger">*</span></label>
-                <input type="text" class="form-control" id="prod-name" placeholder="請輸入商品名稱" required>
+              <h4 class="h5 mb-3">商品資訊</h4>
+              <div class="row g-3 mb-3">
+                <div class="col-md-6">
+                  <label for="prod-name" class="form-label">商品名稱 <span class="text-danger">*</span></label>
+                  <input type="text" class="form-control" id="prod-name" placeholder="請輸入商品名稱" required>
+                </div>
+                <div class="col-md-6">
+                  <label for="prod-image" class="form-label">商品照片 <span class="text-danger" id="image-required">*</span></label>
+                  <input type="file" class="form-control" id="prod-image" multiple required accept="image/jpeg,image/png,image/webp" aria-describedby="prod-image-help">
+                  <div id="prod-image-help" class="form-text">選擇 1～5 張，第一張為封面。JPEG、PNG 或 WebP，每張最多 5 MB。</div>
+                </div>
               </div>
 
               <div class="mb-3">
-                <label for="prod-image" class="form-label">商品照片 <span class="text-danger">*</span></label>
-                <input type="file" class="form-control" id="prod-image" required accept="image/*">
-              </div>
-
-              <div class="mb-3">
-                <label for="prod-desc" class="form-label">商品介紹 <span class="text-danger" id="auction-desc-required">*</span></label>
-                <textarea class="form-control" id="prod-desc" rows="3" placeholder="請填寫詳細介紹"></textarea>
+                <label for="prod-desc" class="form-label">商品描述 <span id="desc-rule" class="text-muted small">（選填）</span></label>
+                <textarea class="form-control" id="prod-desc" rows="3" placeholder="可說明商品狀況、使用情形或注意事項"></textarea>
               </div>
 
               <!-- 【共用欄位】商品分類標籤（可複選） -->
-              <div class="mb-3">
-                <label class="form-label d-block">商品標籤（可複選） <span class="text-danger">*</span></label>
+              <fieldset class="mb-3">
+                <legend class="form-label fs-6 float-none">商品分類 <span class="text-danger">*</span> <small class="text-muted">至少選一項，可複選</small></legend>
                 <div class="d-flex flex-wrap gap-2" id="prod-tags-group"></div>
                 <div id="tags-error" class="text-danger small mt-1" hidden>請至少選擇一個商品標籤。</div>
-              </div>
-
-              <!-- 【動態插槽】：只有被選中的模式欄位才會渲染進來 -->
-              <div id="dynamic-fields"></div>
+              </fieldset>
 
               <!-- 【共用欄位】運送方式 -->
-              <div class="mb-4">
-                <label class="form-label">運送方式 <span class="text-danger">*（可複選）</span></label>
+              <fieldset class="mb-4">
+                <legend class="form-label fs-6 float-none">運送方式 <span class="text-danger">*</span> <small class="text-muted">至少選一項，可複選</small></legend>
                 <div class="d-flex flex-wrap gap-3 mt-1" id="prod-shipping-group">
                   <div class="form-check">
                     <input class="form-check-input prod-shipping-cb" type="checkbox" value="校內面交" id="ship-meet" checked>
@@ -105,7 +94,10 @@
                     <label class="form-check-label" for="ship-post">郵寄包裹</label>
                   </div>
                 </div>
-              </div>
+              </fieldset>
+
+              <!-- 切換模式只替換交易欄位，保留上方已填的商品資訊。 -->
+              <div id="dynamic-fields" class="border-top pt-3 mb-4"></div>
 
               <div class="d-flex justify-content-end gap-2">
                 <button type="submit" class="btn btn-primary px-4">確認刊登</button>

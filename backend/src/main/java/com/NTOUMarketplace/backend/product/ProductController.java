@@ -70,8 +70,16 @@ public class ProductController {
         Integer startPrice,
         Integer bidIncrement,
         Instant endTime,
-        Integer restrictedMinutes
-    ) {}
+        Integer restrictedMinutes,
+        List<String> additionalImages
+    ) {
+        public CreateProductRequest(String type, String name, String desc, List<String> shipping, String image,
+                List<String> tags, String status, Integer price, Integer quantity, Integer startPrice, Integer bidIncrement,
+                Instant endTime, Integer restrictedMinutes) {
+            this(type, name, desc, shipping, image, tags, status, price, quantity, startPrice, bidIncrement,
+                    endTime, restrictedMinutes, null);
+        }
+    }
 
     public record UpdateProductRequest(
         String name,
@@ -84,7 +92,8 @@ public class ProductController {
         Integer startPrice,
         Integer bidIncrement,
         Instant endTime,
-        Integer restrictedMinutes
+        Integer restrictedMinutes,
+        List<String> additionalImages
     ) {}
 
     public record PlaceBidRequest(Integer amount) {}
@@ -112,7 +121,8 @@ public class ProductController {
             body.startPrice(),
             body.bidIncrement(),
             body.endTime(),
-            body.restrictedMinutes()
+            body.restrictedMinutes(),
+            body.additionalImages()
         );
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
@@ -149,7 +159,8 @@ public class ProductController {
             body.startPrice(),
             body.bidIncrement(),
             body.endTime(),
-            body.restrictedMinutes()
+            body.restrictedMinutes(),
+            body.additionalImages()
         );
         return ResponseEntity.ok(updated);
     }

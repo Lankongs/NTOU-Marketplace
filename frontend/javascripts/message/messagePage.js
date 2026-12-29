@@ -1,3 +1,4 @@
+import { compressImageFile } from "../product/productImageUpload.js";
 import * as api from "./messageApi.js";
 import { createPolling } from "./messagePolling.js";
 import { setMessageUnreadMember, updateMessageUnread } from "./messageUnread.js";
@@ -92,6 +93,8 @@ function clearSession() {
   byId("messages").replaceChildren();
   input.value = "";
   byId("composer").hidden = true;
+  byId("remove-image").textContent = "";
+  byId("chat-image").value = "";
   byId("peer-name").textContent = "對話紀錄";
   updateMessageUnread(0);
 }
@@ -181,7 +184,7 @@ function showPeer({ peer, lastMessage, unreadCount }) {
     element("strong", "text-truncate", peer.displayName),
     element("time", "", time(lastMessage.sentAt)),
     element("span", "small text-secondary text-truncate",
-      lastMessage.senderId === me ? "你：" + lastMessage.content : lastMessage.content),
+      (lastMessage.senderId === me ? "你：" : "") + (lastMessage.content || "［圖片］")),
     row.badge
   );
   row.badge.hidden = !unreadCount;
@@ -401,7 +404,19 @@ function appendMessages(chat, items) {
     const line = element("div", own ? "chat-line mine" : "chat-line", "");
     const state = own ? (message.readAt ? "已讀 · " : "未讀 · ") : "";
     const meta = element("time", "chat-meta", state + time(message.sentAt));
-    line.append(element("div", "chat-bubble", message.content), meta);
+    const bubble = element("div", "chat-bubble", message.content);
+    if (message.imageId) {
+      const image = document.createElement("img");
+      image.alt = "聊天圖片";
+      image.className = "d-block rounded img-fluid";
+      image.style.maxHeight = "240px";
+      image.style.objectFit = "contain";
+      // 預留高度，避免附件載入後把正在閱讀的訊息往下推。
+      image.width = image.height = 220;
+      image.src = "/api/messages/" + encodeURIComponent(message.id) + "/images/" + encodeURIComponent(message.imageId);
+      bubble.append(image);
+    }
+    line.append(bubble, meta);
     line.dataset.id = message.id;
     chat.messages.set(message.id, { message, line, meta, read: Boolean(message.readAt) });
     if (!chat.latest || compare(message, chat.latest) > 0) chat.latest = message;
@@ -468,6 +483,8 @@ function openChat(id) {
   byId("chat").classList.toggle("open", id != null);
   byId("messages").replaceChildren();
   byId("older").hidden = byId("composer").hidden = byId("issue").hidden = true;
+  byId("remove-image").textContent = "";
+  byId("chat-image").value = "";
   byId("peer-name").textContent = "對話紀錄";
   const url = new URL(location.href);
   url.searchParams.delete("productId");
@@ -501,8 +518,13 @@ function resizeInput() {
 function updateComposer() {
   const draft = active.draft;
   input.disabled = draft.sending;
+  byId("chat-image").disabled = draft.sending;
+  const remove = byId("remove-image");
+  remove.hidden = !draft.image;
+  remove.disabled = draft.sending;
+  remove.textContent = draft.image ? "移除圖片：" + draft.image.name : "";
   const blank = /^[\s\u001c-\u001f]*$/u.test(draft.text);
-  byId("send").disabled = draft.sending || blank || draft.text.length > 2000;
+  byId("send").disabled = draft.sending || (blank && !draft.image) || draft.text.length > 2000;
   byId("send").title = draft.sending ? "傳送中…" : draft.uuid ? "重新傳送" : "傳送訊息";
   resizeInput();
 }
@@ -517,11 +539,23 @@ async function send(event) {
   updateComposer();
   issue(active, "");
   try {
-    // 逾時不代表後端沒有收到，未修改的草稿重送時保留原 UUID。
+    // 逾時後重送同一草稿時，一併沿用識別碼與壓縮結果。
     draft.uuid ??= crypto.randomUUID();
-    const message = await api.sendMessage(id, { clientMessageId: draft.uuid, content: draft.text }, () => allowed(version));
+    if (draft.image && !draft.compressed) {
+      try {
+        draft.compressed = await compressImageFile(draft.image);
+      } catch (error) {
+        if (allowed(version) && active === chat) issue(chat, error.message);
+        return;
+      }
+    }
+    if (!allowed(version)) return;
+    const body = { clientMessageId: draft.uuid, content: draft.text };
+    if (draft.image) body.image = draft.compressed;
+    const message = await api.sendMessage(id, body, () => allowed(version));
     if (!allowed(version)) return;
     draft.text = "";
+    draft.image = draft.compressed = null;
     draft.uuid = null;
     // 深連結可能開啟清單尚未載入的會員，重送時也要比較已取得的歷史紀錄。
     const last = active?.id === id ? active.latest || chat.latest : chat.latest;
@@ -565,6 +599,27 @@ async function init() {
   byId("more").onclick = () => loadList(listCursor);
   byId("older").onclick = () => loadHistory(active, active.before);
   byId("back").onclick = () => openChat(null);
+  // 檔案跟著各自的草稿，切換對話時不共用選取狀態。
+  function selectImage(file) {
+    if (!allowed() || !active?.peer || active.draft.sending) return;
+    issue(active, "");
+    // 選取不同的圖片會改變訊息內容，需重新產生重試識別碼。
+    active.draft.image = file;
+    active.draft.compressed = active.draft.uuid = null;
+    updateComposer();
+  }
+  byId("chat-image").onchange = event => {
+    const file = event.target.files[0];
+    event.target.value = "";
+    if (!allowed() || !active?.peer || active.draft.sending) return;
+    if (file && file.size > 5 * 1024 * 1024) {
+      selectImage(null);
+      issue(active, "每張圖片不可超過 5 MB。");
+      return;
+    }
+    if (file) selectImage(file);
+  };
+  byId("remove-image").onclick = () => selectImage(null);
   byId("composer").onsubmit = send;
   let composing = false;
   input.addEventListener("compositionstart", () => { composing = true; });

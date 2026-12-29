@@ -342,7 +342,9 @@
 
               <div class="mb-3">
                 <label for="edit-prod-image" class="form-label fw-semibold">更改照片</label>
-                <input type="file" class="form-control" id="edit-prod-image" accept="image/*">
+                <input type="file" class="form-control" id="edit-prod-image" multiple accept="image/jpeg,image/png,image/webp" aria-describedby="edit-image-help">
+                <div id="edit-image-help" class="form-text">選擇 1～5 張替換整組照片，第一張為封面。JPEG、PNG 或 WebP，每張最多 5 MB。
+                  <label class="d-block"><input type="checkbox" id="clear-extra-images"> 保留原封面並清除附圖</label></div>
                 <div class="form-text">未選擇新圖片則保留原照片。</div>
               </div>
 

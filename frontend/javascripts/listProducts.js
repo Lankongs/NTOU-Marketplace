@@ -84,48 +84,55 @@ function collectModeSpecificFields(selectedType) {
   return null;
 }
 
-// 根據選擇動態替換欄位（保留原有 Tag 結構不變）
+// 切換模式或重新刊登時，同步更新描述提示與瀏覽器的必填檢查。
 function renderDynamicFields(type) {
   const container = document.getElementById("dynamic-fields");
   if (!container) return;
 
+  const auction = type === "auction";
+  document.getElementById("prod-desc").required = auction;
+  const rule = document.getElementById("desc-rule");
+  rule.textContent = auction ? "（必填）" : "（選填）";
+  rule.className = auction ? "text-danger small" : "text-muted small";
+
   if (type === "direct") {
     container.innerHTML = `
-          <div class="row">
-            <div class="col-md-6 mb-3">
-              <label for="direct-price" class="form-label">價格 <span class="text-danger">*</span></label>
+          <h4 class="h5 mb-3">直購設定</h4>
+          <div class="row g-3">
+            <div class="col-md-6">
+              <label for="direct-price" class="form-label">售價（元） <span class="text-danger">*</span></label>
               <input type="number" class="form-control" id="direct-price" placeholder="NT$" min="0" required>
             </div>
-            <div class="col-md-6 mb-3">
-              <label for="direct-quantity" class="form-label">數量 <span class="text-danger">*</span></label>
+            <div class="col-md-6">
+              <label for="direct-quantity" class="form-label">庫存數量（件） <span class="text-danger">*</span></label>
               <input type="number" class="form-control" id="direct-quantity" placeholder="件數" min="1" value="1" required>
             </div>
           </div>
         `;
   } else if (type === "auction") {
     container.innerHTML = `
-          <div class="row">
-            <div class="col-md-6 mb-3">
-              <label for="auction-start-price" class="form-label">起標價 <span class="text-danger">*</span></label>
+          <h4 class="h5 mb-3">競標設定</h4>
+          <div class="row g-3">
+            <div class="col-md-6">
+              <label for="auction-start-price" class="form-label">起標價（元） <span class="text-danger">*</span></label>
               <input type="number" class="form-control" id="auction-start-price" placeholder="NT$" min="1" required>
             </div>
-            <div class="col-md-6 mb-3">
-              <label for="auction-bid-increment" class="form-label">每標最低增額 <span class="text-danger">*</span></label>
+            <div class="col-md-6">
+              <label for="auction-bid-increment" class="form-label">每標最低增額（元） <span class="text-danger">*</span></label>
               <input type="number" class="form-control" id="auction-bid-increment" placeholder="如：50" min="1" required>
             </div>
-          </div>
-          <div class="mb-3">
-            <label for="auction-end-time" class="form-label">結標時間 <span class="text-danger">*</span></label>
-            <input type="datetime-local" class="form-control" id="auction-end-time" min="${getCurrentLocalDateTimeString()}" required>
-          </div>
-          <div class="mb-3">
-                <label for="auction-restricted-minutes" class="form-label">
-                  壓哨出價限制 (分鐘)
-                </label>
-                <input type="number" class="form-control" id="auction-restricted-minutes" placeholder="預設 30" min="0" value="30">
-                <div class="form-text text-muted">
-                  結標前最後幾分鐘僅限「已有出價紀錄者」可繼續出價（輸入 0 表示不限制，且不可大於或等於總競標時間）。
-                </div>
+            <div class="col-md-6">
+              <label for="auction-end-time" class="form-label">結標時間 <span class="text-danger">*</span></label>
+              <input type="datetime-local" class="form-control" id="auction-end-time" min="${getCurrentLocalDateTimeString()}" required>
+              <div class="form-text">刊登成功後立即開始競標。</div>
+            </div>
+            <div class="col-md-6">
+              <label for="auction-restricted-minutes" class="form-label">壓哨出價限制（分鐘）</label>
+              <input type="number" class="form-control" id="auction-restricted-minutes" placeholder="預設 30" min="0" value="30" aria-describedby="restricted-help">
+              <div class="form-text" id="restricted-help">
+                結標前這段時間僅限已出價者繼續出價。限制須短於競標時間，填 0 表示不限制。
+              </div>
+            </div>
           </div>
         `;
   }
@@ -185,6 +192,7 @@ function initProductForm(formArea) {
   let isSubmitting = false;
   const source = new URLSearchParams(location.search).get("republish");
   let originalImage = "";
+  let originalExtras = [];
   let ready = !source;
   if (source) {
     form.hidden = true;
@@ -227,7 +235,9 @@ function initProductForm(formArea) {
       const input = document.getElementById("prod-image");
       if (/^\/api\/products\/images\/[A-Za-z0-9_-]+$/.test(p.image)) {
         originalImage = p.image;
+        originalExtras = p.additionalImages || [];
         input.required = false;
+        document.getElementById("image-required").hidden = true;
         const preview = document.createElement("img");
         preview.width = 120;
         preview.alt = "原商品圖片";
@@ -306,8 +316,13 @@ function initProductForm(formArea) {
 
     try {
       let imageUrl = originalImage;
+      let additionalImages = originalExtras;
       if (selectedFile) {
+        const files = Array.from(imageInput.files);
+        if (files.length > 5) throw new Error("含封面最多 5 張圖片。");
         imageUrl = await uploadProductImage(selectedFile);
+        additionalImages = [];
+        for (const file of files.slice(1)) additionalImages.push(await uploadProductImage(file));
       }
 
       const productData = {
@@ -316,6 +331,7 @@ function initProductForm(formArea) {
         desc,
         shipping: selectedShippings,
         image: imageUrl,
+        additionalImages,
         tags: allTags,
         status: "selling",
         ...modeFields,

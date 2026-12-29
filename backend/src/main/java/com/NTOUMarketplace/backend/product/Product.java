@@ -22,6 +22,8 @@ public class Product {
     private String desc;
     private List<String> shipping;
     private String image;
+    private List<String> additionalImages;
+
     private List<String> tags;
     private String status = "selling"; // 預設販售中
 
@@ -119,6 +121,16 @@ public class Product {
     public String getDesc() { return desc; }
     public List<String> getShipping() { return shipping; }
     public String getImage() { return image; }
+
+    // 舊商品只有封面，缺少附圖欄位時不必回填。
+    public List<String> getAdditionalImages() {
+        return additionalImages == null ? List.of() : additionalImages;
+    }
+
+    Product withAdditionalImages(List<String> images) {
+        if (!images.isEmpty()) additionalImages = images;
+        return this;
+    }
     public List<String> getTags() { return tags; }
     public Integer getPrice() { return price; }
     public Integer getQuantity() { return quantity; }

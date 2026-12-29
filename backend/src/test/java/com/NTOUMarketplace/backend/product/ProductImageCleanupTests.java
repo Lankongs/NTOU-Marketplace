@@ -2,9 +2,13 @@ package com.NTOUMarketplace.backend.product;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import javax.imageio.ImageIO;
 import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,11 +41,16 @@ class ProductImageCleanupTests extends MongoIntegrationTest {
     }
 
     private MockMultipartFile fakePng(String name, byte marker) {
-        byte[] png = new byte[] {
-            (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
-            0x00, 0x01, 0x02, marker
-        };
-        return new MockMultipartFile("file", name, "image/png", png);
+        // 使用可解碼的 PNG，像素相同時仍可驗證去重。
+        var image = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB);
+        image.setRGB(0, 0, marker);
+        var bytes = new ByteArrayOutputStream();
+        try {
+            ImageIO.write(image, "png", bytes);
+        } catch (IOException ex) {
+            throw new AssertionError(ex);
+        }
+        return new MockMultipartFile("file", name, "image/png", bytes.toByteArray());
     }
 
     @Test

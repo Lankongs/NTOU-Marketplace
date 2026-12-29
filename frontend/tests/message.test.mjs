@@ -6,6 +6,29 @@ import * as api from "../javascripts/message/messageApi.js";
 const json = (data, status = 200) => Response.json(data, { status });
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const csrf = { headerName: "X-Test", token: "mock" };
+test("圖片沿用聊天 CSRF 重試，讓瀏覽器設定 multipart 邊界", async t => {
+  const photo = new File(["fixture"], "test.png", { type: "image/png" });
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    if (path.endsWith("/csrf")) return json(csrf);
+    assert.equal(options.credentials, "same-origin");
+    assert.equal(options.headers[csrf.headerName], csrf.token);
+    assert.equal(options.headers["Content-Type"], undefined);
+    requests.push(options.body);
+    return requests.length === 1 ? json({}, 403) : json({ imageId: "ok" }, 201);
+  });
+  for (const content of ["", "圖片說明"]) {
+    const body = { clientMessageId: crypto.randomUUID(), content, image: photo };
+    await api.sendMessage(2, body, () => true);
+    const data = requests.at(-1);
+    assert.equal(data.get("content"), content);
+    assert.equal(data.get("clientMessageId"), body.clientMessageId);
+    assert.deepEqual(data.getAll("image"), [photo]);
+  }
+  assert.equal(requests.length, 3);
+  assert.equal(requests[0], requests[1]);
+});
+
 const peer = id => ({ id, displayName: "會員" + id });
 const message = (id, senderId = 2, receiverId = 1) => ({
   id, senderId, receiverId, content: "<b>文字</b>", readAt: null, sentAt: "2026-12-01T10:00:00Z"
@@ -83,6 +106,22 @@ class NodeStub {
   }
   replaceChildren(...nodes) { this.children = nodes; }
 }
+
+test("聊天草稿可只選一張照片，移除後恢復空白檢查", async t => {
+  const { nodes } = await page(t, path => {
+    if (path === "/api/messages/with/2") return json({ peer: peer(2), items: [] });
+  });
+  const input = nodes["chat-image"];
+  input.onchange({ target: { files: [new Blob([new Uint8Array(5 * 1024 * 1024 + 1)])] } });
+  assert.equal(nodes.send.disabled, true);
+  const file = new File(["mock"], "hello.png", { type: "image/png" });
+  input.onchange({ target: { files: [file] } });
+  assert.equal(nodes.send.disabled, false);
+  assert.equal(nodes["remove-image"].hidden, false);
+  nodes["remove-image"].onclick();
+  assert.equal(nodes.send.disabled, true);
+  assert.equal(nodes["remove-image"].hidden, true);
+});
 
 async function page(t, handler, search = "?peerId=2") {
   const html = readFileSync(new URL("../messages.html", import.meta.url), "utf8");

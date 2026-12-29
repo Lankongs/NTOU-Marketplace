@@ -1,5 +1,7 @@
 package com.NTOUMarketplace.backend.message;
 
+import com.NTOUMarketplace.backend.image.ImageUpload;
+import com.NTOUMarketplace.backend.image.PrivateImage;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -19,6 +21,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 import org.slf4j.Logger;
@@ -53,8 +56,14 @@ public class MessageService {
 
     // 同一會員的同一次傳送使用固定 ID，逾時重試也不會新增第二筆
     public SendResult send(long me, long peerId, String clientMessageId, String content, String productId) {
+        return send(me, peerId, clientMessageId, content, productId, null);
+    }
+
+    public SendResult send(long me, long peerId, String clientMessageId, String content, String productId,
+            ImageUpload image) {
         validatePair(me, peerId);
-        if (content == null || content.isBlank() || content.length() > 2000) {
+        if (content == null) content = "";
+        if ((content.isBlank() && image == null) || content.length() > 2000) {
             throw badRequest("訊息不可空白，且不可超過 2000 字。");
         }
         String requestId;
@@ -70,9 +79,11 @@ public class MessageService {
             throw badRequest("商品 ID 格式不正確。");
         }
         String id = "msg:" + me + ":" + requestId;
+        // 重試時比對原圖內容，避免同一識別碼被拿來傳送另一張圖片。
+        String imageId = image == null ? null : id + ":" + imageDigest(image.data());
         var existing = messages.findById(id);
         // 已成功的重試不再驗證商品現況，避免商品下架後無法確認原傳送結果
-        if (existing.isPresent()) return replay(existing.get(), me, peerId, validContent, validProduct);
+        if (existing.isPresent()) return replay(existing.get(), me, peerId, validContent, validProduct, imageId);
 
         // 既有傳送可確認重試結果，但不能再向已刪除會員新增訊息
         resolvePeer(me, peerId);
@@ -86,10 +97,14 @@ public class MessageService {
         }
         Message message = new Message(id, me, peerId, validProduct, validContent,
             Instant.now().truncatedTo(ChronoUnit.MILLIS));
+        message.setImageId(imageId);
         try {
-            // 兩個 Collection 同時提交；即使通知寫入失敗，也不留下沒有通知的新訊息。
+            // 訊息、私人圖片和通知一併提交，失敗時一起回滾。
             Message saved = transactions.execute(status -> {
                 Message inserted = messages.insert(message);
+                if (image != null) {
+                    queries.insertImage(new PrivateImage(imageId, "MESSAGE", id, me, image.contentType(), image.data()));
+                }
                 notifications.notifyChatMessage(peerId, me, inserted.getId());
                 return inserted;
             });
@@ -100,7 +115,7 @@ public class MessageService {
             // 交易回滾後才查原訊息，避免在已中止的交易內繼續查詢。
             Message saved = messages.findById(id).orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "訊息暫時無法儲存，請沿用原識別碼重試。"));
-            return replay(saved, me, peerId, validContent, validProduct);
+            return replay(saved, me, peerId, validContent, validProduct, imageId);
         }
     }
 
@@ -170,8 +185,25 @@ public class MessageService {
         queries.markRead(me, peerId, ids, Instant.now().truncatedTo(ChronoUnit.MILLIS));
     }
 
-    private SendResult replay(Message saved, long me, long peerId, String content, String productId) {
+    private static String imageDigest(byte[] data) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(data));
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    // 讀取權限取決於所屬對話，知道圖片識別碼仍須驗證雙方身分。
+    public ResponseEntity<byte[]> image(long me, String id, String imageId) {
+        var message = messages.findById(id).orElseThrow(PrivateImage::missing);
+        if ((!Objects.equals(message.getSenderId(), me) && !Objects.equals(message.getReceiverId(), me))
+                || !imageId.equals(message.getImageId())) throw PrivateImage.missing();
+        return queries.image(message);
+    }
+
+    private SendResult replay(Message saved, long me, long peerId, String content, String productId, String imageId) {
         if (!Objects.equals(saved.getSenderId(), me) || !Objects.equals(saved.getReceiverId(), peerId)
+                || !Objects.equals(saved.getImageId(), imageId)
                 || !Objects.equals(saved.getContent(), content) || !Objects.equals(saved.getProductId(), productId)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "同一傳送識別碼不可用於不同訊息。");
         }
