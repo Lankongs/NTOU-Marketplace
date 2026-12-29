@@ -192,6 +192,7 @@ function initProductForm(formArea) {
   let isSubmitting = false;
   const source = new URLSearchParams(location.search).get("republish");
   let originalImage = "";
+  let originalExtras = [];
   let ready = !source;
   if (source) {
     form.hidden = true;
@@ -234,6 +235,7 @@ function initProductForm(formArea) {
       const input = document.getElementById("prod-image");
       if (/^\/api\/products\/images\/[A-Za-z0-9_-]+$/.test(p.image)) {
         originalImage = p.image;
+        originalExtras = p.additionalImages || [];
         input.required = false;
         document.getElementById("image-required").hidden = true;
         const preview = document.createElement("img");
@@ -314,8 +316,13 @@ function initProductForm(formArea) {
 
     try {
       let imageUrl = originalImage;
+      let additionalImages = originalExtras;
       if (selectedFile) {
+        const files = Array.from(imageInput.files);
+        if (files.length > 5) throw new Error("含封面最多 5 張圖片。");
         imageUrl = await uploadProductImage(selectedFile);
+        additionalImages = [];
+        for (const file of files.slice(1)) additionalImages.push(await uploadProductImage(file));
       }
 
       const productData = {
@@ -324,6 +331,7 @@ function initProductForm(formArea) {
         desc,
         shipping: selectedShippings,
         image: imageUrl,
+        additionalImages,
         tags: allTags,
         status: "selling",
         ...modeFields,

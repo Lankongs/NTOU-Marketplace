@@ -13,6 +13,8 @@ import com.NTOUMarketplace.backend.order.SellerShippingSettings;
 import com.NTOUMarketplace.backend.product.AuctionAward;
 import com.NTOUMarketplace.backend.product.Product;
 import com.NTOUMarketplace.backend.product.ProductImage;
+import com.NTOUMarketplace.backend.product.ProductImageService;
+import com.NTOUMarketplace.backend.image.PrivateImage;
 import com.NTOUMarketplace.backend.report.Report;
 import com.NTOUMarketplace.backend.review.Review;
 import com.NTOUMarketplace.backend.tracking.ProductFollow;
@@ -21,9 +23,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 import org.bson.Document;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.domain.Sort;
@@ -157,15 +157,19 @@ public class AdminUserDeletionService {
                 where("recipient").is(targetId),
                 relatedOrderIds.isEmpty() ? null : where("orderId").in(relatedOrderIds))), Review.class));
 
-        counts.put("reports", removeCount(query(orByIds(
+        var reportQuery = query(orByIds(
                 where("reporterId").is(targetId),
                 where("reportedMemberId").is(targetId),
                 relatedOrderIds.isEmpty() ? null : where("orderId").in(relatedOrderIds),
-                ownedProductIds.isEmpty() ? null : where("productId").in(ownedProductIds))), Report.class));
+                ownedProductIds.isEmpty() ? null : where("productId").in(ownedProductIds)));
+        removeAttachments(reportQuery, Report.class, "REPORT");
+        counts.put("reports", removeCount(reportQuery, Report.class));
 
         counts.put("notifications", removeCount(query(where("recipientId").is(targetId)), Notification.class));
-        counts.put("messages", removeCount(query(new Criteria().orOperator(
-                where("senderId").is(targetId), where("receiverId").is(targetId))), Message.class));
+        var messageQuery = query(new Criteria().orOperator(
+                where("senderId").is(targetId), where("receiverId").is(targetId)));
+        removeAttachments(messageQuery, Message.class, "MESSAGE");
+        counts.put("messages", removeCount(messageQuery, Message.class));
         counts.put("seller_shipping_settings", removeCount(query(where("_id").is(targetId)), SellerShippingSettings.class));
         counts.put("disciplinary_actions", removeCount(query(where("memberId").is(targetId)), DisciplinaryAction.class));
         counts.put("member_trading_status", removeCount(query(where("_id").is(targetId)), TradingStatus.class));
@@ -175,17 +179,17 @@ public class AdminUserDeletionService {
         return new DeleteSummary(targetId, target.account(), counts);
     }
 
+    // 只刪除同一交易內即將移除的案件或對話所擁有的附件。
+    private void removeAttachments(org.springframework.data.mongodb.core.query.Query parent, Class<?> type, String ownerType) {
+        var ids = db.findDistinct(parent, "_id", type, String.class);
+        if (!ids.isEmpty()) db.remove(query(where("ownerType").is(ownerType).and("ownerId").in(ids)), PrivateImage.class);
+    }
+
     private long deleteUnreferencedImages(List<String> uploadedImageIds) {
         if (uploadedImageIds.isEmpty()) return 0L;
-        List<String> candidatePaths = uploadedImageIds.stream().map(id -> IMAGE_PATH_PREFIX + id).toList();
-        Set<String> referencedIds = db.find(query(where("image").in(candidatePaths)), Product.class)
-                .stream()
-                .map(Product::getImage)
-                .filter(path -> path != null && path.startsWith(IMAGE_PATH_PREFIX))
-                .map(path -> path.substring(IMAGE_PATH_PREFIX.length()))
-                .collect(Collectors.toSet());
+        // 與排程共用引用檢查，避免刪除其他商品附圖、訂單或封存紀錄仍使用的圖片。
         List<String> deletableIds = uploadedImageIds.stream()
-                .filter(id -> !referencedIds.contains(id))
+                .filter(id -> !ProductImageService.referenced(db, IMAGE_PATH_PREFIX + id))
                 .toList();
         if (deletableIds.isEmpty()) return 0L;
         return removeCount(query(where("_id").in(deletableIds)), ProductImage.class);

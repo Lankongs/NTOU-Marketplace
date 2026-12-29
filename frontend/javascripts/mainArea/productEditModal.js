@@ -100,6 +100,14 @@ export function openEditModal(product) {
   if (idInput) idInput.value = product.id;
   if (nameInput) nameInput.value = product.name || "";
   if (imageInput) imageInput.value = "";
+  const clear = document.getElementById("clear-extra-images");
+  if (clear) {
+    clear.checked = clear.disabled = false;
+    imageInput.onchange = () => {
+      clear.disabled = !!imageInput.files.length;
+      if (clear.disabled) clear.checked = false;
+    };
+  }
   if (descInput) descInput.value = product.desc || "";
   if (tagsError) tagsError.hidden = true;
 
@@ -346,7 +354,13 @@ export function initProductEditModal({ onUpdated } = {}) {
 
     try {
       if (selectedFile) {
+        const files = Array.from(imageInput.files);
+        if (files.length > 5) throw new Error("含封面最多 5 張圖片。");
         payload.image = await uploadProductImage(selectedFile);
+        payload.additionalImages = [];
+        for (const file of files.slice(1)) payload.additionalImages.push(await uploadProductImage(file));
+      } else if (document.getElementById("clear-extra-images")?.checked) {
+        payload.additionalImages = [];
       }
 
       const updated = await updateProduct(currentEditingProduct.id, payload);

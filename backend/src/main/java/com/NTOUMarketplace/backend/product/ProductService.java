@@ -93,6 +93,26 @@ public class ProductService {
             Integer bidIncrement,
             Instant endTime,
             Integer restrictedMinutes) {
+        return createProduct(sellerId, type, name, desc, shipping, image, tags,
+                price, quantity, startPrice, bidIncrement, endTime, restrictedMinutes, null);
+    }
+
+    @org.springframework.transaction.annotation.Transactional(transactionManager = "mongoTransactionManager")
+    public Product createProduct(
+            Long sellerId,
+            String type,
+            String name,
+            String desc,
+            List<String> shipping,
+            String image,
+            List<String> tags,
+            Integer price,
+            Integer quantity,
+            Integer startPrice,
+            Integer bidIncrement,
+            Instant endTime,
+            Integer restrictedMinutes,
+            List<String> additionalImages) {
 
         requireAuthenticatedSeller(sellerId);
         TradingGuard.requireActive(mongoTemplate, sellerId);
@@ -107,6 +127,7 @@ public class ProductService {
         List<String> normalizedShipping = requireShipping(shipping);
         List<String> normalizedTags = requireTags(tags);
         String normalizedImage = validateImagePath(image == null ? "" : image, true);
+        List<String> extras = validateAdditionalImages(normalizedImage, additionalImages);
 
         if ("direct".equals(normalizedType)) {
             validateDirectPricing(price, quantity);
@@ -114,7 +135,7 @@ public class ProductService {
                 sellerId, normalizedName, normalizedDesc,
                 normalizedShipping, normalizedImage, normalizedTags,
                 price, quantity
-            ));
+            ).withAdditionalImages(extras));
             TradingGuard.afterCommit(() -> broadcastCatalogUpsertSafely(created));
             return created;
         }
@@ -125,7 +146,7 @@ public class ProductService {
             sellerId, normalizedName, normalizedDesc,
             normalizedShipping, normalizedImage, normalizedTags,
             startPrice, bidIncrement, endTime, normalizedRestricted
-        ));
+        ).withAdditionalImages(extras));
         TradingGuard.afterCommit(() -> broadcastCatalogUpsertSafely(created));
         return created;
     }
@@ -173,6 +194,26 @@ public class ProductService {
             Integer bidIncrement,
             Instant endTime,
             Integer restrictedMinutes) {
+        return updateProduct(productId, sellerId, name, desc, shipping, image, tags,
+                price, quantity, startPrice, bidIncrement, endTime, restrictedMinutes, null);
+    }
+
+    @org.springframework.transaction.annotation.Transactional(transactionManager = "mongoTransactionManager")
+    public Product updateProduct(
+            String productId,
+            Long sellerId,
+            String name,
+            String desc,
+            List<String> shipping,
+            String image,
+            List<String> tags,
+            Integer price,
+            Integer quantity,
+            Integer startPrice,
+            Integer bidIncrement,
+            Instant endTime,
+            Integer restrictedMinutes,
+            List<String> additionalImages) {
 
         requireAuthenticatedSeller(sellerId);
         TradingGuard.requireActive(mongoTemplate, sellerId);
@@ -195,7 +236,14 @@ public class ProductService {
         }
 
         // 未更換圖片時沿用原圖，不要求舊商品重新上傳。
-        String normalizedImage = image == null ? null : validateImagePath(image, existing.isStrictListing());
+        String normalizedImage = image == null ? null : validateImagePath(image, true);
+        // 省略附圖時保留舊資料，空陣列才代表移除全部附圖。
+        String cover = normalizedImage == null ? existing.getImage() : normalizedImage;
+        List<String> extras = additionalImages == null ? null : validateAdditionalImages(cover, additionalImages);
+        if (extras == null && !existing.getAdditionalImages().isEmpty()
+                && (cover == null || cover.isBlank() || existing.getAdditionalImages().contains(cover))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "封面不可與附圖重複。");
+        }
         if (existing.isStrictListing() && "auction".equals(existing.getType())) {
             requireAuctionDescription(normalizedDesc);
         }
@@ -207,6 +255,7 @@ public class ProductService {
                 normalizedDesc,
                 normalizedShipping,
                 normalizedImage,
+                extras,
                 normalizedTags,
                 price,
                 quantity
@@ -222,6 +271,7 @@ public class ProductService {
                 normalizedDesc,
                 normalizedShipping,
                 normalizedImage,
+                extras,
                 normalizedTags,
                 startPrice,
                 bidIncrement,
@@ -240,6 +290,7 @@ public class ProductService {
             String normalizedDesc,
             List<String> normalizedShipping,
             String normalizedImage,
+            List<String> extras,
             List<String> normalizedTags,
             Integer price,
             Integer quantity) {
@@ -261,6 +312,7 @@ public class ProductService {
             .set("price", price)
             .set("quantity", quantity);
 
+        if (extras != null) update.set("additionalImages", extras);
         if (normalizedImage != null) {
             update.set("image", normalizedImage);
         }
@@ -274,7 +326,7 @@ public class ProductService {
         );
 
         if (beforeUpdate != null) {
-            TradingGuard.afterCommit(() -> cleanupReplacedImage(beforeUpdate.getImage(), normalizedImage));
+            TradingGuard.afterCommit(() -> cleanupReplacedImages(beforeUpdate, normalizedImage, extras));
             Product updated = productRepository.findById(normalizedId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到商品"));
             notifyPriceDrop(beforeUpdate, updated);
@@ -299,6 +351,7 @@ public class ProductService {
             String normalizedDesc,
             List<String> normalizedShipping,
             String normalizedImage,
+            List<String> extras,
             List<String> normalizedTags,
             Integer startPrice,
             Integer bidIncrement,
@@ -312,6 +365,7 @@ public class ProductService {
             .set("shipping", normalizedShipping)
             .set("tags", normalizedTags);
 
+        if (extras != null) update.set("additionalImages", extras);
         if (normalizedImage != null) {
             update.set("image", normalizedImage);
         }
@@ -365,7 +419,7 @@ public class ProductService {
 
         if (beforeUpdate != null) {
             if (isDelisted) AuctionArchive.preserve(mongoTemplate, beforeUpdate);
-            TradingGuard.afterCommit(() -> cleanupReplacedImage(beforeUpdate.getImage(), normalizedImage));
+            TradingGuard.afterCommit(() -> cleanupReplacedImages(beforeUpdate, normalizedImage, extras));
             Product updated = productRepository.findById(normalizedId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到商品"));
             if (!"delisted".equals(updated.getStatus())) {
@@ -396,7 +450,7 @@ public class ProductService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "原場次不可重新刊登或已使用過，請重新整理個人賣場");
         }
         return createProduct(sellerId, "auction", body.name(), body.desc(), body.shipping(), body.image(),
-                body.tags(), null, null, body.startPrice(), body.bidIncrement(), body.endTime(), body.restrictedMinutes());
+                body.tags(), null, null, body.startPrice(), body.bidIncrement(), body.endTime(), body.restrictedMinutes(), body.additionalImages());
     }
 
     public List<Product> getProductsBySellerId(Long sellerId) {
@@ -555,6 +609,30 @@ public class ProductService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "請至少選擇一個商品標籤。");
         }
         return normalized;
+    }
+
+    private void cleanupReplacedImages(Product before, String cover, List<String> extras) {
+        cleanupReplacedImage(before.getImage(), cover);
+        if (extras != null) {
+            for (String old : before.getAdditionalImages()) {
+                if (!extras.contains(old)) cleanupReplacedImage(old, "");
+            }
+        }
+    }
+
+    List<String> validateAdditionalImages(String cover, List<String> paths) {
+        if (paths == null || paths.isEmpty()) return List.of();
+        if (cover == null || cover.isBlank() || paths.size() > 4) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "商品須有封面，含封面最多 5 張。");
+        }
+        var extras = new java.util.ArrayList<String>();
+        for (String path : paths) {
+            if (path == null || cover.equals(path.trim()) || extras.contains(path.trim())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "請選擇不同的商品圖片。");
+            }
+            extras.add(validateImagePath(path, true));
+        }
+        return List.copyOf(extras);
     }
 
     private String validateImagePath(String image, boolean strict) {

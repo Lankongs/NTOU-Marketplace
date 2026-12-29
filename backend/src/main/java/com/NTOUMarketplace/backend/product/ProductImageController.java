@@ -13,9 +13,9 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.multipart.MultipartFile;
+import com.NTOUMarketplace.backend.image.ImageUpload;
+import org.springframework.web.multipart.MultipartHttpServletRequest;
 import org.springframework.web.server.ResponseStatusException;
 
 @RestController
@@ -32,10 +32,10 @@ public class ProductImageController {
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<Map<String, String>> uploadImage(
-            @RequestParam("file") MultipartFile file,
+            MultipartHttpServletRequest request,
             Authentication auth) {
         long memberId = resolveMemberId(auth);
-        ProductImage saved = imageService.saveImage(file, memberId);
+        ProductImage saved = imageService.saveImage(ImageUpload.files(request, "file", 1).get(0), memberId);
         return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
             "id", saved.getId(),
             "url", "/api/products/images/" + saved.getId()

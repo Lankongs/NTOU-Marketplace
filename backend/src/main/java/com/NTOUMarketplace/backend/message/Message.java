@@ -4,7 +4,7 @@ import java.time.Instant;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.mapping.Document;
 
-// 會員間的文字訊息，商品只作為關聯，不用來區分聊天室
+// 同一組會員共用對話，舊訊息沒有 imageId 時沿用純文字顯示。
 @Document(collection = "messages")
 public class Message {
     @Id
@@ -13,6 +13,7 @@ public class Message {
     private Long receiverId;
     private String productId;
     private String content;
+    private String imageId;
     private Instant sentAt;
     private Instant readAt;
 
@@ -33,6 +34,8 @@ public class Message {
     public Long getReceiverId() { return receiverId; }
     public String getProductId() { return productId; }
     public String getContent() { return content; }
+    public String getImageId() { return imageId; }
+    void setImageId(String imageId) { this.imageId = imageId; }
     public Instant getSentAt() { return sentAt; }
     public Instant getReadAt() { return readAt; }
 }

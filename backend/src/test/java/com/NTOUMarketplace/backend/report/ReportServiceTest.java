@@ -19,6 +19,32 @@ import static org.mockito.Mockito.*;
 import static com.NTOUMarketplace.backend.report.Report.Decision.*;
 
 class ReportServiceTest {
+    @Test void evidenceRequiresReporterOrCurrentAdminAndMatchingCase() {
+        var row = new Report("case", 2, 3, Report.Violation.OTHER, null, "order", "說明", "證據",
+                null, Instant.now(), "PENDING", null, null, null, null, List.of("file"));
+        var file = new com.NTOUMarketplace.backend.image.PrivateImage("file", "REPORT", "case", 2,
+                "image/png", new byte[]{1});
+        when(db.findOne(any(Query.class), eq(Report.class))).thenReturn(row);
+        when(db.findById("file", com.NTOUMarketplace.backend.image.PrivateImage.class)).thenReturn(file);
+        assertThrows(ResponseStatusException.class, () -> service.image(null, "case", "file", false));
+        assertEquals(200, service.image(auth, "case", "file", true).getStatusCode().value());
+        assertThrows(ResponseStatusException.class, () -> service.image(auth, "case", "other", true));
+
+        var reporter = new UsernamePasswordAuthenticationToken("reporter", null, List.of());
+        when(members.find("reporter")).thenReturn(Optional.of(new MemberRepository.Member(
+                2L, "reporter", "檢舉人", "hash", null, null)));
+        assertThrows(ResponseStatusException.class, () -> service.image(reporter, "case", "file", true));
+        assertEquals(200, service.image(reporter, "case", "file", false).getStatusCode().value());
+        var accused = new UsernamePasswordAuthenticationToken("seller", null, List.of());
+        var seller = members.findById(3);
+        when(members.find("seller")).thenReturn(seller);
+        assertThrows(ResponseStatusException.class, () -> service.image(accused, "case", "file", false));
+
+        when(members.isAdmin(1)).thenReturn(false);
+        assertThrows(ResponseStatusException.class, () -> service.image(auth, "case", "file", true));
+        verify(db, times(2)).findById("file", com.NTOUMarketplace.backend.image.PrivateImage.class);
+    }
+
     final MongoTemplate db = mock(MongoTemplate.class);
     final MemberRepository members = mock(MemberRepository.class);
     final ReportEligibilityService eligible = new ReportEligibilityService(db);

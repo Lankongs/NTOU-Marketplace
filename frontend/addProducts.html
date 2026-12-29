@@ -60,7 +60,8 @@
                 </div>
                 <div class="col-md-6">
                   <label for="prod-image" class="form-label">商品照片 <span class="text-danger" id="image-required">*</span></label>
-                  <input type="file" class="form-control" id="prod-image" required accept="image/*">
+                  <input type="file" class="form-control" id="prod-image" multiple required accept="image/jpeg,image/png,image/webp" aria-describedby="prod-image-help">
+                  <div id="prod-image-help" class="form-text">選擇 1～5 張，第一張為封面。JPEG、PNG 或 WebP，每張最多 5 MB。</div>
                 </div>
               </div>
 

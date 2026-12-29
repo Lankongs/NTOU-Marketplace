@@ -1,6 +1,7 @@
 package com.NTOUMarketplace.backend.message;
 
 import java.util.List;
+import com.NTOUMarketplace.backend.image.ImageUpload;
 import com.NTOUMarketplace.backend.auth.MemberRepository;
 import com.NTOUMarketplace.backend.order.OrderRepository;
 import com.NTOUMarketplace.backend.product.ProductService;
@@ -9,6 +10,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartHttpServletRequest;
 import org.springframework.web.server.ResponseStatusException;
 
 // 登入會員只能查看自己參與的對話，寫入請求沿用既有 CSRF 保護
@@ -69,7 +71,22 @@ public class MessageController {
         return messages.history(memberId(auth), peerId, before, after, limit);
     }
 
-    @PostMapping("/with/{peerId}")
+    @GetMapping("/{id}/images/{imageId}")
+    public ResponseEntity<byte[]> image(Authentication auth, @PathVariable String id, @PathVariable String imageId) {
+        return messages.image(memberId(auth), id, imageId);
+    }
+
+    @PostMapping(value = "/with/{peerId}", consumes = "multipart/form-data")
+    public ResponseEntity<MessageView> sendImage(Authentication auth, @PathVariable long peerId,
+            @RequestParam String clientMessageId, @RequestParam(defaultValue = "") String content,
+            @RequestParam(required = false) String productId, MultipartHttpServletRequest request) {
+        long me = memberId(auth);
+        var image = ImageUpload.read(ImageUpload.files(request, "image", 1).get(0));
+        var result = messages.send(me, peerId, clientMessageId, content, productId, image);
+        return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK).body(result.message());
+    }
+
+    @PostMapping(value = "/with/{peerId}", consumes = "application/json")
     public ResponseEntity<MessageView> send(Authentication auth, @PathVariable long peerId,
             @RequestBody SendRequest body) {
         var result = messages.send(memberId(auth), peerId, body.clientMessageId(), body.content(), body.productId());

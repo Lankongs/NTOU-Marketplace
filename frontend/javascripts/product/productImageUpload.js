@@ -1,9 +1,53 @@
 import { api } from "../auth/api.js";
 
-const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_IMAGE_DIMENSION = 1200;
 const IMAGE_QUALITY = 0.82;
-const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+
+// 先檢查原檔，避免超大檔案或偽裝的 GIF、SVG 經過 Canvas 後變成合法格式。
+export async function validateImageFile(file) {
+  if (!file?.size) throw new Error("請選擇非空白的圖片檔案。");
+  if (file.size > MAX_IMAGE_BYTES) throw new Error("每張圖片不可超過 5 MB。");
+
+  const header = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+  const matches = (offset, ...bytes) => bytes.every((byte, i) => header[offset + i] === byte);
+  let type;
+  if (matches(0, 0xff, 0xd8, 0xff)) {
+    type = "image/jpeg";
+  } else if (matches(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) {
+    // 避免瀏覽器替動畫 PNG 轉檔，只保留第一幀。
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const view = new DataView(bytes.buffer);
+    for (let offset = 8; offset + 12 <= bytes.length;) {
+      const size = view.getUint32(offset);
+      const tag = String.fromCharCode(...bytes.subarray(offset + 4, offset + 8));
+      if (["acTL", "fcTL", "fdAT"].includes(tag)) throw new Error("請使用靜態 PNG 圖片。");
+      if (tag === "IEND") break;
+      offset += 12 + size;
+    }
+    type = "image/png";
+  } else if (matches(0, 0x52, 0x49, 0x46, 0x46) && matches(8, 0x57, 0x45, 0x42, 0x50)
+      && new DataView(header.buffer).getUint32(4, true) === file.size - 8) {
+    // 先擋動畫，避免 Canvas 只取第一幀後失去動畫標記。
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const view = new DataView(bytes.buffer);
+    let offset = 12;
+    while (offset < bytes.length) {
+      if (offset + 8 > bytes.length) throw new Error("WebP 圖片不完整。");
+      const tag = String.fromCharCode(...bytes.subarray(offset, offset + 4));
+      const size = view.getUint32(offset + 4, true);
+      if (tag === "ANIM" || tag === "ANMF" || (tag === "VP8X" && (bytes[offset + 8] & 2))) {
+        throw new Error("請選擇靜態 WebP 圖片。");
+      }
+      offset += 8 + size + (size & 1);
+    }
+    if (offset !== bytes.length) throw new Error("WebP 圖片不完整。");
+    type = "image/webp";
+  }
+  if (!type || (file.type && file.type !== type)) {
+    throw new Error("圖片內容與格式不符，請選擇 JPEG、PNG 或 WebP。");
+  }
+}
 
 /**
  * 將使用者選取的圖片檔案載入成可供 Canvas 繪製的圖片物件並取得原始寬高。
@@ -21,6 +65,7 @@ function loadImageSource(file) {
   }
 
   return new Promise((resolve, reject) => {
+    // 圖片解碼完成後再交給 Canvas，避免送出僅有檔頭的檔案。
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
@@ -55,14 +100,13 @@ function canvasToBlob(canvas, type, quality) {
  * 1. 驗證檔案為圖片，並將最長邊等比縮放至 1200px 以內。
  * 2. 優先轉存為 WebP（品質 0.82）；若瀏覽器不支援 WebP 編碼則補白底改轉 JPEG。
  * 3. 若原圖本身已是支援格式、未縮放且檔案更小，則直接沿用原圖。
- * 4. 最後確認檔案大小不超過 2MB 後回傳 File 物件。
+ * 4. 最後確認壓縮結果也符合上傳限制。
  */
 export async function compressImageFile(file) {
-  if (!file || !file.type || !file.type.startsWith("image/")) {
-    throw new Error("請選擇有效的圖片檔案（JPEG、PNG 或 WebP）。");
-  }
-
-  const loaded = await loadImageSource(file);
+  await validateImageFile(file);
+  const loaded = await loadImageSource(file).catch(() => {
+    throw new Error("無法解碼圖片，請確認圖片內容完整。");
+  });
   try {
     const { source, width, height } = loaded;
     const longestSide = Math.max(width, height);
@@ -95,7 +139,7 @@ export async function compressImageFile(file) {
     let resultFile;
     if (
       scale === 1 &&
-      ALLOWED_IMAGE_TYPES.has(file.type) &&
+      file.type &&
       file.size <= blob.size
     ) {
       resultFile = file;
@@ -105,9 +149,7 @@ export async function compressImageFile(file) {
       resultFile = new File([blob], `${baseName}${ext}`, { type: blob.type });
     }
 
-    if (resultFile.size > MAX_IMAGE_BYTES) {
-      throw new Error("壓縮後圖片仍超過 2MB，請選擇較小的圖片。");
-    }
+    if (resultFile !== file) await validateImageFile(resultFile);
     return resultFile;
   } finally {
     loaded.close();
@@ -146,7 +188,8 @@ export async function uploadProductImage(file) {
       continue;
     }
     if (!response.ok) {
-      const error = new Error(result?.message || `圖片上傳失敗（HTTP ${response.status}）。`);
+      const error = new Error(response.status === 413 ? "每張圖片最多 5 MB，整份請求最多 6 MB。"
+        : result?.message || `圖片上傳失敗（HTTP ${response.status}）。`);
       error.status = response.status;
       throw error;
     }

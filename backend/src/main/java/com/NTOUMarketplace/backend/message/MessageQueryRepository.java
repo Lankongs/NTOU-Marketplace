@@ -6,12 +6,14 @@ import java.util.Collection;
 import java.util.List;
 import org.bson.Document;
 import org.springframework.data.domain.Sort;
+import com.NTOUMarketplace.backend.image.PrivateImage;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.aggregation.Aggregation;
 import org.springframework.data.mongodb.core.aggregation.AggregationOperation;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Repository;
 
 // 所有查詢都先限制登入會員，不能只憑前端傳入的訊息 ID 存取資料
@@ -20,6 +22,15 @@ public class MessageQueryRepository {
     private final MongoTemplate mongo;
 
     public MessageQueryRepository(MongoTemplate mongo) { this.mongo = mongo; }
+
+    void insertImage(PrivateImage image) {
+        mongo.insert(image);
+    }
+
+    // 訊息已確認屬於目前會員，再檢查圖片指向的原始訊息與傳送者。
+    ResponseEntity<byte[]> image(Message message) {
+        return PrivateImage.read(mongo, "MESSAGE", message.getId(), message.getSenderId(), message.getImageId());
+    }
 
     public boolean hasConversation(long me, long peer) {
         return mongo.exists(Query.query(pair(me, peer)), Message.class);

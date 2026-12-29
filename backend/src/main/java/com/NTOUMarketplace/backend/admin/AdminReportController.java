@@ -1,6 +1,7 @@
 package com.NTOUMarketplace.backend.admin;
 
 import java.util.List;
+import org.springframework.http.ResponseEntity;
 import jakarta.validation.Valid;
 import com.NTOUMarketplace.backend.moderation.*;
 import com.NTOUMarketplace.backend.report.*;
@@ -12,6 +13,12 @@ import org.springframework.web.bind.annotation.*;
 public class AdminReportController {
     private final ReportService service;
     public AdminReportController(ReportService service) { this.service = service; }
+
+    @GetMapping("/reports/{id}/images/{imageId}")
+    public ResponseEntity<byte[]> image(Authentication auth, @PathVariable String id,
+            @PathVariable String imageId) {
+        return service.image(auth, id, imageId, true);
+    }
 
     @GetMapping("/reports")
     public List<Report> list(Authentication auth, @RequestParam(required=false) String status,

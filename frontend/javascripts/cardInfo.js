@@ -105,6 +105,32 @@ function renderBasicInfo(product) {
     if (noImgEl) noImgEl.hidden = false;
   }
 
+  // 商品清單仍使用封面，只有詳情頁顯示其他照片。
+  document.getElementById("detail-gallery")?.remove();
+  if (imgEl && product.additionalImages?.length) {
+    const gallery = document.createElement("div");
+    gallery.id = "detail-gallery";
+    gallery.className = "d-flex flex-wrap gap-2 mt-2";
+    for (const url of [product.image, ...product.additionalImages].filter(isSafeImageUrl)) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-outline-secondary p-1";
+      const thumb = document.createElement("img");
+      thumb.src = url;
+      thumb.alt = "查看商品照片 " + (gallery.children.length + 1);
+      thumb.width = thumb.height = 56;
+      thumb.style.objectFit = "contain";
+      button.append(thumb);
+      button.onclick = () => {
+        imgEl.src = url;
+        imgEl.hidden = false;
+        if (noImgEl) noImgEl.hidden = true;
+      };
+      gallery.append(button);
+    }
+    imgEl.parentElement.after(gallery);
+  }
+
   const tagsContainer = document.getElementById("detail-tags");
   if (tagsContainer) {
     tagsContainer.replaceChildren();
