@@ -328,9 +328,9 @@ export function renderSelfCards() {
           <p class="card-text text-secondary small mb-3">運送方式：${safeShipping}</p>
 
           <div class="mt-auto pt-2 border-top d-flex gap-2 justify-content-between">
-            <button type="button" class="btn btn-outline-primary btn-sm flex-fill btn-edit" data-id="${safeId}" ${isSold ? 'disabled title="已售出商品無法編輯"' : ""}>
+            ${product.type === "direct" ? `<button type="button" class="btn btn-outline-primary btn-sm flex-fill btn-edit" data-id="${safeId}" ${isSold ? 'disabled title="已售出商品無法編輯"' : ""}>
               <i class="bi bi-pencil-square me-1"></i>編輯
-            </button>
+            </button>` : ""}
             ${product.type === "auction" ? (isDelisted ?
               `<button type="button" class="btn btn-outline-success btn-sm flex-fill btn-copy" ${canCopy ? "" : "disabled"}>
                 ${product.auctionHold ? "等待審核" : product.republished ? "已重新刊登" : product.auctionOrdered ? "已建立訂單" : "重新刊登"}
@@ -349,7 +349,7 @@ export function renderSelfCards() {
 
     attachImageFallback(col.querySelector("img.card-img-top"));
 
-    col.querySelector(".btn-edit").addEventListener("click", () => openEditModal(product));
+    col.querySelector(".btn-edit")?.addEventListener("click", () => openEditModal(product));
     const toggleBtn = col.querySelector(".btn-toggle-status");
     col.querySelector(".btn-copy")?.addEventListener("click", () => {
       window.location.assign("./addProducts.html?republish=" + encodeURIComponent(product.id));
